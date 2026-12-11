@@ -892,6 +892,36 @@ function Publish-EncodedResult {
 }
 
 # --- Manifest готовности: input → outputs → completion state ---
+$script:ManifestRoot = ''
+function Get-ManifestRoot {
+	param([string]$Destination)
+	$key = (Get-CanonPath $Destination).TrimEnd([IO.Path]::DirectorySeparatorChar)
+	$state = $env:FFCONV_STATE_DIR
+	if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+		$key = [regex]::Replace($key.Replace('\', '/'), '[A-Z]', { param($m) $m.Value.ToLowerInvariant() })
+		if (!$state) { $state = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'FFmpegConverter/state' }
+	} elseif (!$state) {
+		$base = if ($env:XDG_STATE_HOME) { $env:XDG_STATE_HOME } else { Join-Path $HOME '.local/state' }
+		$state = Join-Path $base 'ffmpeg-converter'
+	}
+	$sha = [Security.Cryptography.SHA256]::Create()
+	try { $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key))) }
+	finally { $sha.Dispose() }
+	return (Join-Path (Get-CanonPath $state) $digest.Replace('-', '').ToLowerInvariant())
+}
+
+function Move-LegacyManifestFile {
+	param([string]$Source, [string]$Destination)
+	$tmp = "$Destination.migrate.$([guid]::NewGuid().ToString('N'))"
+	try {
+		[IO.File]::Copy($Source, $tmp)
+		[IO.File]::Move($tmp, $Destination)
+		[IO.File]::Delete($Source)
+	} finally {
+		[IO.File]::Delete($tmp)
+	}
+}
+
 # Построчный формат (не JSON: CMD его не разберёт), одинаковый на трёх платформах:
 #   # ffconv-manifest v1
 #   source=<путь>
@@ -910,6 +940,7 @@ function Write-Manifest {
 	$lines += "state=complete"
 	$tmp = "$ManifestPath.tmp"
 	try {
+		if ([IO.Directory]::Exists($ManifestPath)) { throw "По пути manifest находится каталог: $ManifestPath" }
 		[System.IO.File]::WriteAllLines($tmp, $lines)
 		Move-Item -LiteralPath $tmp -Destination $ManifestPath -Force -ErrorAction Stop
 		return $true
@@ -969,7 +1000,7 @@ function Get-ManifestOutputs {
 # Не раньше: удаление до кодирования при провале (ffmpeg, диск, служба, Ctrl+C)
 # оставляло пользователя без единого выхода — ни старого, ни нового. Список берётся из
 # manifest (Get-ManifestOutputs), а не из маски имени: удаляется только то, что этот
-# вход действительно создал. Фильтры: каталог manifest (manifest из перенесённого
+# вход действительно создал. Фильтры: каталог выхода (manifest из перенесённого
 # дерева назначения указывает в старое место), текущее расширение (выход в прежнем
 # формате новым прогоном не пересоздаётся), сам входной файл (при destination == source
 # прошлый выход бывает текущим входом) и выходы нового прогона (их только что
@@ -978,12 +1009,12 @@ function Get-ManifestOutputs {
 # S11: и при overwrite_existing = no, когда manifest обесценен ($script:ManifestStale)
 # и файл перекодируется.
 function Remove-ManifestOutputs {
-	param([string[]]$OldOutputs, [string]$ManifestPath, [string]$Source, [string]$Ext, [string[]]$NewOutputs)
+	param([string[]]$OldOutputs, [string]$OutputDirectory, [string]$Source, [string]$Ext, [string[]]$NewOutputs)
 	if (-not $OldOutputs -or $OldOutputs.Count -eq 0) { return }
 	# Сравнения — по Get-CollisionKey, как в purge_manifest_outputs (.sh): регистр не
 	# значим только там, где его не различает ФС. Безусловный -ieq на Linux считал
 	# старый X.mp4 тем же файлом, что новый x.mp4, и устаревший выход оставался.
-	$mfDir = Get-CollisionKey ([System.IO.Path]::GetDirectoryName((Get-CanonPath $ManifestPath)))
+	$outDirKey = Get-CollisionKey ([IO.Path]::GetDirectoryName((Get-CanonPath (Join-Path $OutputDirectory '.ffconv'))))
 	$inKey = Get-CollisionKey (Get-CanonPath $Source)
 	$extKey = Get-CollisionKey ".$Ext"
 	$newKeys = New-CollisionMap
@@ -991,7 +1022,7 @@ function Remove-ManifestOutputs {
 	foreach ($p in $OldOutputs) {
 		if (-not $p -or !(Test-Path -LiteralPath $p -PathType Leaf)) { continue }
 		$key = Get-CollisionKey (Get-CanonPath $p)
-		if ([System.IO.Path]::GetDirectoryName($key) -cne $mfDir) { continue }
+		if ([System.IO.Path]::GetDirectoryName($key) -cne $outDirKey) { continue }
 		if ($key -ceq $inKey) { continue }
 		if ([System.IO.Path]::GetExtension($key) -cne $extKey) { continue }
 		if ($newKeys.ContainsKey($key)) { continue }
@@ -1243,9 +1274,26 @@ function Encode-File {
 	# перечисленные выходы на месте. Раньше признаком готовности считалось наличие одной
 	# лишь `(part.1)` — если остальные части не создались (обрыв, падение, нехватка
 	# места), весь input молча пропускался как «уже готовый» и хвост терялся навсегда.
-	$manifest = Join-Path "$folder_destination$file_path" ".$file_name.ffconv"
+	if (!$script:ManifestRoot) { $script:ManifestRoot = Get-ManifestRoot $folder_destination }
+	$outputDirectory = "$folder_destination$file_path"
+	$stateDirectory = Join-Path $script:ManifestRoot $file_path.TrimStart($_sep)
+	$manifest = Join-Path $stateDirectory ".$file_name.ffconv"
+	$legacyPath = Join-Path $outputDirectory ".$file_name.ffconv"
+	$legacyManifest = ''
+	if ((Test-Path -LiteralPath $legacyPath -PathType Leaf) -and
+		(Get-Content -LiteralPath $legacyPath -TotalCount 1 -ErrorAction SilentlyContinue) -ceq '# ffconv-manifest v1') {
+		$legacyManifest = $legacyPath
+	}
+	$previousManifest = $manifest
+	if ($legacyManifest -and !(Test-Path -LiteralPath $manifest -PathType Leaf)) { $previousManifest = $legacyManifest }
 	$file_sig = "$settings_sig|fmt=$current_format_out|copy=$copy_codecs"
-	if ($overwrite_existing -ne "yes" -and (Test-ManifestComplete $manifest $full_path $file_sig)) {
+	if ($overwrite_existing -ne "yes" -and (Test-ManifestComplete $previousManifest $full_path $file_sig)) {
+		if ($dry_run -ne "yes" -and $previousManifest -eq $legacyManifest) {
+			try {
+				[void][IO.Directory]::CreateDirectory($stateDirectory)
+				Move-LegacyManifestFile $legacyManifest $manifest
+			} catch { Log-Msg "WARN" "Не удалось перенести manifest: $legacyManifest. $_" }
+		}
 		$script:countSkip++
 		Write-GUIProgress -CurrentFile $file.Name
 		return
@@ -1264,7 +1312,7 @@ function Encode-File {
 	# частей (Remove-ManifestOutputs после цикла) — общего для локального и удалённого
 	# путей: оба публикуют результат под теми же именами частей.
 	$oldOutputs = @()
-	if ($overwrite_existing -eq "yes") { $oldOutputs = Get-ManifestOutputs $manifest }
+	if ($overwrite_existing -eq "yes") { $oldOutputs = Get-ManifestOutputs $previousManifest }
 
 	# E3. Проверка валидности существующего файла
 	# Судим по exit code (как SH/CMD), а не по тексту stderr: ffmpeg с -v error может
@@ -1302,7 +1350,20 @@ function Encode-File {
 		# [split] length с меньшим числом частей оставлял старые (part.k) рядом с
 		# новыми. Стоит ПОСЛЕ проверки готового выхода: валидный выход при
 		# overwrite = no пропускается, и его соседей это правило не трогает. Паритет с .sh.
-		if ($script:ManifestStale) { $oldOutputs = Get-ManifestOutputs $manifest }
+		if ($script:ManifestStale) { $oldOutputs = Get-ManifestOutputs $previousManifest }
+	}
+
+	if ($dry_run -ne "yes") {
+		try {
+			[void][IO.Directory]::CreateDirectory($stateDirectory)
+			if ($remote_active -eq 'yes' -and [IO.File]::Exists("$legacyPath.upload") -and ![IO.File]::Exists("$manifest.upload")) {
+				Move-LegacyManifestFile "$legacyPath.upload" "$manifest.upload"
+			}
+		} catch {
+			Log-Msg "FAIL" "Служебный каталог недоступен: $stateDirectory. $_"
+			$script:countFail++
+			return
+		}
 	}
 
 	# E4 + J1. Один вызов ffmpeg -i для битрейта и длительности (раньше запускались
@@ -1923,7 +1984,7 @@ function Encode-File {
 	# следующий запуск доделать файл, вместо того чтобы принять уцелевшую (part.1) за
 	# готовый результат. Частичный успех manifest'а не получает намеренно.
 	if ($dry_run -eq "yes") {
-		if (-not $script:anyFail) { Remove-ManifestOutputs $oldOutputs $manifest $full_path $current_format_out $plannedOutputs }
+		if (-not $script:anyFail) { Remove-ManifestOutputs $oldOutputs $outputDirectory $full_path $current_format_out $plannedOutputs }
 	} elseif (-not $script:anyFail -and $script:produced.Count -gt 0) {
 		if (-not (Write-Manifest $manifest $full_path $file_sig $script:produced)) {
 			$script:anyFail = $true; $script:countFail++
@@ -1931,7 +1992,11 @@ function Encode-File {
 		}
 		# D2/S11. Хвост прошлого прогона — только теперь, когда все части нового на
 		# месте: при провале любой части старые выходы не трогаются вовсе.
-		Remove-ManifestOutputs $oldOutputs $manifest $full_path $current_format_out $plannedOutputs
+		Remove-ManifestOutputs $oldOutputs $outputDirectory $full_path $current_format_out $plannedOutputs
+		if ($legacyManifest) {
+			try { [IO.File]::Delete($legacyManifest) }
+			catch { Log-Msg "WARN" "Не удалось убрать прежний manifest: $legacyManifest. $_" }
+		}
 		# Файл доделан — возобновлять нечего, и sidecar (upload_id, подпись, задачи
 		# частей) не имеет права переживать успешный прогон: иначе следующий заход по
 		# тому же файлу нашёл бы в нём идентификаторы уже опубликованных задач.

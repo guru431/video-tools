@@ -104,6 +104,33 @@ if [ -z "${TEST_NET_GUARD_DIR:-}" ]; then
     trap '[ "${TESTS_RESULT_OWNER:-}" = "$$" ] && rm -f "$TESTS_RESULT_FILE"; [ "${TEST_NET_GUARD_OWNER:-}" = "$$" ] && rm -rf "$TEST_NET_GUARD_DIR"' EXIT
 fi
 
+# Каждый тест держит манифесты в своём временном каталоге. Windows-оболочки получают
+# абсолютный нативный путь, включая сквозные прогоны из Git Bash.
+TEST_MANIFEST_ROOT="$TEST_NET_GUARD_DIR/converter-state"
+case "$OSTYPE" in
+    msys*|cygwin*) FFCONV_STATE_DIR=$(cygpath -am "$TEST_MANIFEST_ROOT") ;;
+    *) FFCONV_STATE_DIR="$TEST_MANIFEST_ROOT" ;;
+esac
+export FFCONV_STATE_DIR
+
+# Путь фикстуры согласно формату каталога состояния. Это не проверка готовности
+# выходов: её всегда выполняет сам конвертер.
+manifest_fixture_dir() {
+    local key="${1%/}" digest
+    case "$OSTYPE" in
+        msys*|cygwin*)
+            key=$(cygpath -am "$key") || return 1
+            key=$(printf '%s' "${key%/}" | LC_ALL=C tr 'A-Z' 'a-z') || return 1
+            ;;
+    esac
+    if command -v sha256sum >/dev/null 2>&1; then
+        digest=$(printf '%s' "$key" | sha256sum) || return 1
+    else
+        digest=$(printf '%s' "$key" | shasum -a 256) || return 1
+    fi
+    printf '%s/%s\n' "$TEST_MANIFEST_ROOT" "${digest%% *}"
+}
+
 # ── Цвета ──────────────────────────────────────────────────
 RED='\033[0;31m'
 GREEN='\033[0;32m'

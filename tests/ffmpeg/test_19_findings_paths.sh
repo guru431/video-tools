@@ -27,6 +27,7 @@ source "$TESTS_DIR/lib/framework.sh"
 
 WORK=$(mktemp -d /tmp/test_ff_a19_XXXXXX)
 IN="$WORK/in"; DST="$WORK/out"; FFMPEG_LOG="$WORK/mock.log"
+MF_DST=$(manifest_fixture_dir "$DST")
 mkdir -p "$IN" "$DST"
 
 # Значения читает ДОТ-СОРСНУТЫЙ production-скрипт, а не сам тест: связи между
@@ -94,7 +95,7 @@ touch "$IN/root.mp4"
 run_capture 'folder_sources="$IN/"'
 if [ -f "$DST/root.mp4" ]; then pass "source с '/' на конце: файл из корня в out/"; else fail "файл из корня в out/" "есть out/root.mp4" "нет"; fi
 if [ ! -e "${WORK}/outroot.mp4" ]; then pass "нет склейки '.../outroot.mp4'"; else fail "нет склейки '.../outroot.mp4'" "не создан" "создан"; fi
-rm -rf "$IN/sub" "$IN/root.mp4" "$DST/sub" "$DST/root.mp4" "$DST/.root.ffconv"
+rm -rf "$IN/sub" "$IN/root.mp4" "$DST/sub" "$DST/root.mp4" "$MF_DST/.root.ffconv"
 
 # Нормализация — в самом script.* (choke point: покрывает и CLI, и GUI).
 assert_contains "SH: нормализация корневых путей есть"      'norm_folder "$folder_sources"; folder_sources="$NORM_FOLDER"' "$SH_SRC"
@@ -173,7 +174,7 @@ touch "$IN/ok.mp4"
 run_capture
 if log_has ".ffconv-partial-orphan.mp4"; then fail "partial-файл не берётся во вход" "нет вызова ffmpeg на него" "вызван"; else pass "partial-файл не берётся во вход"; fi
 if [ -f "$DST/ok.mp4" ]; then pass "обычный файл рядом с partial сконвертирован"; else fail "обычный файл сконвертирован" "есть out/ok.mp4" "нет"; fi
-rm -f "$IN/.ffconv-partial-orphan.mp4" "$IN/ok.mp4" "$DST/ok.mp4" "$DST/.ok.ffconv"
+rm -f "$IN/.ffconv-partial-orphan.mp4" "$IN/ok.mp4" "$DST/ok.mp4" "$MF_DST/.ok.ffconv"
 
 assert_contains "SH: выборка исключает .ffconv-partial-*"  "! -name '.ffconv-partial-*'" "$SH_SRC"
 assert_contains "PS1: выборка исключает .ffconv-partial-*" "-not \$_.Name.StartsWith('.ffconv-partial-')" "$PS1_SRC"
@@ -192,7 +193,7 @@ touch "$IN/ip.mp4"
 run_capture 'folder_destination="$IN"' 'start_coding=":+:00-00-10"'
 assert_not_contains "in-place + start: нет ложного 'выход совпадает с входом'" "выход совпадает с входом" "$OUT_TEXT"
 if [ -f "$IN/ip (part.1).mp4" ]; then pass "in-place + start: часть создана"; else fail "in-place + start: часть создана" "есть 'ip (part.1).mp4'" "нет"; fi
-rm -f "$IN/ip.mp4" "$IN/ip (part.1).mp4" "$IN/.ip.ffconv"
+rm -f "$IN/ip.mp4" "$IN/ip (part.1).mp4" "$(manifest_fixture_dir "$IN")/.ip.ffconv"
 # Контроль: без split in-place по-прежнему отклоняется (иначе файл кодировался бы в себя).
 touch "$IN/ip2.mp4"
 run_capture 'folder_destination="$IN"'

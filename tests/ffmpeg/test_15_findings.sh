@@ -26,6 +26,8 @@ source "$TESTS_DIR/lib/framework.sh"
 
 WORK=$(mktemp -d /tmp/test_ff_find_XXXXXX)
 IN="$WORK/in"; DST="$WORK/out"; FFMPEG_LOG="$WORK/mock.log"
+MF_DST=$(manifest_fixture_dir "$DST")
+W_MF_DST=""; if command -v cygpath >/dev/null 2>&1; then W_MF_DST=$(cygpath -w "$MF_DST"); fi
 mkdir -p "$IN" "$DST"
 
 # Значения читает ДОТ-СОРСНУТЫЙ production-скрипт, а не сам тест: связи между
@@ -572,7 +574,7 @@ touch "$IN/cc.avi"; rm -f "$DST/cc.avi"
 run_capture 'copy_codecs="yes"'
 assert_not_contains "copy_codecs: muxer инициализируется" "Error initializing the muxer" "$OUT_TEXT"
 if [ -f "$DST/cc.avi" ]; then pass "copy_codecs: выход создан"; else fail "copy_codecs: выход создан" "есть cc.avi" "нет"; fi
-rm -f "$IN/cc.avi" "$DST/cc.avi" "$DST/.cc.ffconv"
+rm -f "$IN/cc.avi" "$DST/cc.avi" "$MF_DST/.cc.ffconv"
 
 # ══════════════════════════════════════════════════════════════
 suite "F27: параллельный режим не отклоняет файлы ложной коллизией"
@@ -592,7 +594,7 @@ assert_not_contains "параллель: планировщик не падае�
 # При провале печатаем и вывод скрипта: по одному `ls` целевой папки причину
 # (ассерт xargs, «command not found» из чужого bash) не отличить.
 if [ -f "$DST/par1.mp4" ] && [ -f "$DST/par2.mp4" ]; then pass "параллель: оба файла перекодированы"; else fail "параллель: оба файла перекодированы" "par1.mp4 + par2.mp4" "в $DST: [$(ls "$DST" 2>/dev/null | tr '\n' ' ')]; вывод скрипта: $(printf '%s' "$OUT_TEXT" | tr '\n' '|')"; fi
-rm -f "$IN"/par*.mp4 "$DST"/par*.mp4 "$DST"/.par*.ffconv
+rm -f "$IN"/par*.mp4 "$DST"/par*.mp4 "$MF_DST"/.par*.ffconv
 
 # ══════════════════════════════════════════════════════════════
 suite "F17: готовность многочастного выхода подтверждает manifest, а не (part.1)"
@@ -614,23 +616,29 @@ split_run() {
     ) < /dev/null
 }
 
-touch "$IN/sp.mp4"; rm -f "$DST"/sp*.mp4 "$DST"/.sp.ffconv
+touch "$IN/sp.mp4"; rm -f "$DST"/sp*.mp4 "$MF_DST"/.sp.ffconv
 # Осиротевшая part.1 без manifest — ровно тот случай, где старый код сдавался.
 : > "$DST/sp (part.1).mp4"
 split_run
 if log_has "-c:v libx264"; then pass "осиротевшая (part.1): файл дообработан, а не пропущен"; else fail "осиротевшая (part.1): файл дообработан" "ffmpeg вызван" "пропущен как готовый"; fi
 
 # Успешный полный прогон → manifest complete со всеми частями.
-rm -f "$DST"/sp*.mp4 "$DST"/.sp.ffconv
+rm -f "$DST"/sp*.mp4 "$MF_DST"/.sp.ffconv
 split_run
-if [ -f "$DST/.sp.ffconv" ]; then pass "полный прогон: manifest записан"; else fail "полный прогон: manifest записан" "есть .sp.ffconv" "нет"; fi
-assert_contains "manifest: помечен complete" "state=complete" "$(cat "$DST/.sp.ffconv" 2>/dev/null)"
-MF_PARTS=$(grep -c '^output=' "$DST/.sp.ffconv" 2>/dev/null || echo 0)
+if [ -f "$MF_DST/.sp.ffconv" ]; then pass "полный прогон: manifest записан"; else fail "полный прогон: manifest записан" "есть .sp.ffconv" "нет"; fi
+assert_contains "manifest: помечен complete" "state=complete" "$(cat "$MF_DST/.sp.ffconv" 2>/dev/null)"
+MF_PARTS=$(grep -c '^output=' "$MF_DST/.sp.ffconv" 2>/dev/null || echo 0)
 assert_eq "manifest: перечислены все 4 части" "4" "$MF_PARTS"
 
-# Повтор при полном manifest → пропуск.
+# Старый полный manifest читается при dry-run и переносится при обычном повторе.
+if [ ! -e "$DST/.sp.ffconv" ]; then pass "новый manifest лежит вне назначения"; else fail "manifest вне назначения" "нет в назначении" "найден"; fi
+mv "$MF_DST/.sp.ffconv" "$DST/.sp.ffconv"
+split_run 'dry_run="yes"'
+assert_file_exists "dry-run: старый manifest остался на месте" "$DST/.sp.ffconv"
 split_run
 if log_has "-c:v libx264"; then fail "полный manifest: повтор пропущен" "ffmpeg не вызван" "перекодировал заново"; else pass "полный manifest: повтор пропущен"; fi
+assert_file_exists "повтор: manifest перенесён в служебный каталог" "$MF_DST/.sp.ffconv"
+if [ ! -e "$DST/.sp.ffconv" ]; then pass "перенос очистил папку назначения"; else fail "перенос очистил папку назначения" "нет старого файла" "найден"; fi
 
 # Удалили одну часть → manifest есть, но выход неполон → доработать, а не пропустить.
 rm -f "$DST/sp (part.3).mp4"
@@ -643,21 +651,21 @@ if log_has "-c:v libx264"; then pass "пропавшая часть: manifest о
 printf 'ИЗМЕНЁННЫЙ ИСТОЧНИК' > "$IN/sp.mp4"
 split_run
 if log_has "-c:v libx264"; then pass "изменённый источник: manifest обесценен"; else fail "изменённый источник: manifest обесценен" "ffmpeg вызван" "пропущен"; fi
-rm -f "$IN/sp.mp4" "$DST"/sp*.mp4 "$DST"/.sp.ffconv
+rm -f "$IN/sp.mp4" "$DST"/sp*.mp4 "$MF_DST"/.sp.ffconv
 
 # ══════════════════════════════════════════════════════════════
 suite "F17b: manifest обесценивается при смене настроек выхода"
 # ══════════════════════════════════════════════════════════════
 # Manifest, привязанный только к источнику, пропустил бы файл при смене контейнера —
 # запрошенный выход так и не был бы создан.
-touch "$IN/sig.mp4"; rm -f "$DST"/sig.* "$DST"/.sig.ffconv
+touch "$IN/sig.mp4"; rm -f "$DST"/sig.* "$MF_DST"/.sig.ffconv
 run_capture 'output_container=":+:mkv"'
 if [ -f "$DST/sig.mkv" ]; then pass "первый прогон: mkv создан"; else fail "первый прогон: mkv создан" "есть sig.mkv" "нет"; fi
 run_capture 'output_container=":+:mkv"'
 if log_has "-c:v libx264"; then fail "те же настройки: повтор пропущен" "ffmpeg не вызван" "вызван"; else pass "те же настройки: повтор пропущен"; fi
 run_capture 'output_container=":+:mp4"'
 if [ -f "$DST/sig.mp4" ]; then pass "смена контейнера: mp4 создан (manifest обесценен)"; else fail "смена контейнера: mp4 создан" "есть sig.mp4" "нет"; fi
-rm -f "$IN/sig.mp4" "$DST"/sig.* "$DST"/.sig.ffconv
+rm -f "$IN/sig.mp4" "$DST"/sig.* "$MF_DST"/.sig.ffconv
 
 # ══════════════════════════════════════════════════════════════
 suite "F18: прерванное кодирование не оставляет файл под финальным именем"
@@ -668,23 +676,23 @@ suite "F18: прерванное кодирование не оставляет 
 # спасает — она просто не успевает выполниться. Проверяем структурное свойство,
 # которое и даёт гарантию: имя цели не передаётся ffmpeg вовсе, оно появляется
 # только атомарным переименованием уже дописанного файла.
-touch "$IN/tx.mp4"; rm -f "$DST/tx.mp4" "$DST"/.ffconv-partial-* "$DST"/.tx.ffconv
+touch "$IN/tx.mp4"; rm -f "$DST/tx.mp4" "$DST"/.ffconv-partial-* "$MF_DST"/.tx.ffconv
 run_capture
 if log_has ".ffconv-partial-tx.mp4"; then pass "ffmpeg пишет во временное имя, а не в цель"; else fail "ffmpeg пишет во временное имя" "аргумент .ffconv-partial-tx.mp4" "ffmpeg получил финальное имя"; fi
 ENC_ARGS=$(grep -F -- "-c:v libx264" "$FFMPEG_LOG" 2>/dev/null | head -1)
 if grep -qE -- "(^| )$DST/tx\.mp4( |$)" <<< "$ENC_ARGS"; then fail "финальное имя не передаётся ffmpeg" "нет $DST/tx.mp4 в аргументах" "$ENC_ARGS"; else pass "финальное имя не передаётся ffmpeg"; fi
-rm -f "$DST/tx.mp4" "$DST/.tx.ffconv"
+rm -f "$DST/tx.mp4" "$MF_DST/.tx.ffconv"
 
 run_capture 'export MOCK_FFMPEG_FAIL=1'
 if [ ! -f "$DST/tx.mp4" ]; then pass "провал: финального имени нет"; else fail "провал: финального имени нет" "нет tx.mp4" "создан обрезанный"; fi
 if ls "$DST"/.ffconv-partial-* >/dev/null 2>&1; then fail "провал: temp убран" "нет temp" "остался: $(ls "$DST"/.ffconv-partial-* 2>/dev/null)"; else pass "провал: temp убран"; fi
-if [ ! -f "$DST/.tx.ffconv" ]; then pass "провал: manifest не записан"; else fail "провал: manifest не записан" "нет" "есть"; fi
+if [ ! -f "$MF_DST/.tx.ffconv" ]; then pass "провал: manifest не записан"; else fail "провал: manifest не записан" "нет" "есть"; fi
 
 # Успех: финальное имя появляется, temp исчезает.
 run_capture
 if [ -f "$DST/tx.mp4" ]; then pass "успех: финальный файл на месте"; else fail "успех: финальный файл на месте" "есть tx.mp4" "нет"; fi
 if ls "$DST"/.ffconv-partial-* >/dev/null 2>&1; then fail "успех: temp убран" "нет temp" "остался"; else pass "успех: temp убран"; fi
-rm -f "$IN/tx.mp4" "$DST/tx.mp4" "$DST/.tx.ffconv"
+rm -f "$IN/tx.mp4" "$DST/tx.mp4" "$MF_DST/.tx.ffconv"
 
 # ══════════════════════════════════════════════════════════════
 suite "F17/F18/F23/F26 (паритет PS1/CMD): transactional + manifest + merge"
@@ -909,7 +917,7 @@ assert_contains "length: неполная метка тоже отсекаетс
 run_capture 'start_coding=":+:00-00-10"'
 assert_not_contains "корректная метка не отвергается" "ожидается чч-мм-сс" "$OUT_TEXT"
 if log_has "-ss 10"; then pass "корректная метка доезжает до ffmpeg (-ss 10)"; else fail "корректная метка доезжает до ffmpeg" "-ss 10 в логе" "нет"; fi
-rm -f "$IN/hms.mp4" "$DST"/hms*.mp4 "$DST"/.hms*.ffconv
+rm -f "$IN/hms.mp4" "$DST"/hms*.mp4 "$MF_DST"/.hms*.ffconv
 
 # ══════════════════════════════════════════════════════════════
 suite "D2: overwrite_existing=yes убирает выходы прошлого прогона по manifest"
@@ -935,13 +943,14 @@ d2_setup() {
     local dd="$DST" od="$D2_OTHER" sep="/" eol="" k
     case "$1" in win|winlf) dd="$W_DST"; od="$W_OTHER"; sep='\' ;; esac
     case "$1" in win|posixcrlf) eol=$'\r' ;; esac
-    rm -f "$DST"/ov* "$DST/.ov.ffconv" "$D2_OTHER"/ov*
+    mkdir -p "$MF_DST"
+    rm -f "$DST"/ov* "$MF_DST/.ov.ffconv" "$MF_DST/.ov.ffconv.tmp" "$D2_OTHER"/ov*
     : > "$IN/ov.mp4"
     for k in 1 2 3; do : > "$DST/ov (part.$k).mp4"; done
     : > "$DST/ov (part.2).mkv"; : > "$D2_OTHER/ov (part.3).mp4"
     printf "%s$eol\n" "# ffconv-manifest v1" "source=x" "source_size=0" "settings=old" \
         "output=0|$dd${sep}ov (part.1).mp4" "output=0|$dd${sep}ov (part.2).mp4" "output=0|$dd${sep}ov (part.3).mp4" \
-        "output=0|$dd${sep}ov (part.2).mkv" "output=0|$od${sep}ov (part.3).mp4" "state=complete" > "$DST/.ov.ffconv"
+        "output=0|$dd${sep}ov (part.2).mkv" "output=0|$od${sep}ov (part.3).mp4" "state=complete" > "$MF_DST/.ov.ffconv"
 }
 # Проверки сценария A. $1 = платформа, $2 = dry|real, $3 = вывод прогона.
 d2_check() {
@@ -956,7 +965,7 @@ d2_check() {
     else
         assert_eq "$p: части прошлого прогона удалены" "" "$left"
         if [ -f "$DST/ov.mp4" ]; then pass "$p: новый выход создан"; else fail "$p: новый выход создан" "есть ov.mp4" "нет; вывод: $(printf '%s' "$3" | tr '\n' '|')"; fi
-        assert_eq "$p: новый manifest перечисляет один выход" "1" "$(grep -c '^output=' "$DST/.ov.ffconv" 2>/dev/null)"
+        assert_eq "$p: новый manifest перечисляет один выход" "1" "$(grep -c '^output=' "$MF_DST/.ov.ffconv" 2>/dev/null)"
     fi
     if [ -f "$DST/ov (part.2).mkv" ]; then pass "$p $2: выход в прежнем формате не тронут"; else fail "$p $2: выход в прежнем формате не тронут" "есть ov (part.2).mkv" "удалён"; fi
     if [ -f "$D2_OTHER/ov (part.3).mp4" ]; then pass "$p $2: файл вне каталога manifest не тронут"; else fail "$p $2: файл вне каталога manifest не тронут" "есть" "удалён"; fi
@@ -986,8 +995,8 @@ d2_incomplete_setup() {   # $1 = posix|win
     local dd="$DST" sep="/" eol="" body
     if [ "$1" = "win" ]; then dd="$W_DST"; sep='\'; eol=$'\r'; fi
     rm -f "$DST/ov.mp4"; : > "$DST/ov (part.9).mp4"
-    body=$(grep -v '^state=complete' "$DST/.ov.ffconv")
-    printf '%s\n' "$body" "output=0|$dd${sep}ov (part.9).mp4$eol" "state=complete$eol" > "$DST/.ov.ffconv"
+    body=$(grep -v '^state=complete' "$MF_DST/.ov.ffconv")
+    printf '%s\n' "$body" "output=0|$dd${sep}ov (part.9).mp4$eol" "state=complete$eol" > "$MF_DST/.ov.ffconv"
 }
 # Сценарий C: новый прогон ([split] start) даёт ОДНУ часть «ov (part.1).mp4» — её имя
 # есть и в старом manifest сценария A. Очистка идёт ПОСЛЕ успеха всех частей: удаление до
@@ -1004,12 +1013,12 @@ d2_part_check() {   # $1 = платформа, $2 = ok|fail|dry, $3 = вывод
         ok)
             assert_eq "$p, одна новая часть: (part.2)/(part.3) удалены, (part.1) на месте" " part.1" "$left"
             if [ -s "$DST/ov (part.1).mp4" ]; then pass "$p, одна новая часть: (part.1) заменена новой"; else fail "$p, одна новая часть: (part.1) заменена новой" "непустая (part.1)" "пустая — старая; вывод: $(printf '%s' "$3" | tr '\n' '|')"; fi
-            assert_eq "$p, одна новая часть: manifest перечисляет её одну" "1" "$(grep -c '^output=' "$DST/.ov.ffconv" 2>/dev/null)"
+            assert_eq "$p, одна новая часть: manifest перечисляет её одну" "1" "$(grep -c '^output=' "$MF_DST/.ov.ffconv" 2>/dev/null)"
             ;;
         fail)
             assert_eq "$p, провал кодирования: выходы прошлого прогона на месте" " part.1 part.2 part.3" "$left"
             if [ ! -s "$DST/ov (part.1).mp4" ]; then pass "$p, провал кодирования: (part.1) прошлого прогона не подменена"; else fail "$p, провал кодирования: (part.1) прошлого прогона не подменена" "пустая (part.1)" "перезаписана"; fi
-            assert_eq "$p, провал кодирования: manifest прошлого прогона не тронут" "5" "$(grep -c '^output=' "$DST/.ov.ffconv" 2>/dev/null)"
+            assert_eq "$p, провал кодирования: manifest прошлого прогона не тронут" "5" "$(grep -c '^output=' "$MF_DST/.ov.ffconv" 2>/dev/null)"
             ;;
         dry)
             assert_eq "$p dry_run, одна новая часть: ничего не удалено" " part.1 part.2 part.3" "$left"
@@ -1031,12 +1040,12 @@ d2_check "SH" dry "$OUT_TEXT"
 run_capture 'overwrite_existing="yes"'
 d2_check "SH" real "$OUT_TEXT"
 d2_setup posix
-mkdir -p "$DST/.ov.ffconv.tmp"
+mkdir -p "$MF_DST/.ov.ffconv.tmp"
 run_capture 'dry_run="no"; overwrite_existing="yes"; format_files_in="mp4"'
 assert_file_exists "SH: ошибка manifest сохраняет старую часть" "$DST/ov (part.3).mp4"
 assert_contains "SH: ошибка manifest видна" "Не удалось записать manifest" "$OUT_TEXT"
-assert_contains "SH: старый manifest сохранён" "settings=old" "$(cat "$DST/.ov.ffconv")"
-rmdir "$DST/.ov.ffconv.tmp"
+assert_contains "SH: старый manifest сохранён" "settings=old" "$(cat "$MF_DST/.ov.ffconv")"
+rmdir "$MF_DST/.ov.ffconv.tmp"
 d2_inplace posix
 run_capture 'folder_sources="$D2_IP"' 'folder_destination="$D2_IP"' 'start_coding=":+:00-00-10"' 'overwrite_existing="yes"' 'format_files_in="mp4"'
 assert_eq "SH in-place: входной файл, перечисленный в manifest, не удалён" "ORIGINAL" "$(cat "$D2_IP/ip.mp4" 2>/dev/null)"
@@ -1075,8 +1084,8 @@ D2_CRLF=""
 while IFS= read -r _l || [ -n "$_l" ]; do
     case "$_l" in output=*ov.mp4) _l="${_l%ov.mp4}ov (part.1).mp4" ;; esac
     D2_CRLF="$D2_CRLF$_l"$'\r\n'
-done < "$DST/.ov.ffconv"
-printf '%s' "$D2_CRLF" > "$DST/.ov.ffconv"
+done < "$MF_DST/.ov.ffconv"
+printf '%s' "$D2_CRLF" > "$MF_DST/.ov.ffconv"
 run_capture
 if log_has "-c:v libx264"; then fail "SH: законченный manifest с CRLF — файл пропущен" "ffmpeg не вызван" "перекодирован; вывод: $(printf '%s' "$OUT_TEXT" | tr '\n' '|')"; else pass "SH: законченный manifest с CRLF — файл пропущен"; fi
 
@@ -1127,6 +1136,10 @@ else
     d2_check "PS1 overwrite=no" dry "$D2_OUT"
     d2_ps1 "$W_IN" "$W_DST" "\$overwrite_existing='no'"
     d2_check "PS1 overwrite=no" real "$D2_OUT"
+    mv "$MF_DST/.ov.ffconv" "$DST/.ov.ffconv"
+    d2_ps1 "$W_IN" "$W_DST" "\$overwrite_existing='no'"
+    assert_file_exists "PS1: готовый manifest перенесён" "$MF_DST/.ov.ffconv"
+    if [ -e "$DST/.ov.ffconv" ]; then fail "PS1: папка назначения очищена" "нет старого manifest" "остался"; else pass "PS1: папка назначения очищена"; fi
     d2_incomplete_setup win
     d2_ps1 "$W_IN" "$W_DST" "\$overwrite_existing='no'"
     d2_incomplete_check "PS1" "$D2_OUT"
@@ -1141,12 +1154,12 @@ else
     d2_ps1 "$W_IN" "$W_DST" "\$start_coding=':+:00-00-10'"
     d2_part_check "PS1" ok "$D2_OUT" win
     d2_setup win
-    mkdir -p "$DST/.ov.ffconv.tmp"
+    mkdir -p "$MF_DST/.ov.ffconv.tmp"
     d2_ps1 "$W_IN" "$W_DST"
     assert_file_exists "PS1: ошибка manifest сохраняет старую часть" "$DST/ov (part.3).mp4"
     assert_contains "PS1: ошибка manifest видна" "Не удалось записать manifest" "$D2_OUT"
-    assert_contains "PS1: старый manifest сохранён" "settings=old" "$(cat "$DST/.ov.ffconv")"
-    rmdir "$DST/.ov.ffconv.tmp"
+    assert_contains "PS1: старый manifest сохранён" "settings=old" "$(cat "$MF_DST/.ov.ffconv")"
+    rmdir "$MF_DST/.ov.ffconv.tmp"
     # Метка языка meta — на sidecar (паритет с .sh): -map 0 кладёт встроенные субтитры первыми.
     MS_DIR="$WORK/ms_ps1"; rm -rf "$MS_DIR"; mkdir -p "$MS_DIR/in" "$MS_DIR/out"
     : > "$MS_DIR/in/sm.mp4"; printf '1\n00:00:00,000 --> 00:00:01,000\nX\n' > "$MS_DIR/in/sm.srt"
@@ -1169,7 +1182,7 @@ foreach ($name in 'Get-CanonPath', 'Get-CollisionKey', 'New-CollisionMap', 'Remo
 function Test-Path { return $true }
 function Log-Msg { param([string]$Level, [string]$Msg) Write-Output "LOG=$Msg" }
 $dry_run = 'yes'
-function Purge { Remove-ManifestOutputs -OldOutputs @('C:\out\X.mp4') -ManifestPath 'C:\out\.a.ffconv' -Source 'C:\in\a.avi' -Ext 'mp4' -NewOutputs @('C:\out\x.mp4') }
+function Purge { Remove-ManifestOutputs -OldOutputs @('C:\out\X.mp4') -OutputDirectory 'C:\out' -Source 'C:\in\a.avi' -Ext 'mp4' -NewOutputs @('C:\out\x.mp4') }
 Write-Output ("WIN=" + ((Purge) -join '|'))
 $IsLinux = $true
 Write-Output ("LINUX=" + ((Purge) -join '|'))
@@ -1264,19 +1277,19 @@ CSEOF
         d2_cmd "$W_IN" "$W_DST" 'set "start_coding=:+:00-00-10"'
         d2_part_check "CMD" ok "$D2_OUT" win
         d2_setup win
-        mkdir -p "$DST/.ov.ffconv.tmp"
+        mkdir -p "$MF_DST/.ov.ffconv.tmp"
         d2_cmd "$W_IN" "$W_DST"
         assert_file_exists "CMD: ошибка manifest сохраняет старую часть" "$DST/ov (part.3).mp4"
         assert_contains "CMD: ошибка manifest видна" "Не удалось записать manifest" "$D2_OUT"
-        assert_contains "CMD: старый manifest сохранён" "settings=old" "$(cat "$DST/.ov.ffconv")"
-        rmdir "$DST/.ov.ffconv.tmp"
+        assert_contains "CMD: старый manifest сохранён" "settings=old" "$(cat "$MF_DST/.ov.ffconv")"
+        rmdir "$MF_DST/.ov.ffconv.tmp"
         d2_setup win
-        printf 'state=complete\r\n' > "$DST/.ov.ffconv.tmp"
-        d2_cmd "$W_IN" "$W_DST" "attrib +R \"$W_DST\\.ov.ffconv.tmp\""
-        cmd //c attrib -R "$W_DST\\.ov.ffconv.tmp" > /dev/null 2>&1
+        printf 'state=complete\r\n' > "$MF_DST/.ov.ffconv.tmp"
+        d2_cmd "$W_IN" "$W_DST" "attrib +R \"$W_MF_DST\\.ov.ffconv.tmp\""
+        cmd //c attrib -R "$W_MF_DST\\.ov.ffconv.tmp" > /dev/null 2>&1
         assert_file_exists "CMD: readonly manifest сохраняет старую часть" "$DST/ov (part.3).mp4"
         assert_contains "CMD: readonly manifest — явный отказ" "Не удалось записать manifest" "$D2_OUT"
-        assert_contains "CMD: readonly manifest не подменяет старый" "settings=old" "$(cat "$DST/.ov.ffconv")"
+        assert_contains "CMD: readonly manifest не подменяет старый" "settings=old" "$(cat "$MF_DST/.ov.ffconv")"
         # Битый выход, который не удаляется (только чтение; так же — открытый в плеере):
         # del печатал ошибку, ворота «выхода нет» оставались закрыты, и битый файл
         # молча засчитывался в «пропущено». SH и PS1 после удаления кодируют всегда —
@@ -1300,9 +1313,12 @@ CSEOF
         # Действительный (подпись — из manifest, только что записанного CMD), переведённый
         # в LF. Выход перечислен под другим именем, базового нет — пропуск решает manifest.
         mv "$DST/ov.mp4" "$DST/ov (part.1).mp4"
-        sed -i -e 's/\r$//' -e 's/ov\.mp4$/ov (part.1).mp4/' "$DST/.ov.ffconv"
+        sed -i -e 's/\r$//' -e 's/ov\.mp4$/ov (part.1).mp4/' "$MF_DST/.ov.ffconv"
+        mv "$MF_DST/.ov.ffconv" "$DST/.ov.ffconv"
         d2_cmd "$W_IN" "$W_DST" 'set "overwrite_existing=no"'
         if [ ! -f "$DST/ov.mp4" ]; then pass "CMD: законченный manifest с LF — файл пропущен"; else fail "CMD: законченный manifest с LF — файл пропущен" "ov.mp4 не создан" "перекодирован; вывод: $(printf '%s' "$D2_OUT" | tr '\n' '|')"; fi
+        assert_file_exists "CMD: готовый manifest перенесён" "$MF_DST/.ov.ffconv"
+        if [ -e "$DST/.ov.ffconv" ]; then fail "CMD: папка назначения очищена" "нет старого manifest" "остался"; else pass "CMD: папка назначения очищена"; fi
         # S13. F12 в CMD сверял %~f: длинное и 8.3-написание одного каталога давали
         # «разные» пути, и in-place с destination в 8.3-форме источника (или наоборот)
         # не отклонялся. Маркер — ASCII-часть строки FAIL: «[FAIL] same.mp4:».
@@ -1425,7 +1441,7 @@ CSEOF
         rm -rf "$RT_SRC" "$RT_OUT"*
     fi
 fi
-rm -rf "$D2_IP" "$D2_OTHER" "$IN/ov.mp4" "$DST"/ov* "$DST/.ov.ffconv"
+rm -rf "$D2_IP" "$D2_OTHER" "$IN/ov.mp4" "$DST"/ov* "$MF_DST/.ov.ffconv"
 
 # ══════════════════════════════════════════════════════════════
 suite "Разбиение: исходник с именем части не затирает выход другого исходника"

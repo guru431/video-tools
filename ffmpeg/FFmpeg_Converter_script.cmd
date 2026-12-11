@@ -892,18 +892,41 @@ rem а goto из тела for обрывал бы перечисление фа�
 		rem перечисленные выходы на месте. Раньше признаком готовности считалось наличие
 		rem одной лишь `(part.1)` — если остальные части не создались (обрыв, падение,
 		rem нехватка места), весь input молча пропускался, а хвост исходника терялся.
-		set "_mf=%folder_destination%!file_path!.!file_name!.ffconv"
+		if not defined _mf_root call :init_manifest_state
+		if not defined _mf_root (
+			echo [FAIL] Не удалось определить служебный каталог конвертера
+			set /a "total_fail+=1"
+			exit /b
+		)
+		set "_mf_dir=!_mf_root!!file_path!"
+		set "_mf=!_mf_dir!.!file_name!.ffconv"
+		set "_mf_legacy=%folder_destination%!file_path!.!file_name!.ffconv"
+		set "_mf_header="
+		if exist "!_mf_legacy!" for /f "usebackq delims=" %%H in ("!_mf_legacy!") do if not defined _mf_header set "_mf_header=%%H"
+		if not "!_mf_header!"=="# ffconv-manifest v1" set "_mf_legacy="
+		set "_mf_read=!_mf!"
+		if not exist "!_mf!" if defined _mf_legacy set "_mf_read=!_mf_legacy!"
+		for %%O in ("!_canon_out!") do set "_pg_dir=%%~sdpO"
 		set "_file_sig=!settings_sig!|fmt=!current_format_out!|copy=%copy_codecs%"
 		set "_mf_complete="
 		set "_mf_stale="
-		if not "%overwrite_existing%"=="yes" call :manifest_is_complete "!_mf!" "!full_path!" "!_file_sig!"
+		if not "%overwrite_existing%"=="yes" call :manifest_is_complete "!_mf_read!" "!full_path!" "!_file_sig!"
 		if defined _mf_complete (
+			if not "%dry_run%"=="yes" if not "!_mf_read!"=="!_mf!" call :migrate_legacy_manifest
 			set /a "total_skip+=1"
 			goto :eof
 		)
 
 		if not exist "%folder_destination%!file_path!!file_name!!part_suffix_known!.!current_format_out!" set "_do_encode=1"
 		if defined _do_encode (
+				if not "%dry_run%"=="yes" (
+					call :ensure_manifest_dir
+					if errorlevel 1 (
+						echo [FAIL] Не удалось создать служебный каталог: !_mf_dir!
+						set /a "total_fail+=1"
+						exit /b
+					)
+				)
 				rem S11. overwrite_existing=no, но manifest этого входа обесценен - источник или
 				rem настройки сменились - и файл всё-таки перекодируется: хвост прошлого прогона
 				rem убирается так же, как при overwrite=yes (после успеха), - иначе новый
@@ -1174,17 +1197,16 @@ rem а goto из тела for обрывал бы перечисление фа�
 				rem проверку. Частичный успех manifest'а не получает намеренно.
 				rem D2/S11. Хвост прошлого прогона - только когда все части нового на месте:
 				rem при провале любой части старые выходы не трогаются вовсе. Зовётся ДО
-				rem подмены manifest: список старых выходов читается из прежнего !_mf!.
+				rem подмены manifest: список старых выходов читается из прежнего !_mf_read!.
 				if not "%dry_run%"=="yes" (
 					if defined _mf_any_fail (
 						del "!_mf!.tmp" 2>nul
 					) else (
-						if exist "!_mf!.tmp" (
-							call :commit_manifest "!_mf!" "!full_path!" "!current_format_out!" "!_pg_new!"
-						)
+						call :commit_manifest
 					)
 				) else (
-					if defined _pg_new call :purge_manifest_outputs "!_mf!" "!full_path!" "!current_format_out!" "!_pg_new!"
+					set "_pg_mf=!_mf_read!"
+					if defined _pg_new call :purge_manifest_outputs
 				)
 				if defined _pg_new del "!_pg_new!" 2>nul
 		) else (
@@ -1430,6 +1452,38 @@ if "!_d!"=="a" (endlocal & set "%~2=%_num%" & exit /b)
 endlocal & exit /b
 
 rem --- Manifest готовности: input -> outputs -> completion state ---
+:init_manifest_state
+set "_mf_key="
+for /f "delims=" %%H in ('powershell -NoProfile -Command "$k=[IO.Path]::GetFullPath($env:folder_destination).Replace('\','/').TrimEnd('/'); $k=[regex]::Replace($k,'[A-Z]',{param($m) $m.Value.ToLowerInvariant()}); $sha=[Security.Cryptography.SHA256]::Create(); [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($k))).Replace('-','').ToLowerInvariant()"') do set "_mf_key=%%H"
+if not defined _mf_key exit /b 1
+set "_mf_base=!FFCONV_STATE_DIR!"
+if not defined _mf_base set "_mf_base=!LOCALAPPDATA!\FFmpegConverter\state"
+for %%D in ("!_mf_base!") do set "_mf_root=%%~fD\!_mf_key!"
+exit /b 0
+
+:ensure_manifest_dir
+if not exist "!_mf_dir!\." md "!_mf_dir!" 2>nul
+if exist "!_mf_dir!\." exit /b 0
+exit /b 1
+
+:migrate_legacy_manifest
+set "_mf_migrate="
+call :ensure_manifest_dir
+if errorlevel 1 goto :_mf_migrate_fail
+set "_mf_migrate=!_mf!.migrate.!RANDOM!!RANDOM!"
+copy /y "!_mf_legacy!" "!_mf_migrate!" >nul 2>&1
+if errorlevel 1 goto :_mf_migrate_fail
+if exist "!_mf!" goto :_mf_migrate_fail
+move /-y "!_mf_migrate!" "!_mf!" <nul >nul 2>&1
+if errorlevel 1 goto :_mf_migrate_fail
+if exist "!_mf_migrate!" goto :_mf_migrate_fail
+del "!_mf_legacy!" 2>nul
+exit /b 0
+:_mf_migrate_fail
+if defined _mf_migrate if exist "!_mf_migrate!" del "!_mf_migrate!" 2>nul
+echo [WARN] Не удалось перенести manifest: !_mf_legacy!
+exit /b 1
+
 rem Построчный формат (не JSON: CMD его не разберёт), одинаковый на трёх платформах:
 rem   # ffconv-manifest v1
 rem   source=<путь>
@@ -1494,20 +1548,20 @@ rem Зовётся ПОСЛЕ успеха всех частей: удалени
 rem пользователя без единого выхода. Иначе прогон с меньшим числом частей оставлял
 rem старые "(part.k)" на диске - вне нового manifest, вперемешку с новыми. Список
 rem берётся из manifest, а не из маски имени: удаляется только то, что этот вход
-rem действительно создал. Фильтры: каталог manifest (manifest из перенесённого дерева
+rem действительно создал. Фильтры: каталог выхода (manifest из перенесённого дерева
 rem назначения указывает в старое место), текущее расширение (выход в прежнем формате
 rem новым прогоном не пересоздаётся), сам входной файл (при destination == source
 rem прошлый выход бывает текущим входом) и выходы нового прогона (список в %4).
 rem Сравнение - по короткой форме %%~s: она одна у длинного и 8.3-написания пути; у
 rem выходов нового прогона - короткий каталог плюс имя (при dry_run файла может не быть).
 rem dry_run ничего не удаляет, а называет (D7). Паритет с .sh/.ps1.
-rem Аргументы: %1 = путь старого manifest, %2 = путь источника, %3 = расширение выхода,
-rem %4 = файл со списком выходов нового прогона (по одному на строку).
+rem Список выходов прошлого прогона читается из _mf_read, нового — из _pg_new.
 :commit_manifest
-set "_cm_mf=%~1"
-set "_cm_old=%~1.previous.!RANDOM!!RANDOM!"
+set "_cm_mf=!_mf!"
+set "_cm_old=!_mf!.previous.!RANDOM!!RANDOM!"
 set "_cm_saved="
 if exist "!_cm_old!" goto :_cm_fail
+if not exist "!_cm_mf!.tmp" goto :_cm_fail
 rem Перенаправление в каталог может не установить errorlevel. Нельзя передавать
 rem такой путь в move: каталог заменил бы manifest, после чего ушли бы старые выходы.
 if exist "!_cm_mf!.tmp\" goto :_cm_fail
@@ -1516,17 +1570,19 @@ rem Пробел перед || попал бы в саму строку echo и 
 >>"!_cm_mf!.tmp" echo state=complete|| goto :_cm_fail
 findstr /l /x /c:"state=complete" "!_cm_mf!.tmp" >nul 2>&1
 if errorlevel 1 goto :_cm_fail
-if exist "!_cm_mf!" (
-	copy /y "!_cm_mf!" "!_cm_old!" >nul 2>&1
+if exist "!_mf_read!" (
+	copy /y "!_mf_read!" "!_cm_old!" >nul 2>&1
 	if errorlevel 1 goto :_cm_fail
 	set "_cm_saved=1"
 )
 move /y "!_cm_mf!.tmp" "!_cm_mf!" >nul 2>&1
 if errorlevel 1 goto :_cm_fail
-if exist "!_cm_old!" (
-	if not "%~4"=="" call :purge_manifest_outputs "!_cm_old!" "%~2" "%~3" "%~4"
+if defined _cm_saved (
+	set "_pg_mf=!_cm_old!"
+	if defined _pg_new call :purge_manifest_outputs
 	del "!_cm_old!" 2>nul
 )
+if defined _mf_legacy del "!_mf_legacy!" 2>nul
 exit /b 0
 :_cm_fail
 if defined _cm_saved del "!_cm_old!" 2>nul
@@ -1536,13 +1592,9 @@ set /a "total_fail+=1"
 exit /b 1
 
 :purge_manifest_outputs
-set "_pg_mf=%~1"
-set "_pg_src=%~2"
-set "_pg_ext=.%~3"
-set "_pg_newf=%~4"
+set "_pg_ext=.!current_format_out!"
 if not exist "!_pg_mf!" exit /b
-for %%M in ("!_pg_mf!") do set "_pg_dir=%%~sdpM"
-for %%S in ("!_pg_src!") do set "_pg_in=%%~sfS"
+for %%S in ("!full_path!") do set "_pg_in=%%~sfS"
 for /f "usebackq tokens=1,* delims==" %%a in ("!_pg_mf!") do (
 	if "%%a"=="output" (
 		set "_pg_line=%%b"
@@ -1550,7 +1602,7 @@ for /f "usebackq tokens=1,* delims==" %%a in ("!_pg_mf!") do (
 			if exist "%%y" for %%O in ("%%y") do (
 				set "_pg_attr=%%~aO"
 				set "_pg_keep="
-				for /f "usebackq delims=" %%N in ("!_pg_newf!") do for %%P in ("%%N") do if /i "%%~sdpP%%~nxP"=="%%~sdpO%%~nxO" set "_pg_keep=1"
+			for /f "usebackq delims=" %%N in ("!_pg_new!") do for %%P in ("%%N") do if /i "%%~sdpP%%~nxP"=="%%~sdpO%%~nxO" set "_pg_keep=1"
 				if not defined _pg_keep if not "!_pg_attr:~0,1!"=="d" if /i "%%~sdpO"=="!_pg_dir!" if /i not "%%~sfO"=="!_pg_in!" if /i "%%~xO"=="!_pg_ext!" (
 					if "%dry_run%"=="yes" (
 						echo [DRY-RUN] после успешного кодирования был бы удалён выход прошлого прогона: %%~fO& call :log_msg "INFO" "[DRY-RUN] после успешного кодирования был бы удалён выход прошлого прогона: %%~fO"

@@ -23,6 +23,7 @@ source "$TESTS_DIR/lib/framework.sh"
 
 WORK=$(mktemp -d /tmp/test_ff_a18_XXXXXX)
 IN="$WORK/in"; DST="$WORK/out"; FFMPEG_LOG="$WORK/mock.log"
+MF_DST=$(manifest_fixture_dir "$DST")
 mkdir -p "$IN" "$DST"
 
 # Значения читает ДОТ-СОРСНУТЫЙ production-скрипт, а не сам тест: связи между
@@ -130,20 +131,20 @@ suite "F4: молчаливый провал финального rename → FAI
 # увеличивал success и писал manifest для отсутствующего результата. Провал rename
 # воспроизводим детерминированно: цель занята КАТАЛОГОМ — mv кладёт temp внутрь него,
 # и файла-цели не появляется.
-touch "$IN/rn.mp4"; rm -f "$DST/rn.mp4" "$DST/.rn.ffconv"
+touch "$IN/rn.mp4"; rm -f "$DST/rn.mp4" "$MF_DST/.rn.ffconv"
 mkdir -p "$DST/rn.mp4"   # имя цели занято каталогом → публикация файла невозможна
 run_capture
 assert_contains "rename-провал: помечен FAIL" "не удалось опубликовать результат" "$OUT_TEXT"
 assert_not_contains "rename-провал: НЕ помечен OK" "-> rn.mp4 (" "$OUT_TEXT"
-if [ ! -f "$DST/.rn.ffconv" ]; then pass "rename-провал: manifest не записан"; else fail "rename-провал: manifest не записан" "нет .rn.ffconv" "записан"; fi
-rm -rf "$IN/rn.mp4" "$DST/rn.mp4" "$DST"/.ffconv-partial-* "$DST/.rn.ffconv"
+if [ ! -f "$MF_DST/.rn.ffconv" ]; then pass "rename-провал: manifest не записан"; else fail "rename-провал: manifest не записан" "нет .rn.ffconv" "записан"; fi
+rm -rf "$IN/rn.mp4" "$DST/rn.mp4" "$DST"/.ffconv-partial-* "$MF_DST/.rn.ffconv"
 
 # Контроль: обычный успешный rename по-прежнему даёт OK + manifest.
-touch "$IN/rn.mp4"; rm -f "$DST/rn.mp4" "$DST/.rn.ffconv"
+touch "$IN/rn.mp4"; rm -f "$DST/rn.mp4" "$MF_DST/.rn.ffconv"
 run_capture
 if [ -f "$DST/rn.mp4" ]; then pass "rename-успех: цель опубликована"; else fail "rename-успех: цель опубликована" "есть rn.mp4" "нет"; fi
-if [ -f "$DST/.rn.ffconv" ]; then pass "rename-успех: manifest записан"; else fail "rename-успех: manifest записан" "есть .rn.ffconv" "нет"; fi
-rm -f "$IN/rn.mp4" "$DST/rn.mp4" "$DST/.rn.ffconv"
+if [ -f "$MF_DST/.rn.ffconv" ]; then pass "rename-успех: manifest записан"; else fail "rename-успех: manifest записан" "есть .rn.ffconv" "нет"; fi
+rm -f "$IN/rn.mp4" "$DST/rn.mp4" "$MF_DST/.rn.ffconv"
 
 # Паритет PS1/CMD (source-scan): rename проверяется.
 # Переименование и подтверждение живут в Publish-EncodedResult — общей функции

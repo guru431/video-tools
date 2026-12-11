@@ -787,7 +787,11 @@ publish_result() {
 		if [ "$in_reported" -eq 0 ]; then in_sz=$(file_size "$src"); in_reported=1; produced_src_sz="$in_sz"; fi
 		# Размеры уходят в manifest вместе с путём: пересчитывать их там же, где
 		# они только что получены, — лишний stat на каждый выход.
-		produced+=("${out_sz}|${dst}")
+		local recorded_path="$dst"
+		if [ -n "${manifest_windows_destination:-}" ]; then
+			recorded_path="$manifest_windows_destination/${dst#"${folder_destination%/}/"}"
+		fi
+		produced+=("${out_sz}|${recorded_path}")
 		put_result "ok:${out_sz}:${in_sz}"
 		return 0
 	fi
@@ -833,6 +837,42 @@ remote_fallback_allowed() {
 }
 
 # --- Manifest готовности: input → outputs → completion state ---
+# Ключ назначения общий с PS1 и CMD, чтобы переключение оболочки не теряло состояние.
+init_manifest_state() {
+	local root key digest
+	manifest_windows_destination=""
+	case "$OSTYPE" in
+		msys*|cygwin*)
+			root=$(cygpath -au "${FFCONV_STATE_DIR:-${LOCALAPPDATA}/FFmpegConverter/state}") || return 1
+			manifest_windows_destination=$(cygpath -am "$folder_destination") || return 1
+			manifest_windows_destination="${manifest_windows_destination%/}"
+			lower_ascii "$manifest_windows_destination"; key="$LOWER_ASCII"
+			;;
+		*)
+			root=${FFCONV_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ffmpeg-converter}
+			key=${folder_destination%/}
+			;;
+	esac
+	if command -v sha256sum >/dev/null 2>&1; then
+		digest=$(printf '%s' "$key" | sha256sum) || return 1
+	else
+		digest=$(printf '%s' "$key" | shasum -a 256) || return 1
+	fi
+	manifest_root="${root%/}/${digest%% *}"
+}
+
+# Копирование во временную запись в новом каталоге работает и между томами.
+migrate_manifest_file() {
+	local from="$1" to="$2" tmp="$2.migrate.$$.$RANDOM"
+	[ ! -e "$to" ] || return 1
+	if cp -- "$from" "$tmp" && mv -n -- "$tmp" "$to" && [ ! -e "$tmp" ]; then
+		rm -f -- "$from"
+	else
+		rm -f -- "$tmp"
+		return 1
+	fi
+}
+
 # Построчный формат (не JSON: CMD его не разберёт), одинаковый на трёх платформах:
 #   # ffconv-manifest v1
 #   source=<путь>
@@ -848,6 +888,7 @@ remote_fallback_allowed() {
 manifest_write() {
 	local mf="$1" src="$2" src_size="$3" sig="$4"; shift 4
 	local tmp="${mf}.tmp" o
+	[ ! -d "$mf" ] || return 1
 	{
 		echo "# ffconv-manifest v1"
 		echo "source=$src"
@@ -897,6 +938,7 @@ manifest_is_complete() {
 		case "$line" in output=*) ;; *) continue ;; esac
 		line="${line#output=}"
 		sz="${line%%|*}"; path="${line#*|}"
+		[ -z "${manifest_windows_destination:-}" ] || path="${path//\\//}"
 		[ -f "$path" ] || return 1
 		[ "$(file_size "$path")" = "$sz" ] || return 1
 	done < "$mf"
@@ -924,20 +966,20 @@ manifest_read_outputs() {
 # Не раньше: удаление до кодирования при провале (ffmpeg, диск, служба, Ctrl+C)
 # оставляло пользователя без единого выхода — ни старого, ни нового. Список берётся из
 # manifest (manifest_read_outputs), а не из маски имени: удаляется только то, что этот
-# вход действительно создал. Фильтры: каталог manifest (manifest из перенесённого
+# вход действительно создал. Фильтры: каталог выхода (manifest из перенесённого
 # дерева назначения указывает в старое место), текущее расширение (выход в прежнем
 # формате новым прогоном не пересоздаётся), сам входной файл (при destination == source
 # прошлый выход бывает текущим входом) и выходы нового прогона (их только что
 # опубликовали). dry_run ничего не удаляет, а называет (D7): ожидаемые имена частей
 # известны и холостому прогону. S11: и при overwrite_existing = no, когда manifest
 # обесценен (MANIFEST_STALE) и файл перекодируется.
-# Аргументы: старые выходы (построчно), manifest, источник, расширение, новые выходы
+# Аргументы: старые выходы (построчно), каталог выхода, источник, расширение, новые выходы
 # (построчно).
 purge_manifest_outputs() {
-	local old="$1" mf="$2" src="$3" ext="$4" new="$5"
+	local old="$1" output_dir="$2" src="$3" ext="$4" new="$5"
 	[ -n "$old" ] || return 0
-	local path mf_dir in_key ext_key nl=$'\n' new_keys=$'\n'
-	canon_path "$mf"; collision_key "${CANON_PATH%/*}"; mf_dir="$COLLISION_KEY"
+	local path out_dir_key in_key ext_key nl=$'\n' new_keys=$'\n'
+	canon_path "${output_dir%/}/."; collision_key "${CANON_PATH%/*}"; out_dir_key="$COLLISION_KEY"
 	canon_path "$src"; collision_key "$CANON_PATH"; in_key="$COLLISION_KEY"
 	collision_key ".$ext"; ext_key="$COLLISION_KEY"
 	while IFS= read -r path; do
@@ -945,9 +987,10 @@ purge_manifest_outputs() {
 		canon_path "$path"; collision_key "$CANON_PATH"; new_keys="$new_keys$COLLISION_KEY$nl"
 	done <<< "$new"
 	while IFS= read -r path; do
+		[ -z "${manifest_windows_destination:-}" ] || path="${path//\\//}"
 		[ -n "$path" ] && [ -f "$path" ] || continue
 		canon_path "$path"; collision_key "$CANON_PATH"
-		[ "${COLLISION_KEY%/*}" = "$mf_dir" ] || continue
+		[ "${COLLISION_KEY%/*}" = "$out_dir_key" ] || continue
 		[ "$COLLISION_KEY" = "$in_key" ] && continue
 		case "$COLLISION_KEY" in *"$ext_key") ;; *) continue ;; esac
 		case "$new_keys" in *"$nl$COLLISION_KEY$nl"*) continue ;; esac
@@ -1298,9 +1341,22 @@ encode_file() {
 	# перечисленные выходы на месте. Раньше признаком готовности считалось наличие одной
 	# лишь `(part.1)` — если остальные части не создались (обрыв, падение, нехватка
 	# места), весь input молча пропускался как «уже готовый» и хвост терялся навсегда.
-	local manifest="${folder_destination}${file_path}.${file_name}.ffconv"
+	local output_dir="${folder_destination}${file_path}"
+	local legacy_manifest="${output_dir}.${file_name}.ffconv"
+	local manifest="${manifest_root}/${file_path#/}.${file_name}.ffconv"
+	local previous_manifest="$manifest" legacy_header
+	if [ -f "$legacy_manifest" ]; then
+		IFS= read -r legacy_header < "$legacy_manifest" || :
+		if [ "${legacy_header%$'\r'}" != '# ffconv-manifest v1' ]; then legacy_manifest=""; fi
+	fi
+	if [ ! -f "$manifest" ] && [ -f "$legacy_manifest" ]; then previous_manifest="$legacy_manifest"; fi
 	local file_sig="${settings_sig}|fmt=${current_format_out}|copy=${copy_codecs}"
-	if [ "$overwrite_existing" != "yes" ] && manifest_is_complete "$manifest" "$full_path" "$file_sig"; then
+	if [ "$overwrite_existing" != "yes" ] && manifest_is_complete "$previous_manifest" "$full_path" "$file_sig"; then
+		if [ "$dry_run" != "yes" ] && [ "$previous_manifest" != "$manifest" ]; then
+			if ! mkdir -p -- "${manifest%/*}" || ! migrate_manifest_file "$previous_manifest" "$manifest"; then
+				log_msg "WARN" "Не удалось перенести manifest: $previous_manifest"
+			fi
+		fi
 		put_result "skip"
 		return
 	fi
@@ -1319,7 +1375,7 @@ encode_file() {
 	# путей: оба публикуют результат под теми же именами частей.
 	local old_outputs=""
 	if [ "$overwrite_existing" = "yes" ]; then
-		manifest_read_outputs "$manifest"; old_outputs="$MANIFEST_OUTPUTS"
+		manifest_read_outputs "$previous_manifest"; old_outputs="$MANIFEST_OUTPUTS"
 	fi
 
 	# F7. overwrite_existing=yes → готовый файл не считаем финальным и перекодируем с
@@ -1351,7 +1407,23 @@ encode_file() {
 		# новыми. Стоит ПОСЛЕ проверки готового выхода: валидный выход при
 		# overwrite = no пропускается, и его соседей это правило не трогает.
 		if [ "${MANIFEST_STALE:-no}" = "yes" ]; then
-			manifest_read_outputs "$manifest"; old_outputs="$MANIFEST_OUTPUTS"
+			manifest_read_outputs "$previous_manifest"; old_outputs="$MANIFEST_OUTPUTS"
+		fi
+	fi
+
+	if [ "$dry_run" != "yes" ]; then
+		if [ ! -d "${manifest%/*}" ] && ! mkdir -p -- "${manifest%/*}"; then
+			log_msg "FAIL" "Не удалось создать служебный каталог: ${manifest%/*}"
+			put_result "fail"
+			return
+		fi
+		local legacy_upload="${output_dir}.${file_name}.ffconv.upload"
+		if [ "${remote_active:-no}" = "yes" ] && [ -f "$legacy_upload" ] && [ ! -e "$manifest.upload" ]; then
+			if ! migrate_manifest_file "$legacy_upload" "$manifest.upload"; then
+				log_msg "FAIL" "Не удалось перенести состояние загрузки: $legacy_upload"
+				put_result "fail"
+				return
+			fi
 		fi
 	fi
 
@@ -1976,7 +2048,7 @@ encode_file() {
 	# готовый результат. Частичный успех manifest'а не получает намеренно.
 	if [ "$dry_run" = "yes" ]; then
 		if [ "$any_fail" = "no" ]; then
-			purge_manifest_outputs "$old_outputs" "$manifest" "$full_path" "$current_format_out" "$planned_outputs"
+			purge_manifest_outputs "$old_outputs" "$output_dir" "$full_path" "$current_format_out" "$planned_outputs"
 		fi
 	elif [ "$any_fail" = "no" ] && [ ${#produced[@]} -gt 0 ]; then
 		if ! manifest_write "$manifest" "$full_path" "$produced_src_sz" "$file_sig" "${produced[@]}"; then
@@ -1986,7 +2058,8 @@ encode_file() {
 		fi
 		# D2/S11. Хвост прошлого прогона — только теперь, когда все части нового на
 		# месте: при провале любой части старые выходы не трогаются вовсе.
-		purge_manifest_outputs "$old_outputs" "$manifest" "$full_path" "$current_format_out" "$planned_outputs"
+		purge_manifest_outputs "$old_outputs" "$output_dir" "$full_path" "$current_format_out" "$planned_outputs"
+		if [ -f "$legacy_manifest" ]; then rm -f -- "$legacy_manifest"; fi
 		# Файл доделан — возобновлять нечего, и sidecar (upload_id, подпись, задачи
 		# частей) не имеет права переживать успешный прогон: иначе следующий заход
 		# по тому же файлу нашёл бы в нём идентификаторы задач, которые уже
@@ -2316,6 +2389,11 @@ elif [ "$merge_files" = "yes" ]; then
 		fi
 	fi
 else
+	if ! init_manifest_state; then
+		log_msg "FAIL" "Не удалось определить служебный каталог конвертера"
+		pause_prompt "Нажмите [Enter], чтобы выйти..."
+		exit 1
+	fi
 	# B1b. Параллельная обработка файлов — пул фоновых подоболочек.
 	#
 	# Раньше здесь был `xargs -0 -P N bash -c ...`, и он требовал протащить в дочерний

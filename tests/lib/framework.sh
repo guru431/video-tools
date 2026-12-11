@@ -116,11 +116,21 @@ export FFCONV_STATE_DIR
 # Путь фикстуры согласно формату каталога состояния. Это не проверка готовности
 # выходов: её всегда выполняет сам конвертер.
 manifest_fixture_dir() {
-    local key="${1%/}" digest
+    local key="${1%/}" parent digest
     case "$OSTYPE" in
         msys*|cygwin*)
             key=$(cygpath -am "$key") || return 1
             key=$(printf '%s' "${key%/}" | LC_ALL=C tr 'A-Z' 'a-z') || return 1
+            ;;
+        *)
+            # На macOS /var и /tmp ведут в /private. Назначение может ещё
+            # не существовать, но его родитель уже создан при подготовке теста.
+            if [ -d "$key" ]; then
+                key=$(cd -P -- "$key" && pwd -P) || return 1
+            else
+                parent=$(cd -P -- "${key%/*}" && pwd -P) || return 1
+                key="${parent%/}/${key##*/}"
+            fi
             ;;
     esac
     if command -v sha256sum >/dev/null 2>&1; then

@@ -844,7 +844,7 @@ init_manifest_state() {
 	case "$OSTYPE" in
 		msys*|cygwin*)
 			root=$(cygpath -au "${FFCONV_STATE_DIR:-${LOCALAPPDATA}/FFmpegConverter/state}") || return 1
-			manifest_windows_destination=$(cygpath -am "$folder_destination") || return 1
+			manifest_windows_destination=$(cygpath -alm "$folder_destination") || return 1
 			manifest_windows_destination="${manifest_windows_destination%/}"
 			lower_ascii "$manifest_windows_destination"; key="$LOWER_ASCII"
 			;;

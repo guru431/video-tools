@@ -117,20 +117,18 @@ export FFCONV_STATE_DIR
 # выходов: её всегда выполняет сам конвертер.
 manifest_fixture_dir() {
     local key="${1%/}" parent digest
+    # Временный каталог может приходить через /tmp, /var или короткое имя
+    # Windows. При подготовке фикстуры назначения ещё может не быть.
+    if [ -d "$key" ]; then
+        key=$(cd -P -- "$key" && pwd -P) || return 1
+    else
+        parent=$(cd -P -- "${key%/*}" && pwd -P) || return 1
+        key="${parent%/}/${key##*/}"
+    fi
     case "$OSTYPE" in
         msys*|cygwin*)
-            key=$(cygpath -am "$key") || return 1
+            key=$(cygpath -alm "$key") || return 1
             key=$(printf '%s' "${key%/}" | LC_ALL=C tr 'A-Z' 'a-z') || return 1
-            ;;
-        *)
-            # На macOS /var и /tmp ведут в /private. Назначение может ещё
-            # не существовать, но его родитель уже создан при подготовке теста.
-            if [ -d "$key" ]; then
-                key=$(cd -P -- "$key" && pwd -P) || return 1
-            else
-                parent=$(cd -P -- "${key%/*}" && pwd -P) || return 1
-                key="${parent%/}/${key##*/}"
-            fi
             ;;
     esac
     if command -v sha256sum >/dev/null 2>&1; then

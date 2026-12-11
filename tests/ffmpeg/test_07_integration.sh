@@ -435,12 +435,13 @@ suite "remote: тонкий клиент + [split] length — сбой ранн�
 # config.ini. Сбой загрузки — отказ службы, и решает его on_failure.
 # Коды по порядку запросов: /capabilities — 200, первый POST /uploads — 500; дальше
 # действуют маршруты, то есть повторная загрузка удалась бы.
-rm -rf "$_tc_out"; mkdir -p "$_tc_out"; rm -f "$CURL_LOG"
+# Отдельное назначение даёт отдельное состояние загрузки для этого сценария.
+rm -f "$CURL_LOG"
 _tc_seq="$(mktemp /tmp/test_tc_seq_XXXXXX)"; printf '200\n500\n' > "$_tc_seq"
 _out="$(MOCK_CURL_LOG="$CURL_LOG" MOCK_CURL_ROUTES="$_routes" MOCK_CURL_CODE_SEQ_FILE="$_tc_seq" \
     REMOTE_HTTP_RETRIES=1 REMOTE_RETRY_SECONDS=0 REMOTE_POLL_SECONDS=1 \
     run_script_out \
-        "folder_sources=\"$_tc_in\"" "folder_destination=\"$_tc_out\"" \
+        "folder_sources=\"$_tc_in\"" "folder_destination=\"$_tc_out/fresh\"" \
         'ffmpeg="/nonexistent/ffmpeg-does-not-exist"' \
         'remote_enabled="yes"' 'remote_endpoint="http://mock.invalid/v1"' 'remote_api_key="k"' \
         'video_subtitles=":+:burn"' 'length_coding=":+:00-00-10"')"

@@ -26,12 +26,16 @@ function Expand-FFconvWindowsPath {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $Path -match '^[A-Za-z]:$' -or
         (!$ActualCase -and !$Path.Contains('~'))) { return $Path }
 
-    # Native filesystem filters also match DOS aliases and return the long name.
-    # Resolve ancestors from the root, including for a new destination directory.
+    # GetFullPath expands an existing DOS name in both PowerShell editions.
+    # Resolve each ancestor before processing a suffix that may not exist yet.
     $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
     $parent = [IO.Path]::GetPathRoot($resolved)
     foreach ($leaf in $resolved.Substring($parent.Length).Split('\', [StringSplitOptions]::RemoveEmptyEntries)) {
-        if ($ActualCase -or $leaf.Contains('~')) {
+        if ($leaf.Contains('~')) {
+            $long = [IO.Path]::GetFullPath([IO.Path]::Combine($parent, $leaf))
+            $leaf = [IO.Path]::GetFileName($long)
+        }
+        if ($ActualCase) {
             try {
                 $actual = Get-ChildItem -LiteralPath $parent -Force -Filter $leaf -ErrorAction Stop |
                     Select-Object -First 1

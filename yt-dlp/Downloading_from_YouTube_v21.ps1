@@ -257,8 +257,8 @@ function Build-NetArgs {
 
 $cfg_quality      = Read-Config "default_quality" "download" "720"
 $cfg_baseDir      = Read-Config "base_dir"        "output"   "_video_"
-$cfg_template     = Read-Config "template"         "output"   '%(uploader)s/%(upload_date)s - %(title).100U [%(id)s].%(ext)s'
-$cfg_plTemplate   = Read-Config "playlist_template" "output"  '%(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U [%(id)s].%(ext)s'
+$cfg_template     = Read-Config "template"         "output"   '%(uploader)s/%(upload_date)s - %(title).100U [%(file_identity)s].%(ext)s'
+$cfg_plTemplate   = Read-Config "playlist_template" "output"  '%(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U [%(file_identity)s].%(ext)s'
 $cfg_cookieMethod  = Read-ConfigEnum "method"      "cookies"  "none" @("none", "browser", "file")
 $cfg_cookieBrowser = Read-Config "browser"         "cookies"  "chrome"
 $cfg_cookieFile    = Read-Config "file"            "cookies"  "youtube_cookies.txt"
@@ -1631,6 +1631,10 @@ $btnStart.Add_Click({
             # Лимит MAX_PATH: проставляем принудительно, потому что длина полей
             # %(title)s/%(playlist)s заранее неизвестна, а ini может задать шаблон без лимитов.
             $tpl = Limit-OutputTemplate $folder $tpl
+            if ($tpl.Contains('%(file_identity)')) {
+                $command += @('--parse-metadata', 'id:%(file_identity)s', '--replace-in-metadata', 'file_identity', '_', '__',
+                              '--replace-in-metadata', 'file_identity', '([A-Z])', '_\1')
+            }
             $command += "-o", "$folder\$tpl"
 
             # Прокси: используем переменные окружения вместо --proxy,

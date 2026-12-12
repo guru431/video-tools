@@ -888,7 +888,8 @@ rem а goto из тела for обрывал бы перечисление фа�
 		set "_mf_dir=!_mf_root!!file_path!"
 		set "_mf=!_mf_dir!.!file_name!.ffconv"
 		set "_mf_legacy=%folder_destination%!file_path!.!file_name!.ffconv"
-		if not exist "!_mf!" if exist "!_mf_legacy_root!!file_path!.!file_name!.ffconv" set "_mf_legacy=!_mf_legacy_root!!file_path!.!file_name!.ffconv"
+		if not exist "!_mf!" if defined _mf_legacy_root if exist "!_mf_legacy_root!!file_path!.!file_name!.ffconv" set "_mf_legacy=!_mf_legacy_root!!file_path!.!file_name!.ffconv"
+		if not exist "!_mf!" if defined _mf_legacy_actual if exist "!_mf_legacy_actual!!file_path!.!file_name!.ffconv" set "_mf_legacy=!_mf_legacy_actual!!file_path!.!file_name!.ffconv"
 		set "_mf_header="
 		if exist "!_mf_legacy!" for /f "usebackq delims=" %%H in ("!_mf_legacy!") do if not defined _mf_header set "_mf_header=%%H"
 		if not "!_mf_header!"=="# ffconv-manifest v1" set "_mf_legacy="
@@ -1563,15 +1564,14 @@ endlocal & exit /b
 
 rem --- Manifest готовности: input -> outputs -> completion state ---
 :init_manifest_state
-set "_mf_key="
-set "_mf_legacy_key="
-for /f "delims=" %%H in ('powershell -NoProfile -Command "$k=[IO.Path]::GetFullPath($env:folder_destination).Replace('\','/').TrimEnd('/'); $sha=[Security.Cryptography.SHA256]::Create(); foreach($v in @($k.ToLowerInvariant(),[regex]::Replace($k,'[A-Z]',{param($m) $m.Value.ToLowerInvariant()}))) { [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($v))).Replace('-','').ToLowerInvariant() }" ^<nul') do (
-	if not defined _mf_key (set "_mf_key=%%H") else set "_mf_legacy_key=%%H")
-if not defined _mf_key exit /b 1
-set "_mf_base=!FFCONV_STATE_DIR!"
-if not defined _mf_base set "_mf_base=!LOCALAPPDATA!\FFmpegConverter\state"
-for %%D in ("!_mf_base!") do set "_mf_root=%%~fD\!_mf_key!"
-for %%D in ("!_mf_base!") do set "_mf_legacy_root=%%~fD\!_mf_legacy_key!"
+set "_mf_root="
+set "_mf_legacy_root="
+set "_mf_legacy_actual="
+set "FFCONV_STATE_MODULE=%~dp0state_paths.ps1"
+for /f "delims=" %%H in ('powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); . $env:FFCONV_STATE_MODULE; Get-FFconvStatePath $env:folder_destination; Get-FFconvStatePath $env:folder_destination -Legacy; Get-FFconvStatePath $env:folder_destination -Legacy -ActualCase" ^<nul') do (
+	if not defined _mf_root (set "_mf_root=%%H") else if not defined _mf_legacy_root (set "_mf_legacy_root=%%H") else set "_mf_legacy_actual=%%H"
+)
+if not defined _mf_root exit /b 1
 exit /b 0
 
 :ensure_manifest_dir

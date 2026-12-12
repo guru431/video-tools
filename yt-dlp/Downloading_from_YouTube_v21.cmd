@@ -561,7 +561,7 @@ if not "%translate_lang%"=="" (
     set "archive_arg=--download-archive "!staged_archive!""
 )
 
-"!dlp!" !cookie_arg! !deno_arg! !manifest_arg! !audiofmt_arg! !sb_arg! !subsvid_arg! !archive_arg! !embed_arg! --retries 10 --fragment-retries 10 --file-access-retries 5 --socket-timeout 30 --concurrent-fragments 4 -c -i -w --windows-filenames --compat-options filename-sanitization -o "!folder!\%file_tpl%" !save_settings!!sections_arg! "!url!"
+"!dlp!" !cookie_arg! !deno_arg! !manifest_arg! !audiofmt_arg! !sb_arg! !subsvid_arg! !archive_arg! !embed_arg! --retries 10 --fragment-retries 10 --file-access-retries 5 --socket-timeout 30 --concurrent-fragments 4 -c -i -w --windows-filenames --compat-options filename-sanitization --parse-metadata "id:%%(file_identity)s" --replace-in-metadata file_identity "_" "__" --replace-in-metadata file_identity "([A-Z])" "_\1" -o "!folder!\%file_tpl%" !save_settings!!sections_arg! "!url!"
 
 set "dl_errorlevel=%errorlevel%"
 rem Код 101 - штатная остановка yt-dlp (DownloadCancelled: --max-downloads,
@@ -913,11 +913,11 @@ rem как имя переменной. Локальные имена с пре�
 call :strlen folder _lt_flen
 set /a _lt_budget=259 - _lt_flen - 1 - 32
 rem Плейлист: литералы 6 + %(playlist_index)03d 4 + %(ext)s 5 = 15
-call :limit_calc 29 1
-set "playlist_tpl=%%(uploader).!_lt_u!s\%%(playlist).!_lt_p!s\%%(playlist_index)03d - %%(title).!_lt_t!U [%%(id)s].%%(ext)s"
+call :limit_calc 48 1
+set "playlist_tpl=%%(uploader).!_lt_u!s\%%(playlist).!_lt_p!s\%%(playlist_index)03d - %%(title).!_lt_t!U [%%(file_identity)s].%%(ext)s"
 rem Одиночное видео: литералы 5 + %(upload_date)s 8 + %(ext)s 5 = 18, плейлиста нет
-call :limit_calc 32 0
-set "output_tpl=%%(uploader).!_lt_u!s\%%(upload_date)s - %%(title).!_lt_t!U [%%(id)s].%%(ext)s"
+call :limit_calc 51 0
+set "output_tpl=%%(uploader).!_lt_u!s\%%(upload_date)s - %%(title).!_lt_t!U [%%(file_identity)s].%%(ext)s"
 exit /b 0
 
 rem %1 = размер фиксированной части шаблона, %2 = 1 если в шаблоне есть %(playlist)s.

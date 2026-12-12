@@ -213,21 +213,22 @@ msys*|cygwin*)
         native_win=$(cygpath -am "$native")
         manifest="$native/media.txt"
         native_archive="$native/archive.txt"
-        native_template='%(title)s [%(id)s].%(ext)s'
-        for id in first second; do
-            color=red
-            [ "$id" != second ] || color=blue
-            if ! ffmpeg.exe -hide_banner -loglevel error -f lavfi -i "color=$color:s=32x32:d=0.25" -c:v libx264 -y "$native/$id.mp4"; then
+        native_template='%(title)s [%(file_identity)s].%(ext)s'
+        identity_args=(--parse-metadata 'id:%(file_identity)s' --replace-in-metadata file_identity '_' '__' --replace-in-metadata file_identity '([A-Z])' '_\1')
+        for id in first First; do
+            color=red; slot=1; encoded_id=first
+            if [ "$id" = First ]; then color=blue; slot=2; encoded_id=_First; fi
+            if ! ffmpeg.exe -hide_banner -loglevel error -f lavfi -i "color=$color:s=32x32:d=0.25" -c:v libx264 -y "$native/fixture-$slot.mp4"; then
                 fail "создан MP4 для $id" "успех FFmpeg" "ошибка"
                 continue
             fi
-            printf '{"id":"%s","title":"fixture","ext":"mp4","protocol":"file","extractor":"generic","extractor_key":"Generic","url":"file:///%s/%s.mp4","webpage_url":"https://example.invalid/fixture"}\n' \
-                "$id" "$native_win" "$id" > "$native/$id.json"
+            printf '{"id":"%s","title":"fixture","ext":"mp4","protocol":"file","extractor":"generic","extractor_key":"Generic","url":"file:///%s/fixture-%s.mp4","webpage_url":"https://example.invalid/fixture"}\n' \
+                "$id" "$native_win" "$slot" > "$native/fixture-$slot.json"
             yt-dlp.exe --ignore-config --enable-file-urls --no-warnings --no-overwrites \
-                --load-info-json "$native/$id.json" -o "$native/$native_template" \
+                "${identity_args[@]}" --load-info-json "$native/fixture-$slot.json" -o "$native/$native_template" \
                 --download-archive "$native_archive" --print-to-file after_move:filepath "$manifest" >/dev/null
             assert_eq "скачан $id" 0 "$?"
-            assert_eq "штатное имя различает ID $id" 1 "$(grep -icE "fixture .*${id}.*\\.mp4" "$manifest")"
+            assert_eq "штатное имя различает ID $id" 1 "$(grep -cE "fixture .*${encoded_id}.*\\.mp4" "$manifest")"
         done
         production_paths=$(source "$YTDLP_SCRIPT"; manifest_video_paths "$manifest")
         assert_eq "Bash прочитал два пути из нативного манифеста" 2 "$(printf '%s\n' "$production_paths" | grep -c 'fixture .*\.mp4$')"
@@ -243,7 +244,7 @@ PS1
         assert_eq "PowerShell прочитал оба абсолютных пути" 0 "$?"
         before=$(wc -c < "$manifest")
         yt-dlp.exe --ignore-config --enable-file-urls --no-warnings --no-overwrites \
-            --load-info-json "$native/first.json" -o "$native/$native_template" \
+            "${identity_args[@]}" --load-info-json "$native/fixture-1.json" -o "$native/$native_template" \
             --download-archive "$native_archive" --print-to-file after_move:filepath "$manifest" >/dev/null
         assert_eq "архив не выдал повторный after_move" "$before" "$(wc -c < "$manifest")"
         assert_eq "в архиве два ID" 2 "$(wc -l < "$native_archive" | tr -d ' ')"

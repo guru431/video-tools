@@ -19,9 +19,10 @@ browser = chrome
 # Базовая папка для загрузок
 base_dir = _video_
 # Шаблон имени файла для одиночных видео
-template = %(uploader)s/%(upload_date)s - %(title).100U [%(id)s].%(ext)s
+# file_identity кодирует регистр ID для Windows, сам ID в архиве остаётся прежним.
+template = %(uploader)s/%(upload_date)s - %(title).100U [%(file_identity)s].%(ext)s
 # Шаблон для плейлистов
-playlist_template = %(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U [%(id)s].%(ext)s
+playlist_template = %(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U [%(file_identity)s].%(ext)s
 # Лимиты (.100U и т.п.) — ВЕРХНЯЯ граница, а не гарантия: программа сама ужимает их
 # под лимит Windows в 259 символов на путь, считая бюджет от длины base_dir, и сама
 # проставляет лимиты полям, у которых их нет (иначе длина %(title)s/%(playlist)s

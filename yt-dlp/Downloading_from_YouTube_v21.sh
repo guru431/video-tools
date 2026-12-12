@@ -938,6 +938,9 @@ download_url() {
     [ -n "$archive_path" ] && [ "$subs_only" != "true" ] && cmd+=(--download-archive "$archive_path")
 
     # Шаблон вывода
+    if [[ $output_template == *'%(file_identity)'* ]]; then
+        cmd+=(--parse-metadata 'id:%(file_identity)s' --replace-in-metadata file_identity '_' '__' --replace-in-metadata file_identity '([A-Z])' '_\1')
+    fi
     cmd+=(-o "$output_template")
 
     # Плейлист: single → только указанное видео, full → весь плейлист,
@@ -1377,6 +1380,9 @@ download_batch() {
 
         [ "${#COOKIE_ARGS_ARR[@]}" -gt 0 ] && cmd+=("${COOKIE_ARGS_ARR[@]}")
         # F3: архив не для «только субтитры» (хранит ID видео, а не наличие субтитров).
+        if [[ $template == *'%(file_identity)'* ]]; then
+            cmd+=(--parse-metadata 'id:%(file_identity)s' --replace-in-metadata file_identity '_' '__' --replace-in-metadata file_identity '([A-Z])' '_\1')
+        fi
         [ "$USE_ARCHIVE" = "true" ] && [ "$subs_only" != "true" ] && cmd+=(--download-archive "$ARCHIVE_FILE")
         cmd+=(-o "$template")
 
@@ -1583,8 +1589,8 @@ load_config() {
     read_config "file" "cookies" "youtube_cookies.txt" COOKIE_FILE_PATH
     read_config "browser" "cookies" "chrome" COOKIE_BROWSER
     read_config "base_dir" "output" "_video_" BASE_DIR
-    read_config "template" "output" '%(uploader)s/%(upload_date)s - %(title).100U [%(id)s].%(ext)s' OUTPUT_TEMPLATE
-    read_config "playlist_template" "output" '%(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U [%(id)s].%(ext)s' PLAYLIST_TEMPLATE
+    read_config "template" "output" '%(uploader)s/%(upload_date)s - %(title).100U [%(file_identity)s].%(ext)s' OUTPUT_TEMPLATE
+    read_config "playlist_template" "output" '%(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U [%(file_identity)s].%(ext)s' PLAYLIST_TEMPLATE
     read_config "default_quality" "download" "720" QUALITY
     read_config "format_preset" "download" "auto" FORMAT_PRESET
     read_config "continue_on_error" "download" "true" CONTINUE_ON_ERROR

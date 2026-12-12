@@ -139,11 +139,9 @@ assert_contains "GUI: конфликт показан пользователю" 
 assert_contains "GUI: конфликт можно отменить"          'if ($_ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }' "$src_gui"
 assert_not_contains "GUI: запуск не блокируется локальным -encoders" '$_encList = & $script:ffmpeg' "$src_gui"
 assert_contains "GUI: запуск передаётся фоновому воркеру" 'Запуск script.ps1 в фоновом Runspace' "$src_gui"
-if [ -n "$_gui_probe_line" ] && [ -n "$_gui_run_line" ] && [ "$_gui_probe_line" -lt "$_gui_run_line" ]; then
-    pass "GUI: probe энкодера стоит до запуска runspace"
-else
-    fail "GUI: probe энкодера стоит до запуска runspace" "probe<run" "probe=$_gui_probe_line run=$_gui_run_line"
-fi
+src_worker="$(cat "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.ps1")"
+assert_contains "локальный опрос ограничен пятью секундами" '$probe.WaitForExit(5000)' "$src_worker"
+assert_contains "удалённый режим пропускает локальный опрос" "\$remote_enabled -ne 'yes'" "$src_worker"
 
 # message из прогресс-JSON — причина ОТКАЗА. Добавленное безусловно, оно делало бы
 # успешный батч «Ошибкой» при любом информационном сообщении воркера на success.

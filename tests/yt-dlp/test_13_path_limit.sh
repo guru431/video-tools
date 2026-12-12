@@ -202,14 +202,14 @@ else
     # не расчёт, а экранирование. Путь с '!' проверяется отдельным кейсом ниже.
     out=$(run_limit 'C:\000\x_git\Downloading_from_YouTube\_video_')
     assert_eq "CMD плейлист = SH/PS1" \
-        'PL=%(uploader).30s\%(playlist).45s\%(playlist_index)03d - %(title).77U [%(id)s].%(ext)s' \
+        'PL=%(uploader).30s\%(playlist).45s\%(playlist_index)03d - %(title).58U [%(file_identity)s].%(ext)s' \
         "$(printf '%s\n' "$out" | grep '^PL=')"
     assert_eq "CMD одиночное видео = SH" \
-        'SG=%(uploader).30s\%(upload_date)s - %(title).100U [%(id)s].%(ext)s' \
+        'SG=%(uploader).30s\%(upload_date)s - %(title).100U [%(file_identity)s].%(ext)s' \
         "$(printf '%s\n' "$out" | grep '^SG=')"
 
     out=$(run_limit 'C:\dl')
-    assert_contains "CMD короткая база: title 100" '%(title).100U' "$(printf '%s\n' "$out" | grep '^PL=')"
+    assert_contains "CMD короткая база оставляет место для ID" '%(title).98U' "$(printf '%s\n' "$out" | grep '^PL=')"
 
     long_base="C:\\$(printf 'x%.0s' $(seq 1 235))"
     out=$(run_limit "$long_base")
@@ -222,7 +222,7 @@ else
     # В .cmd одиночный '!' при delayed expansion съедается, поэтому экранируем.
     out=$(run_limit 'C:\000\^!_git\Downloading_from_YouTube\_video_')
     assert_eq "CMD путь с '!' считается как 45 символов" \
-        'PL=%(uploader).30s\%(playlist).45s\%(playlist_index)03d - %(title).77U [%(id)s].%(ext)s' \
+        'PL=%(uploader).30s\%(playlist).45s\%(playlist_index)03d - %(title).58U [%(file_identity)s].%(ext)s' \
         "$(printf '%s\n' "$out" | grep '^PL=')"
 fi
 

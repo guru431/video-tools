@@ -46,7 +46,7 @@ profiles=(
 # Одно значение на обе платформы: `\` (законен в ASS/SSA), `"`, `/` и кириллица.
 # Держим в переменной, чтобы SH и PS1 получили БУКВАЛЬНО одну и ту же строку —
 # иначе тест сравнивал бы не экранирование, а два разных входа.
-STYLE_ESCAPES='Font\Name="Шрифт",Path=C:\a/b\c'
+STYLE_ESCAPES='Font\Name="Шрифт",Path=C:\a/b\c'$'\t\r\n\001\037'
 
 sh_vars() {
   set_video_codec="libx264"
@@ -119,7 +119,13 @@ for entry in "${profiles[@]}"; do
   for pair in "0 0" "60 300"; do
     set -- $pair
     sh_vars "$key"
-    sh_out="$(remote_op_for_config "$1" "$2")"
+    sub_found=0
+    ps_sub_found='$false'
+    if [ "$video_subtitles_status" = "+" ]; then
+      sub_found=1
+      ps_sub_found='$true'
+    fi
+    sh_out="$(remote_op_for_config "$1" "$2" "$sub_found")"
     sh_op="$(printf '%s' "$sh_out" | head -1)"
     sh_params="$(printf '%s' "$sh_out" | tail -1)"
     ps_script="$(ps_vars "$key")"
@@ -130,7 +136,7 @@ for entry in "${profiles[@]}"; do
       [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
       . '$MODULE'
       $ps_script
-      \$r = Get-RemoteOpForConfig $1 $2
+      \$r = Get-RemoteOpForConfig $1 $2 $ps_sub_found
       Write-Output \$r.Op
       Write-Output \$r.Params
     " 2>&1 | tr -d '\r')"
@@ -138,6 +144,9 @@ for entry in "${profiles[@]}"; do
     ps_params="$(printf '%s' "$ps_res" | tail -1)"
     assert_eq "$name ($1/$2): операция" "$sh_op" "$ps_op"
     assert_eq "$name ($1/$2): параметры" "$sh_params" "$ps_params"
+    if [ "$key" = "subs_escapes" ]; then
+      assert_contains "$name ($1/$2): управляющие символы экранированы" '\u0009\u000d\u000a\u0001\u001f' "$ps_params"
+    fi
     # Совпадать мало — нужны и верные единицы: video.bitrate в бит/с, а
     # audio.bitrate в кбит/с (служба принимает 8–640). Асимметрия намеренная.
     if [ "$key" = "bitrate" ]; then
@@ -148,6 +157,25 @@ for entry in "${profiles[@]}"; do
       assert_contains "$name ($1/$2): m4v уезжает как mp4" '"container":"mp4"' "$ps_params"
     fi
   done
+done
+
+suite "remote: целые пределы опроса и загрузки"
+for pair in 'REMOTE_POLL_MAX_FAILS 5' 'REMOTE_UPLOAD_RETRIES 3'; do
+    read -r name fallback <<< "$pair"
+    for bad in '5x' '2147483648' '0'; do
+        remote_attempt_count "$bad" "$name" "$fallback" 2>/dev/null
+        assert_eq "SH: $name=$bad → умолчание" "$fallback" "$REMOTE_ATTEMPT_COUNT"
+    done
+    results=$("$PS_BIN" -NoProfile -NonInteractive -Command "
+        . '$MODULE'
+        foreach (\$value in '5x','2147483648','0','0002') {
+            [Environment]::SetEnvironmentVariable('$name', \$value)
+            \$result = Get-RemoteAttemptCount '$name' $fallback 6>\$null
+            [Console]::WriteLine(\$result)
+        }
+    " | tr -d '\r')
+    assert_eq "PS1: $name отклоняет мусор и принимает ведущие нули" \
+        "$(printf '%s\n' "$fallback" "$fallback" "$fallback" 2)" "$results"
 done
 
 # ══════════════════════════════════════════════════════════════

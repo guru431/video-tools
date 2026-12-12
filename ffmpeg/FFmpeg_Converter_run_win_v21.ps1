@@ -758,9 +758,9 @@ $_ge.Add($checkAudioCodec)
 $comboAudioCodec = [System.Windows.Forms.ComboBox]::new()
 $comboAudioCodec.Location = [System.Drawing.Point]::new($_ainp, 18)
 $comboAudioCodec.Size = [System.Drawing.Size]::new($_aw, 21)
+$comboAudioCodec.DropDownStyle = "DropDownList"
 $comboAudioCodec.Items.AddRange(@("aac", "libmp3lame"))
-$_acIdx = $comboAudioCodec.Items.IndexOf($_cfg_audio_codec.value)
-if ($_acIdx -ge 0) { $comboAudioCodec.SelectedIndex = $_acIdx } else { $comboAudioCodec.Text = $_cfg_audio_codec.value }
+Select-ConfigComboValue $comboAudioCodec $_cfg_audio_codec.value '[audio] codec' '^[A-Za-z0-9_][A-Za-z0-9_.-]*\z' 'aac'
 $_ge.Add($comboAudioCodec)
 
 # Audio Channels
@@ -866,9 +866,9 @@ $_ge.Add($checkVideoCodec)
 $comboVideoCodec = [System.Windows.Forms.ComboBox]::new()
 $comboVideoCodec.Location = [System.Drawing.Point]::new($_vinp, 18)
 $comboVideoCodec.Size = [System.Drawing.Size]::new($_vw, 21)
+$comboVideoCodec.DropDownStyle = "DropDownList"
 $comboVideoCodec.Items.AddRange(@("libx264", "libx265", "libsvtav1", "h264_nvenc", "hevc_nvenc", "av1_nvenc", "h264_qsv"))
-$_vcIdx = $comboVideoCodec.Items.IndexOf($_cfg_video_codec.value)
-if ($_vcIdx -ge 0) { $comboVideoCodec.SelectedIndex = $_vcIdx } else { $comboVideoCodec.Text = $_cfg_video_codec.value }
+Select-ConfigComboValue $comboVideoCodec $_cfg_video_codec.value '[video] codec' '^[A-Za-z0-9_][A-Za-z0-9_.-]*\z' 'libx264'
 $_ge.Add($comboVideoCodec)
 
 # Video Resolution
@@ -1019,9 +1019,9 @@ $_ge.Add($checkContainer)
 $comboContainer = [System.Windows.Forms.ComboBox]::new()
 $comboContainer.Location = [System.Drawing.Point]::new($_v2inp, 62)
 $comboContainer.Size = [System.Drawing.Size]::new($_v2w, 21)
+$comboContainer.DropDownStyle = "DropDownList"
 $comboContainer.Items.AddRange(@("mp4", "mkv", "webm", "avi", "ts"))
-$_cntIdx = $comboContainer.Items.IndexOf($_cfg_container.value)
-if ($_cntIdx -ge 0) { $comboContainer.SelectedIndex = $_cntIdx } else { $comboContainer.Text = $_cfg_container.value }
+Select-ConfigComboValue $comboContainer $_cfg_container.value '[video] container' '^[A-Za-z0-9][A-Za-z0-9_-]*\z' 'mp4'
 $_ge.Add($comboContainer)
 
 $groupEncoding.Controls.AddRange($_ge.ToArray())
@@ -1728,7 +1728,7 @@ $buttonRun.Add_Click({
     $script:overwrite_existing  = if ($checkOverwrite.Checked)   { "yes" } else { "no" }
 
     # Audio settings
-    $script:audio_codec          = if ($checkAudioCodec.Checked)      { ":+:$($comboAudioCodec.Text)" }    else { ":-:$($comboAudioCodec.Text)" }
+    $script:audio_codec          = if ($checkAudioCodec.Checked)      { ":+:$(($comboAudioCodec.Text -split ' ')[0])" } else { ":-:$(($comboAudioCodec.Text -split ' ')[0])" }
     # Как и rotation — первое слово текста пункта, а не SelectedIndex+1: пункт
     # «6 - из config.ini» (Select-ConfigComboValue) обязан уехать в воркер как 6.
     $_chVal = ([string]$comboAudioChannels.SelectedItem -split ' ')[0]
@@ -1738,7 +1738,7 @@ $buttonRun.Add_Click({
     $script:audio_normalize      = if ($checkAudioNorm.Checked)       { ":+:$($comboAudioNorm.Text)" }     else { ":-:$($comboAudioNorm.Text)" }
 
     # Video settings
-    $script:video_codec          = if ($checkVideoCodec.Checked)      { ":+:$($comboVideoCodec.Text)" }    else { ":-:$($comboVideoCodec.Text)" }
+    $script:video_codec          = if ($checkVideoCodec.Checked)      { ":+:$(($comboVideoCodec.Text -split ' ')[0])" } else { ":-:$(($comboVideoCodec.Text -split ' ')[0])" }
     $script:video_resolution     = if ($checkVideoResolution.Checked) { ":+:$($comboVideoResolution.Text)" } else { ":-:$($comboVideoResolution.Text)" }
     $script:video_bitrate        = if ($checkVideoBitrate.Checked)    { ":+:$($textVideoBitrate.Text)" }           else { ":-:$($textVideoBitrate.Text)" }
     $script:video_number_frames  = if ($checkFrameRate.Checked)       { ":+:$($textFrameRate.Text)" }              else { ":-:$($textFrameRate.Text)" }
@@ -1748,7 +1748,7 @@ $buttonRun.Add_Click({
     $script:video_rotation       = if ($checkVideoRotation.Checked)   { ":+:$_rotVal" } else { ":-:$_rotVal" }
     $script:video_quality        = if ($checkVideoQuality.Checked)    { ":+:$($textVideoQuality.Text)" }           else { ":-:$($textVideoQuality.Text)" }
     $script:keep_aspect_ratio    = if ($checkKeepAspect.Checked)      { ":+:yes" }                                 else { ":-:no" }
-    $script:output_container     = if ($checkContainer.Checked)       { ":+:$($comboContainer.Text)" }     else { ":-:$($comboContainer.Text)" }
+    $script:output_container     = if ($checkContainer.Checked)       { ":+:$(($comboContainer.Text -split ' ')[0])" } else { ":-:$(($comboContainer.Text -split ' ')[0])" }
 
     $subtitlesMode = ([string]$comboSubtitlesMode.SelectedItem -split ' ')[0]
     $script:video_subtitles = if ($checkVideoSubtitles.Checked) { ":+:$subtitlesMode" } else { ":-:$subtitlesMode" }
@@ -2132,7 +2132,7 @@ $form.Add_Shown({
                 # Probe реально выбранного энкодера (семейство по выбранному кодеку),
                 # а не всегда h264 — иначе для HEVC/AV1 проверка нерелевантна.
                 $selIdx = $comboHWAccel.SelectedIndex
-                $encBase = switch -Regex ($comboVideoCodec.Text) {
+                $encBase = switch -Regex (($comboVideoCodec.Text -split ' ')[0]) {
                     'x265|hevc' { 'hevc'; break }
                     'av1'       { 'av1';  break }
                     default     { 'h264' }

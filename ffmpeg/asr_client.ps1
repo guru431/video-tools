@@ -755,7 +755,7 @@ function Invoke-AsrRun {
 	$script:AsrStopReason = ''
 	$script:AsrNotProcessed = 0
 	try {
-		foreach ($f in @($Files | Sort-Object FullName)) {
+		foreach ($f in (Get-InputPathOrder $Files)) {
 			if (-not $script:AsrStopReason -and $script:AsrCancelCheck -and (& $script:AsrCancelCheck)) { $script:AsrStopReason = 'отменено пользователем' }
 			if ($script:AsrStopReason) { $script:AsrNotProcessed++; continue }
 			Invoke-AsrFile $f

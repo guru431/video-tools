@@ -61,10 +61,20 @@ now_s() {
 
 # ffmpeg -progress сообщает чч:мм:сс.мкс. Неполную строку и N/A пропускаем:
 # пустое поле в арифметике 10# иначе обрывает обработку файла.
-progress_time_seconds() {
-	PROGRESS_SECONDS=0
+progress_time_us() {
+	PROGRESS_US=0
 	[[ "$1" =~ ^([0-9]+):([0-9]+):([0-9]+)(\.[0-9]+)?$ ]] || return 1
-	PROGRESS_SECONDS=$(( 10#${BASH_REMATCH[1]} * 3600 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ))
+	local fraction="${BASH_REMATCH[4]:-}"
+	fraction="${fraction#.}000000"
+	PROGRESS_US=$(( (10#${BASH_REMATCH[1]} * 3600 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]}) * 1000000 + 10#${fraction:0:6} ))
+}
+
+progress_duration_us() {
+	local duration="$1" speed="$2"
+	PROGRESS_DURATION_US=$((duration * 1000000))
+	if [ "$duration" -gt 0 ] && [ "$speed" != 1 ]; then
+		PROGRESS_DURATION_US=$(LC_ALL=C awk -v t="$duration" -v s="$speed" 'BEGIN {printf "%.0f", t * 1000000 / s}')
+	fi
 }
 
 # --- F-path. Нормализация корневых путей ---
@@ -1161,7 +1171,7 @@ parse_media_info() {
 # --- Функция кодирования одного файла ---
 audio_copy_extension() {
 	local codec
-	parse_media_info "$("$ffmpeg" -i "$1" 2>&1)"
+	parse_media_info "$("$ffmpeg" -nostdin -i "$1" 2>&1)"
 	codec="$MI_ACODEC"
 	case "$codec" in
 		aac)    AUDIO_COPY_EXT="m4a"  ;;
@@ -1541,7 +1551,7 @@ encode_file() {
 	# запускались два отдельных pipeline'а на тот же файл — лишняя задержка для больших библиотек).
 	local ffmpeg_info=""
 	if [ "$ffmpeg_available" = "yes" ]; then
-		ffmpeg_info=$("$ffmpeg" -i "$full_path" 2>&1)
+		ffmpeg_info=$("$ffmpeg" -nostdin -i "$full_path" 2>&1)
 	fi
 
 	# Битрейт ИМЕННО видеопотока: строка `Stream #0:0: Video: ..., 1808 kb/s`.
@@ -1899,8 +1909,9 @@ encode_file() {
 		fi
 		# F11. Прогресс — против эффективной длины сегмента, а не полной длительности:
 		# с -t L (или split-частями) out_time доходит лишь до L; иначе бар ползёт до крох %.
-		local output_length="$current_set_length"
+		local output_length="$current_set_length" progress_speed=1
 		if [ -n "${speed_float:-}" ] && [ "$copy_codecs" != "yes" ]; then
+			progress_speed="$speed_float"
 			if [ -n "$output_length" ]; then
 				output_length="-t $(awk -v t="${output_length#-t }" -v speed="$speed_float" 'BEGIN {printf "%.9f", t/speed}')"
 			fi
@@ -1915,6 +1926,8 @@ encode_file() {
 			progress_dur=$((file_duration - b))
 		fi
 		[ "${progress_dur:-0}" -gt 0 ] 2>/dev/null || progress_dur="$file_duration"
+		progress_duration_us "$progress_dur" "$progress_speed"
+		local progress_dur_us="$PROGRESS_DURATION_US"
 
 		# Удалённый бэкенд подменяет РОВНО этот участок: сборку argv и запуск
 		# ffmpeg. Всё до (manifest, коллизии, имена частей) и всё после
@@ -2136,7 +2149,7 @@ encode_file() {
 			while kill -0 $ffmpeg_pid 2>/dev/null; do
 				sleep "$poll_s"
 				case "$poll_s" in 0.05) poll_s=0.1 ;; 0.1) poll_s=0.2 ;; *) poll_s=0.4 ;; esac
-				if [ "$progress_dur" -gt 0 ] 2>/dev/null; then
+				if [ "$progress_dur_us" -gt 0 ] 2>/dev/null; then
 					# Последняя строка out_time= в файле прогресса. Блок ffmpeg — около
 					# дюжины строк, поэтому хватает хвоста; целиком файл не читаем: на
 					# часовом кодировании в нём десятки тысяч строк.
@@ -2145,8 +2158,8 @@ encode_file() {
 					while IFS= read -r _pl; do
 						case "$_pl" in out_time=*) out_time_str="${_pl#out_time=}"; out_time_str="${out_time_str%%=*}" ;; esac
 					done <<< "$_ptail"
-					if progress_time_seconds "$out_time_str" && [ "$PROGRESS_SECONDS" -gt 0 ]; then
-						local pct=$((PROGRESS_SECONDS * 100 / progress_dur))
+					if progress_time_us "$out_time_str" && [ "$PROGRESS_US" -gt 0 ]; then
+						local pct=$((PROGRESS_US * 100 / progress_dur_us))
 						[ $pct -gt 100 ] && pct=100
 						show_progress_bar $pct "$full_path"
 					fi
@@ -2223,7 +2236,7 @@ encode_file() {
 # проба стоила процессов каждому прогону.
 # F10. Порядок склейки — по коду символа (LC_ALL=C) в ОБЕИХ ветках: в локали
 # пользователя `sort -z` ставил a1 раньше B2, и порядок зависел от машины. Тот же
-# порядок дают Get-MergeOrder в .ps1 и оба однострочника .cmd (там '\' → '/').
+# порядок дают Get-InputPathOrder в .ps1 и оба однострочника .cmd (там '\' → '/').
 sort_null() {
 	if [ -z "${_sort_z_ok:-}" ]; then
 		if printf 'a\0' | sort -z >/dev/null 2>&1; then _sort_z_ok="yes"; else _sort_z_ok="no"; fi

@@ -23,7 +23,7 @@ fi
 
 # Готовит временный репозиторий с хуком и возвращает его путь.
 new_repo() {
-    local d; d=$(mktemp -d /tmp/test_hook_XXXXXX)
+    local d; d=$(mktemp -d "${TMPDIR:-/tmp}/test_hook_XXXXXX")
     git -C "$d" init -q
     git -C "$d" config user.email "t@example.com"
     git -C "$d" config user.name "t"
@@ -99,10 +99,12 @@ suite "pre-commit: составное .env.*-имя блокируется"
 # (regex с одним alnum-суффиксом) его не ловил; если содержимое не похоже на токен-формат,
 # публичный репо принял бы файл. Содержимое НАРОЧНО не токен-формат — проверяем block 1.
 R=$(new_repo)
-printf 'DB_PASSWORD=plain-not-a-token-format\n' > "$R/.env.production.local"
+mkdir -p "$R/with spaces"
+printf 'DB_PASSWORD=plain-not-a-token-format\n' > "$R/with spaces/.env.production.local"
 OUT=$(try_commit "$R" "add composite env")
 assert_contains     "добавление .env.production.local → BLOCKED" "BLOCKED" "$OUT"
 assert_not_contains ".env.production.local → коммит НЕ создан" "RC=0" "$OUT"
+assert_contains "в диагностике путь с пробелами целиком" "with spaces/.env.production.local" "$OUT"
 rm -rf "$R"
 
 # .env.example остаётся разрешённым шаблоном (без секретов).

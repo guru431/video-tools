@@ -22,7 +22,7 @@ function Assert-Ps2Exe {
 
 # Пишет sidecar-файл <exe>.sha256 (SHA256 + имя) — пользователь может сверить бинарь с источником.
 function Write-ExeChecksum {
-    param([string]$ExePath)
+    param([string]$ExePath, [string]$DisplayName = (Split-Path $ExePath -Leaf))
     if (Test-Path -LiteralPath $ExePath) {
         $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $ExePath).Hash
         # Перевод строки — только LF. Set-Content на Windows дописал бы CRLF, и для
@@ -31,7 +31,7 @@ function Write-ExeChecksum {
         # ASCII заменял бы не-ASCII буквы имени на «?», и sha256sum не нашёл бы файл.
         [System.IO.File]::WriteAllText(
             "$ExePath.sha256",
-            ("{0}  {1}`n" -f $h, (Split-Path $ExePath -Leaf)),
+            ("{0}  {1}`n" -f $h, $DisplayName),
             (New-Object System.Text.UTF8Encoding $false))
         Write-Host "SHA256: $h"
     }
@@ -43,7 +43,7 @@ function Publish-BuiltExe {
 
     $version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Staged).FileVersion
     if ($version -ne $script:BuildVersion) { throw "Неверная версия EXE: $version" }
-    Write-ExeChecksum $Staged
+    Write-ExeChecksum $Staged (Split-Path $Destination -Leaf)
 
     $hadExe = [IO.File]::Exists($Destination)
     $backup = "$Staged.old"

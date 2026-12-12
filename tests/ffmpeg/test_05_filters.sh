@@ -170,19 +170,24 @@ assert_contains "Duration N/A → num fallback"  'if [ ${#num[@]} -eq 0 ]; then'
 
 suite "script.sh: out_time только в формате ffmpeg"
 # Определение берётся из production, как show_progress_bar в test_21.
-eval "$(sed -n '/^progress_time_seconds() {/,/^}/p' "$SCRIPT")"
-PROGRESS_SECONDS=0
-progress_time_seconds '01:05:30.123456'
-assert_eq "часы, минуты, секунды; дробь отброшена" "3930" "$PROGRESS_SECONDS"
-progress_time_seconds '00:08:09'
-assert_eq "ведущие нули — десятичные" "489" "$PROGRESS_SECONDS"
+eval "$(sed -n -e '/^progress_time_us() {/,/^}/p' -e '/^progress_duration_us() {/,/^}/p' "$SCRIPT")"
+progress_time_us '01:05:30.123456'
+assert_eq "часы, минуты, секунды и микросекунды" "3930123456" "$PROGRESS_US"
+progress_time_us '00:08:09'
+assert_eq "ведущие нули — десятичные" "489000000" "$PROGRESS_US"
+progress_time_us '00:00:00.25'
+assert_eq "прогресс субсекундного сегмента" "250000" "$PROGRESS_US"
 for _bad_time in '05:30' 'N/A' '00::01' ''; do
-    if progress_time_seconds "$_bad_time"; then
-        fail "неполное время '$_bad_time' пропущено" "отказ" "$PROGRESS_SECONDS"
+    if progress_time_us "$_bad_time"; then
+        fail "неполное время '$_bad_time' пропущено" "отказ" "$PROGRESS_US"
     else
-        assert_eq "неполное время '$_bad_time' пропущено" "0" "$PROGRESS_SECONDS"
+        assert_eq "неполное время '$_bad_time' пропущено" "0" "$PROGRESS_US"
     fi
 done
+progress_duration_us 1 4
+assert_eq "ускорение сохраняет длительность меньше секунды" "250000" "$PROGRESS_DURATION_US"
+progress_duration_us 3 0.5
+assert_eq "замедление удлиняет шкалу прогресса" "6000000" "$PROGRESS_DURATION_US"
 
 suite "Размер в сводке: повреждённое значение безопасно"
 eval "$(sed -n '/^human_size() {/,/^}/p' "$SCRIPT")"

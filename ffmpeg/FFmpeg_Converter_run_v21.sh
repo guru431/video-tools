@@ -1,9 +1,9 @@
 #!/bin/bash
 # Этот файл — первая половина одной программы: он читает config.ini в переменные
 # и в самом конце `source`-ит FFmpeg_Converter_script.sh, который их потребляет.
-# Для shellcheck это два несвязанных файла, поэтому КАЖДАЯ прочитанная настройка
-# выглядит неиспользуемой (SC2034).
-# shellcheck disable=SC2034
+# Для ShellCheck это два несвязанных файла, а присваивания через printf -v
+# он также не видит (SC2034 и SC2154).
+# shellcheck disable=SC2034,SC2154
 
 # ============================================================
 # FFmpeg Converter — Конфигурация (Bash / Linux)
@@ -24,19 +24,34 @@ else
 fi
 
 # --- Чтение config.ini ---
-read_config() {
-	local key="$1"
-	local section="$2"
-	local default="${3:-}"
+# Индексированные массивы поддерживает и системный bash 3.2 на macOS.
+CONFIG_SECTIONS=()
+CONFIG_KEYS=()
+CONFIG_VALUES=()
+CONFIG_LOADED_FILE=""
 
-	if [ ! -f "$CONFIG_FILE" ]; then
-		echo "$default"
-		return
-	fi
+config_find_key() {
+	local i
+	[ "${CONFIG_KEYS[0]+set}" = set ] || return 1
+	for ((i=0; i<${#CONFIG_KEYS[@]}; i++)); do
+		if [[ "${CONFIG_SECTIONS[i]}" == "$1" && "${CONFIG_KEYS[i]}" == "$2" ]]; then
+			CONFIG_INDEX=$i
+			return 0
+		fi
+	done
+	return 1
+}
 
-	# Регистронезависимое сравнение ключей/секций — паритет с PS1 (-match/-eq) и GUI.
-	local result="$default"
-	local saved_ncm; saved_ncm=$(shopt -p nocasematch)
+load_config() {
+	CONFIG_LOADED_FILE="$CONFIG_FILE"
+	CONFIG_SECTIONS=()
+	CONFIG_KEYS=()
+	CONFIG_VALUES=()
+	[ -f "$CONFIG_FILE" ] || return 0
+
+	local line section="" key value _qhead _q _sub_guard _vn _quiet
+	local _ncm_on=false
+	if shopt -q nocasematch; then _ncm_on=true; fi
 	shopt -s nocasematch
 	# bash ≥ 5.2 (patsub_replacement): `&` в строке замены ${v//шаблон/замена}
 	# означает найденный текст. Значение переменной окружения с `&` (URL с
@@ -46,7 +61,6 @@ read_config() {
 	# remote_client.sh). До 5.2 опции нет, и `&` там и так обычный символ.
 	local _psr_on=false
 	if shopt -q patsub_replacement 2>/dev/null; then _psr_on=true; shopt -u patsub_replacement; fi
-	local in_section=false
 	while IFS= read -r line || [ -n "$line" ]; do
 		# Trim через bash parameter expansion (см. yt-dlp/Downloading_from_YouTube_v21.sh
 		# — sed-fork на Windows Git Bash слишком медленный из-за cygwin overhead).
@@ -61,20 +75,20 @@ read_config() {
 		[[ -z "$line" || "$line" == \#* ]] && continue
 
 		if [[ "$line" =~ ^\[([^]]+)\]$ ]]; then
-			if [[ "${BASH_REMATCH[1]}" == "$section" ]]; then
-				in_section=true
-			else
-				in_section=false
-			fi
+			section="${BASH_REMATCH[1]}"
 			continue
 		fi
 
-		if $in_section && [[ "$line" =~ ^${key}[[:space:]]*=[[:space:]]*(.*) ]]; then
-			local value="${BASH_REMATCH[1]}"
+		if [ -n "$section" ] && [[ "$line" =~ ^([^=]+)=[[:space:]]*(.*) ]]; then
+			key="${BASH_REMATCH[1]}"
+			key="${key%"${key##*[![:space:]]}"}"
+			value="${BASH_REMATCH[2]}"
+			# Первое вхождение ключа побеждает, даже когда его значение пустое.
+			if config_find_key "$section" "$key"; then continue; fi
+			_qhead=""
 			# " #" внутри ведущего значения в кавычках — часть значения: «Копировать
 			# как путь» для папки «C:\video #1» даёт "C:\video #1", и срез оставлял
 			# "C:\video. Комментарий ищется только после закрывающей кавычки.
-			local _qhead="" _q
 			case "$value" in
 				'"'*'"'*|"'"*"'"*)
 					_q="${value:0:1}"; value="${value:1}"
@@ -96,19 +110,21 @@ read_config() {
 			# идентификатором (`${}` и `${A-B}` роняли `${!_vn}` с «invalid variable
 			# name», значение терялось молча), и число итераций ограничено —
 			# самоссылка (SELF='${SELF}' в окружении) давала вечный цикл.
-			local _sub_guard=0
+			_sub_guard=0
+			_quiet=false
+			if [[ "$section" == remote || "$section" == asr ]]; then _quiet=true; fi
 			# Имена placeholders регистрозависимы, как String.Replace в PS1.
 			# nocasematch нужен только ключам/секциям: иначе ${Var}/${VAR}
 			# заменяются одновременно значением первой переменной.
 			shopt -u nocasematch
 			while [[ "$value" == *'${'*'}'* ]] && [ "$_sub_guard" -lt 32 ]; do
 				_sub_guard=$((_sub_guard + 1))
-				local _vn="${value#*\$\{}"; _vn="${_vn%%\}*}"
+				_vn="${value#*\$\{}"; _vn="${_vn%%\}*}"
 				if [[ ! "$_vn" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
 					echo "WARN: '\${$_vn}' — недопустимое имя переменной окружения, оставлено как есть" >&2
 					break
 				fi
-				[ -n "${!_vn:-}" ] || [ "$section" = "remote" ] || [ "$section" = "asr" ] || echo "WARN: переменная $_vn не задана" >&2
+				[ -n "${!_vn:-}" ] || $_quiet || echo "WARN: переменная $_vn не задана" >&2
 				value="${value//\$\{$_vn\}/${!_vn:-}}"
 			done
 			if [ "$_sub_guard" -eq 32 ] && [[ "$value" == *'${'*'}'* ]]; then
@@ -124,37 +140,44 @@ read_config() {
 					"'"*"'") value="${value#\'}"; value="${value%\'}" ;;
 				esac
 			fi
-			# ПЕРВОЕ вхождение ключа — контракт (объявлен в комментарии run_v21.ps1).
-			# `break` фиксирует его здесь, ContainsKey-guard — в PS1 и GUI,
-			# `if not defined` — в CMD. Дубликат ключа не имеет права давать разные
-			# кодеки на разных платформах из одного config.ini.
-			result="$value"
-			break
+			CONFIG_SECTIONS+=("$section")
+			CONFIG_KEYS+=("$key")
+			CONFIG_VALUES+=("$value")
 		fi
 	done < "$CONFIG_FILE"
 
-	eval "$saved_ncm"
+	if ! $_ncm_on; then shopt -u nocasematch; fi
 	if $_psr_on; then shopt -s patsub_replacement; fi
-	echo "$result"
+}
+
+read_config() {
+	local result="${3:-}" _ncm_on=false
+	if [ "$CONFIG_FILE" != "$CONFIG_LOADED_FILE" ]; then load_config; fi
+	if shopt -q nocasematch; then _ncm_on=true; fi
+	shopt -s nocasematch
+	if config_find_key "$2" "$1"; then result="${CONFIG_VALUES[CONFIG_INDEX]}"; fi
+	if ! $_ncm_on; then shopt -u nocasematch; fi
+	# Четвёртый аргумент — переменная результата; пятый задаёт умолчание для флага.
+	if [ "$#" -ge 5 ]; then to_flag "$result" "$5" result; fi
+	if [ -n "${4:-}" ]; then printf -v "$4" '%s' "$result"; else printf '%s\n' "$result"; fi
 }
 
 # Конвертирует формат config.ini (+value / -value) в формат скрипта (:+:value / :-:value)
 to_flag() {
 	local val="$1"
-	local default="$2"
-	if [ -z "$val" ]; then echo "$default"; return; fi
-	local first="${val:0:1}"
-	local rest="${val:1}"
-	case "$first" in
-		+) echo ":+:$rest" ;;
-		-) echo ":-:$rest" ;;
-		*) echo ":+:$val" ;;
+	local flag_value
+	case "$val" in
+		'') flag_value="$2" ;;
+		+*) flag_value=":+:${val:1}" ;;
+		-*) flag_value=":-:${val:1}" ;;
+		*) flag_value=":+:$val" ;;
 	esac
+	if [ -n "${3:-}" ]; then printf -v "$3" '%s' "$flag_value"; else printf '%s\n' "$flag_value"; fi
 }
 
 # --- Загрузка настроек из config.ini ---
-folder_sources="$(read_config "source" "folders" "_video_/0")"
-folder_destination="$(read_config "destination" "folders" "_video_/1")"
+read_config "source" "folders" "_video_/0" folder_sources
+read_config "destination" "folders" "_video_/1" folder_destination
 # Нормализуем Windows-разделители (стоковый config содержит "_video_\0").
 folder_sources="${folder_sources//\\//}"
 folder_destination="${folder_destination//\\//}"
@@ -168,77 +191,77 @@ case "$folder_destination" in
 	*) folder_destination="$SCRIPT_DIR/$folder_destination" ;;
 esac
 
-audio_only="$(read_config "audio_only" "options" "no")"
-merge_files="$(read_config "merge_files" "options" "no")"
-create_frame="$(read_config "create_frame" "options" "no")"
-contact_sheet="$(read_config "contact_sheet" "options" "0")"
-copy_codecs="$(read_config "copy_codecs" "options" "no")"
-extract_audio_copy="$(read_config "extract_audio_copy" "options" "no")"
-overwrite_existing="$(read_config "overwrite_existing" "options" "no")"
+read_config "audio_only" "options" "no" audio_only
+read_config "merge_files" "options" "no" merge_files
+read_config "create_frame" "options" "no" create_frame
+read_config "contact_sheet" "options" "0" contact_sheet
+read_config "copy_codecs" "options" "no" copy_codecs
+read_config "extract_audio_copy" "options" "no" extract_audio_copy
+read_config "overwrite_existing" "options" "no" overwrite_existing
 
-audio_codec="$(to_flag "$(read_config "codec" "audio" "+aac")" ":+:aac")"
-audio_number_channels="$(to_flag "$(read_config "channels" "audio" "+2")" ":+:2")"
-audio_bitrate="$(to_flag "$(read_config "bitrate" "audio" "+128")" ":+:128")"
-audio_sampling_rate="$(to_flag "$(read_config "sampling_rate" "audio" "+48000")" ":+:48000")"
-audio_normalize="$(to_flag "$(read_config "normalize" "audio" "-loudnorm")" ":-:loudnorm")"
+read_config "codec" "audio" "+aac" audio_codec ":+:aac"
+read_config "channels" "audio" "+2" audio_number_channels ":+:2"
+read_config "bitrate" "audio" "+128" audio_bitrate ":+:128"
+read_config "sampling_rate" "audio" "+48000" audio_sampling_rate ":+:48000"
+read_config "normalize" "audio" "-loudnorm" audio_normalize ":-:loudnorm"
 
-video_codec="$(to_flag "$(read_config "codec" "video" "+libx264")" ":+:libx264")"
-video_resolution="$(to_flag "$(read_config "resolution" "video" "+1280x720")" ":+:1280x720")"
-video_bitrate="$(to_flag "$(read_config "bitrate" "video" "-3000")" ":-:3000")"
-video_number_frames="$(to_flag "$(read_config "framerate" "video" "+30")" ":+:30")"
-video_rotation="$(to_flag "$(read_config "rotation" "video" "-2")" ":-:2")"
-video_subtitles="$(to_flag "$(read_config "subtitles" "video" "-burn")" ":-:burn")"
-video_quality="$(to_flag "$(read_config "quality" "video" "-23")" ":-:23")"
-keep_aspect_ratio="$(to_flag "$(read_config "keep_aspect_ratio" "video" "+yes")" ":+:yes")"
-output_container="$(to_flag "$(read_config "container" "video" "+mp4")" ":+:mp4")"
+read_config "codec" "video" "+libx264" video_codec ":+:libx264"
+read_config "resolution" "video" "+1280x720" video_resolution ":+:1280x720"
+read_config "bitrate" "video" "-3000" video_bitrate ":-:3000"
+read_config "framerate" "video" "+30" video_number_frames ":+:30"
+read_config "rotation" "video" "-2" video_rotation ":-:2"
+read_config "subtitles" "video" "-burn" video_subtitles ":-:burn"
+read_config "quality" "video" "-23" video_quality ":-:23"
+read_config "keep_aspect_ratio" "video" "+yes" keep_aspect_ratio ":+:yes"
+read_config "container" "video" "+mp4" output_container ":+:mp4"
 
-multithreads="$(to_flag "$(read_config "threads" "performance" "+4")" ":+:4")"
-parallel_files="$(to_flag "$(read_config "parallel_files" "performance" "-2")" ":-:2")"
+read_config "threads" "performance" "+4" multithreads ":+:4"
+read_config "parallel_files" "performance" "-2" parallel_files ":-:2"
 
-hw_accel="$(to_flag "$(read_config "hw_accel" "gpu" "-intel")" ":-:intel")"
-gpu_preset="$(to_flag "$(read_config "preset" "gpu" "-p5")" ":-:p5")"
-gpu_tune="$(to_flag "$(read_config "tune" "gpu" "-hq")" ":-:hq")"
-gpu_rc="$(to_flag "$(read_config "rc" "gpu" "-vbr")" ":-:vbr")"
+read_config "hw_accel" "gpu" "-intel" hw_accel ":-:intel"
+read_config "preset" "gpu" "-p5" gpu_preset ":-:p5"
+read_config "tune" "gpu" "-hq" gpu_tune ":-:hq"
+read_config "rc" "gpu" "-vbr" gpu_rc ":-:vbr"
 
-playback_speed="$(to_flag "$(read_config "playback_speed" "speed" "-1.0")" ":-:1.0")"
+read_config "playback_speed" "speed" "-1.0" playback_speed ":-:1.0"
 
-start_coding="$(to_flag "$(read_config "start" "split" "-01-00-00")" ":-:01-00-00")"
-length_coding="$(to_flag "$(read_config "length" "split" "-00-05-00")" ":-:00-05-00")"
-split_by_silence="$(read_config "split_by_silence" "split" "no")"
-silence_duration="$(read_config "silence_duration" "split" "2.0")"
-silence_threshold="$(read_config "silence_threshold" "split" "-30dB")"
+read_config "start" "split" "-01-00-00" start_coding ":-:01-00-00"
+read_config "length" "split" "-00-05-00" length_coding ":-:00-05-00"
+read_config "split_by_silence" "split" "no" split_by_silence
+read_config "silence_duration" "split" "2.0" silence_duration
+read_config "silence_threshold" "split" "-30dB" silence_threshold
 
-remote_enabled="$(read_config "enabled" "remote" "no")"
-remote_endpoint="$(read_config "endpoint" "remote" "")"
-remote_api_key="$(read_config "api_key" "remote" "")"
-remote_api_key_command="$(read_config "api_key_command" "remote" "")"
-remote_prefer="$(read_config "prefer" "remote" "auto")"
-remote_wait_timeout="$(read_config "wait_timeout" "remote" "1800")"
-remote_stall_timeout="$(read_config "stall_timeout" "remote" "900")"
-remote_on_failure="$(read_config "on_failure" "remote" "abort")"
+read_config "enabled" "remote" "no" remote_enabled
+read_config "endpoint" "remote" "" remote_endpoint
+read_config "api_key" "remote" "" remote_api_key
+read_config "api_key_command" "remote" "" remote_api_key_command
+read_config "prefer" "remote" "auto" remote_prefer
+read_config "wait_timeout" "remote" "1800" remote_wait_timeout
+read_config "stall_timeout" "remote" "900" remote_stall_timeout
+read_config "on_failure" "remote" "abort" remote_on_failure
 
 # Распознавание речи. Адрес — списком через пробел; нормализация и проверка —
 # в asr_client.sh (asr_split_endpoints / asr_validate_config), как у [remote].
-asr_enabled="$(read_config "enabled" "asr" "no")"
-asr_endpoint="$(read_config "endpoint" "asr" "")"
-asr_api_key="$(read_config "api_key" "asr" "")"
-asr_api_key_command="$(read_config "api_key_command" "asr" "")"
-asr_pinned_pubkey="$(read_config "pinned_pubkey" "asr" "")"
-asr_language="$(read_config "language" "asr" "ru")"
-asr_diarize="$(read_config "diarize" "asr" "yes")"
-asr_num_speakers="$(read_config "num_speakers" "asr" "")"
-asr_audio_track="$(read_config "audio_track" "asr" "1")"
+read_config "enabled" "asr" "no" asr_enabled
+read_config "endpoint" "asr" "" asr_endpoint
+read_config "api_key" "asr" "" asr_api_key
+read_config "api_key_command" "asr" "" asr_api_key_command
+read_config "pinned_pubkey" "asr" "" asr_pinned_pubkey
+read_config "language" "asr" "ru" asr_language
+read_config "diarize" "asr" "yes" asr_diarize
+read_config "num_speakers" "asr" "" asr_num_speakers
+read_config "audio_track" "asr" "1" asr_audio_track
 # Нормализация адреса живёт в ОДНОМ месте на платформу — remote_normalize_endpoint
 # в remote_client.sh, вызывается из remote_preflight. Здесь её нет намеренно:
 # раньше `${x%/}` снимал один хвостовой слэш, TrimEnd в PS1 — все, а Trim пробелов
 # был только в GUI, и один config.ini давал разные адреса на разных входах.
 
-save_old_extension="$(read_config "save_old_extension" "other" "no")"
-format_files_in="$(read_config "format_files_in" "other" "3gp,avi,flv,mp4,mpg,mpeg,wmv,mov,asf,mkv,m4v,webm,mts,vob,m4b,mp3,wma,ogg,m4a,aac")"
-subtitles_style="$(read_config "subtitles_style" "other" "FontName=Arial,FontSize=24,PrimaryColour=&HFFFFFF&")"
-dry_run="$(read_config "dry_run" "other" "no")"
-enable_log="$(read_config "enable_log" "other" "no")"
-log_file="$(read_config "log_file" "other" "ffmpeg_convert.log")"
+read_config "save_old_extension" "other" "no" save_old_extension
+read_config "format_files_in" "other" "3gp,avi,flv,mp4,mpg,mpeg,wmv,mov,asf,mkv,m4v,webm,mts,vob,m4b,mp3,wma,ogg,m4a,aac" format_files_in
+read_config "subtitles_style" "other" "FontName=Arial,FontSize=24,PrimaryColour=&HFFFFFF&" subtitles_style
+read_config "dry_run" "other" "no" dry_run
+read_config "enable_log" "other" "no" enable_log
+read_config "log_file" "other" "ffmpeg_convert.log" log_file
 # F28. Относительный log_file резолвим от папки скрипта — как source/destination выше.
 # Иначе лог уезжал в текущий cwd процесса: запуск из другого каталога (ярлык, cron,
 # планировщик) раскидывал ffmpeg_convert.log по случайным местам, хотя контракт

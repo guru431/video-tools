@@ -6,13 +6,18 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+case "$OSTYPE" in
+  msys*|cygwin*) exec cmd.exe //d //c 'scripts\bootstrap-public-repo.cmd' ;;
+esac
+
 echo "==> git config core.hooksPath .githooks"
 git config core.hooksPath .githooks
 
 if [ ! -f .sanitize-patterns ]; then
   echo "==> creating .sanitize-patterns from .sanitize-patterns.example"
+  (umask 077; set -C; cat .sanitize-patterns.example > .sanitize-patterns)
+  chmod 600 .sanitize-patterns
   echo "    Edit it and add your REAL private values (file is gitignored)."
-  cp .sanitize-patterns.example .sanitize-patterns
 else
   echo "==> .sanitize-patterns already present"
 fi

@@ -711,20 +711,32 @@ function Get-CanonPath {
 # Карты с такими ключами — только New-CollisionMap: обычная @{} сама сравнивает
 # ключи без учёта регистра, и на Linux конфликт оставался ложным.
 function New-CollisionMap { return [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal) }
+$script:extractionInputKeys = $null
+$script:extractionInputIds = $null
 function Test-ExtractionInput {
 	param([string]$Path)
-	$key = Get-CollisionKey (Get-CanonPath $Path)
-	# NTFS сообщает один идентификатор через junction, hardlink и другое написание пути.
-	$useNtfsId = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
-	$id = if ($useNtfsId) { (& fsutil.exe file queryfileid $Path 2>$null | Out-String).Trim() }
-	foreach ($source in $format_files_in_list) {
-		if ($key -ceq (Get-CollisionKey (Get-CanonPath $source.FullName))) { return $true }
-		if ($id -match '0x[0-9a-f]+$') {
-			$sourceId = (& fsutil.exe file queryfileid $source.FullName 2>$null | Out-String).Trim()
-			if ($LASTEXITCODE -eq 0 -and $id -eq $sourceId) { return $true }
+	if ($null -eq $script:extractionInputKeys) {
+		$script:extractionInputKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+		foreach ($source in $format_files_in_list) {
+			[void]$script:extractionInputKeys.Add((Get-CollisionKey (Get-CanonPath $source.FullName)))
 		}
 	}
-	return $false
+	if ($script:extractionInputKeys.Contains((Get-CollisionKey (Get-CanonPath $Path)))) { return $true }
+	if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
+
+	# Снимок идентификаторов входов строится один раз; цель могла измениться между проверками.
+	$id = (& fsutil.exe file queryfileid $Path 2>$null | Out-String).Trim()
+	if ($LASTEXITCODE -ne 0 -or $id -notmatch '0x[0-9a-f]+$') { return $false }
+	if ($null -eq $script:extractionInputIds) {
+		$script:extractionInputIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+		foreach ($source in $format_files_in_list) {
+			$sourceId = (& fsutil.exe file queryfileid $source.FullName 2>$null | Out-String).Trim()
+			if ($LASTEXITCODE -eq 0 -and $sourceId -match '0x[0-9a-f]+$') {
+				[void]$script:extractionInputIds.Add($sourceId)
+			}
+		}
+	}
+	return $script:extractionInputIds.Contains($id)
 }
 
 function Get-CollisionKey {
@@ -767,7 +779,7 @@ function Get-RelDir {
 	param([string]$Dir)
 	$canonDir = Get-CanonPath $Dir
 	if ($canonDir.Length -gt $canon_sources.Length -and
-	    $canonDir.StartsWith([string]$canon_sources + [string]$_sep, [System.StringComparison]::OrdinalIgnoreCase)) {
+	    $canonDir.StartsWith([string]$canon_sources + [string]$_sep, $pathComparison)) {
 		return $canonDir.Substring($canon_sources.Length) + [string]$_sep
 	}
 	return [string]$_sep
@@ -1101,7 +1113,7 @@ function Log-Msg {
 # Режимы merge (один выход), extract (расширение известно только после probe каждого
 # файла) и frame (выход — каталог) сюда не попадают: там формула выхода другая.
 function Get-AudioCopyExtension([string]$AudioPath) {
-	$audioLine = (& $ffmpeg -i ${AudioPath} 2>&1 | Out-String) -split "`n" | Where-Object { $_ -match '^\s*Stream #\S+: Audio: ' } | Select-Object -First 1
+	$audioLine = (& $ffmpeg -nostdin -i ${AudioPath} 2>&1 | Out-String) -split "`n" | Where-Object { $_ -match '^\s*Stream #\S+: Audio: ' } | Select-Object -First 1
 	$codec = if ($audioLine -match 'Audio:\s+(\w+)') { $Matches[1] } else { '' }
 	switch -Regex ($codec) {
 		'^aac$'    { 'm4a'  }
@@ -1815,10 +1827,6 @@ function Encode-File {
 
 		$out_file = "$out_base$pref.$current_format_out"
 		$plannedOutputs += $out_file
-		# F11. Прогресс — против эффективной длины сегмента (-t L или dur-b), не полной длительности.
-		$progressDur = if ($current_set_length -match '^-t (\d+)') { [int]$Matches[1] } elseif ($b -gt 0) { $fileDuration - $b } else { $fileDuration }
-		if ($progressDur -le 0) { $progressDur = $fileDuration }
-
 		# Сборка аргументов (A5 — без Split, через массив).
 		# -ss располагается ДО -i: fast seek по контейнеру вместо декодирования от 0.
 		$ffmpegArgs = @("-hide_banner", "-strict", "-2")
@@ -1833,10 +1841,13 @@ function Encode-File {
 		$ffmpegArgs += $af_args
 		$outputSpeed = if ($playback_speed_status -eq "+" -and $copy_codecs -ne "yes") { [double]$playback_speed_value } else { 1.0 }
 		$invariant = [Globalization.CultureInfo]::InvariantCulture
+		$progressDur = ($fileDuration - $b) / $outputSpeed
+		if ($progressDur -le 0) { $progressDur = $fileDuration / $outputSpeed }
 		if ($b -gt 0 -and $sub_burned) { $ffmpegArgs += @("-ss", ($b / $outputSpeed).ToString('0.#########', $invariant)) }
 		if ($current_set_length) {
 			$outputLength = [double]($current_set_length -replace '^-t ', '') / $outputSpeed
 			$ffmpegArgs += @("-t", $outputLength.ToString('0.#########', $invariant))
+			$progressDur = $outputLength
 		}
 		$ffmpegArgs += @("-abort_on", "empty_output")
 		# Пишем в соседний temp и переименовываем в цель только после rc=0. Прямая запись
@@ -2081,10 +2092,10 @@ function Encode-File {
 						$fs = [System.IO.FileStream]::new($progressTempFile, 'Open', 'Read', 'ReadWrite')
 						$sr = [System.IO.StreamReader]::new($fs)
 						$fc = $sr.ReadToEnd()
-						$m = [regex]::Matches($fc, "out_time=(\d+):(\d+):(\d+)")
+						$m = [regex]::Matches($fc, '(?m)^out_time=(\d+):(\d+):(\d+(?:\.\d+)?)\r?$')
 						if ($m.Count -gt 0 -and $progressDur -gt 0) {
 							$last = $m[$m.Count - 1]
-							$outSec = [int]$last.Groups[1].Value * 3600 + [int]$last.Groups[2].Value * 60 + [int]$last.Groups[3].Value
+							$outSec = [int]$last.Groups[1].Value * 3600 + [int]$last.Groups[2].Value * 60 + [double]::Parse($last.Groups[3].Value, $invariant)
 							$fpct = [int]($outSec / $progressDur * 100)
 							$fpct = [Math]::Min($fpct, 99)
 						}
@@ -2281,10 +2292,14 @@ if ($env:FFCONV_REMOTE_SELFTEST -eq '1') {
 # сравнивает с учётом культуры и без регистра — a1 раньше B2, — а разделитель '\'
 # (0x5C) стоит после цифр и заглавных, '/' (0x2F) — до: clips\ и clips2\
 # склеивались в другом порядке, чем в .sh, даже при байтовой сортировке.
-function Get-MergeOrder {
+function Get-InputPathOrder {
 	param($Files)
-	$items = @($Files)
-	$keys = [string[]]@($items | ForEach-Object { $_.FullName.Replace('\', '/') })
+	$items = @($Files | Where-Object { $null -ne $_ })
+	$keys = [string[]]@($items | ForEach-Object {
+		$path = $_.FullName.Replace([IO.Path]::DirectorySeparatorChar, [char]'/')
+		# UTF-8 hex сохраняет байтовый порядок, включая символы вне BMP.
+		[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($path))
+	})
 	# Приведения обязательны: без них PowerShell берёт обобщённый Sort<TKey,TValue>,
 	# молча копирует $items в типизированный массив и сортирует КОПИЮ.
 	[Array]::Sort([Array]$keys, [Array]$items, [System.Collections.IComparer][StringComparer]::Ordinal)
@@ -2299,7 +2314,7 @@ if ($asr_active -eq 'yes') {
 		Log-Msg "WARN" "Нет файлов для объединения в $folder_sources"
 		$script:countSkip++
 	} else {
-	$_mergeSorted = Get-MergeOrder $format_files_in_list
+	$_mergeSorted = Get-InputPathOrder $format_files_in_list
 		$fname = $_mergeSorted[0].Name
 	if ($overwrite_existing -ne "yes" -and (Test-Path -LiteralPath "$folder_destination\$fname")) {
 		# Цель существует, а перезапись выключена — это ПРОПУСК, и он обязан быть

@@ -32,7 +32,7 @@ if [ -n "$added" ]; then
     | grep -ivE '\.example(\.|$)' || true)
   if [ -n "$bad" ]; then
     echo "BLOCKED: refusing to commit sensitive file(s):"
-    printf '  %s\n' $bad
+    printf '%s\n' "$bad" | sed 's/^/  /'
     fail=1
   fi
 fi

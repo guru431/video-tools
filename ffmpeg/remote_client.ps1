@@ -34,7 +34,11 @@ function Get-RemoteCodec {
 
 function ConvertTo-RemoteJsonString {
 	param([string]$Value)
-	return $Value.Replace('\', '\\').Replace('"', '\"')
+	$escaped = $Value.Replace('\', '\\').Replace('"', '\"')
+	return [regex]::Replace($escaped, '[\x00-\x1f]', {
+		param($match)
+		'\u{0:x4}' -f [int][char]$match.Value[0]
+	})
 }
 
 # Нормализация адреса: trim пробелов + снять ВСЕ хвостовые слэши. Двойник
@@ -431,10 +435,7 @@ function Invoke-RemoteHttpRetry {
 		[byte[]]$InBytes = $null,
 		[int]$TimeoutMs = 60000
 	)
-	$tries = 4
-	$parsedTries = 0
-	if ($env:REMOTE_HTTP_RETRIES -cmatch '^[0-9]+$' -and
-	    [int]::TryParse($env:REMOTE_HTTP_RETRIES, [ref]$parsedTries) -and $parsedTries -ge 1) { $tries = $parsedTries }
+	$tries = Get-RemoteAttemptCount 'REMOTE_HTTP_RETRIES' 4
 	$pause = Get-RemoteRetryDelay
 	for ($try = 1; ; $try++) {
 		$r = Invoke-RemoteHttp $Method $Path $Body $Headers $OutFile $InBytes $TimeoutMs
@@ -448,6 +449,16 @@ function Invoke-RemoteHttpRetry {
 		Start-Sleep -Seconds $waitS
 		$pause = $waitS * 2
 	}
+}
+
+function Get-RemoteAttemptCount {
+	param([string]$Name, [int]$Default)
+	$value = [Environment]::GetEnvironmentVariable($Name)
+	if (-not $value) { return $Default }
+	$parsed = 0
+	if ($value -cmatch '^[0-9]+\z' -and [int]::TryParse($value, [ref]$parsed) -and $parsed -gt 0) { return $parsed }
+	Write-Host "[ПРЕДУПРЕЖДЕНИЕ] $($Name): ожидается положительное целое число; используется $Default."
+	return $Default
 }
 
 function Get-RemoteRetryDelay {
@@ -753,6 +764,7 @@ $script:RemoteResultSize = ''
 $script:RemoteResultVerified = 'no'
 function Send-RemoteUpload {
 	param([string]$Path)
+	$tries = Get-RemoteAttemptCount 'REMOTE_UPLOAD_RETRIES' 3
 	$script:RemoteUploadDuration = ''
 	$size = (Get-Item -LiteralPath $Path).Length
 	$chunk = $script:RemoteChunkSize
@@ -839,7 +851,6 @@ function Send-RemoteUpload {
 				return $null
 			}
 			[void]$hasher.TransformBlock($buf, 0, $take, $null, 0)
-			$tries = if ($env:REMOTE_UPLOAD_RETRIES) { [int]$env:REMOTE_UPLOAD_RETRIES } else { 3 }
 			$sent = $false
 			for ($try = 1; $try -le $tries; $try++) {
 				# Байты уходят НАПРЯМУЮ: WriteAllBytes/ReadAllBytes через temp-файл
@@ -1022,7 +1033,7 @@ function Wait-RemoteJob {
 	$lastState = ''
 	$fails = 0
 	$pollS = Get-RemotePollSeconds
-	$maxFails = if ($env:REMOTE_POLL_MAX_FAILS) { [int]$env:REMOTE_POLL_MAX_FAILS } else { 5 }
+	$maxFails = Get-RemoteAttemptCount 'REMOTE_POLL_MAX_FAILS' 5
 	$limitRun = Get-RemoteStallSeconds
 	$limitGpu = Get-RemoteStallSeconds 'waiting_gpu'
 	while ($true) {

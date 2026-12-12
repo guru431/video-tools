@@ -525,10 +525,10 @@ if not "%merge_files%"=="yes" if not "%extract_audio_copy%"=="yes" if not "%crea
 rem --- Основная логика ---
 if "%merge_files%"=="yes" (
 	rem F10. Имя выхода — первый файл в порядке склейки: код символа полного пути с
-	rem "/" вместо "\" (паритет с LC_ALL=C sort -z в .sh и Get-MergeOrder в .ps1).
+	rem "/" вместо "\" (байты UTF-8, как LC_ALL=C sort -z в .sh и Get-InputPathOrder в .ps1).
 	rem Конвейер PowerShell стоит ВНУТРИ двойных кавычек, и каретка перед "|" там —
 	rem литерал: PowerShell получал "^|", падал, и merge всегда отвечал «Нет файлов».
-	for /f "delims=" %%f in ('powershell -NoProfile -Command "$e=$env:FFCONV_EXTS.Split(','); $f=@(Get-ChildItem -LiteralPath $env:FFCONV_SRC -Recurse -File | Where-Object { $e -contains $_.Extension.TrimStart('.') -and -not $_.Name.StartsWith('.ffconv-partial-') }); if ($f.Count) { $k=[string[]]@($f | ForEach-Object { $_.FullName.Replace('\','/') }); [Array]::Sort([Array]$k, [Array]$f, [System.Collections.IComparer][StringComparer]::Ordinal); $f[0].Name }" 2^>nul') do set "fname=%%f"
+	for /f "delims=" %%f in ('powershell -NoProfile -Command "$e=$env:FFCONV_EXTS.Split(','); $f=@(Get-ChildItem -LiteralPath $env:FFCONV_SRC -Recurse -File | Where-Object { $e -contains $_.Extension.TrimStart('.') -and -not $_.Name.StartsWith('.ffconv-partial-') }); if ($f.Count) { $k=[string[]]@($f | ForEach-Object { [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($_.FullName.Replace('\','/'))) }); [Array]::Sort([Array]$k, [Array]$f, [System.Collections.IComparer][StringComparer]::Ordinal); $f[0].Name }" 2^>nul') do set "fname=%%f"
 	if not defined fname (
 		rem Два разных случая, и раньше они путались: без PowerShell имя цели вычислить
 		rem нечем, а печаталось «Нет файлов для объединения» — прямая ложь о состоянии FS.
@@ -561,7 +561,7 @@ if "%merge_files%"=="yes" (
 			rem паритет с -type f в SH) и недобитые .ffconv-partial-* прошлого прогона.
 			set "FFCONV_CONCAT=!full_path!"
 			set "FFCONV_CONCAT_U16=!full_path!.u16"
-			powershell -NoProfile "$l=@((Get-Content -Encoding unicode -LiteralPath $env:FFCONV_CONCAT_U16) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) -and -not ([System.IO.Path]::GetFileName($_)).StartsWith('.ffconv-partial-') }); $k=[string[]]@($l | ForEach-Object { $_.Replace('\','/') }); [Array]::Sort([Array]$k, [Array]$l, [System.Collections.IComparer][StringComparer]::Ordinal); [System.IO.File]::WriteAllLines($env:FFCONV_CONCAT, @($l | ForEach-Object { 'file ''' + ($_ -replace '''','''\''''') + '''' }))"
+			powershell -NoProfile "$l=@((Get-Content -Encoding unicode -LiteralPath $env:FFCONV_CONCAT_U16) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) -and -not ([System.IO.Path]::GetFileName($_)).StartsWith('.ffconv-partial-') }); $k=[string[]]@($l | ForEach-Object { [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($_.Replace('\','/'))) }); [Array]::Sort([Array]$k, [Array]$l, [System.Collections.IComparer][StringComparer]::Ordinal); [System.IO.File]::WriteAllLines($env:FFCONV_CONCAT, @($l | ForEach-Object { 'file ''' + ($_ -replace '''','''\''''') + '''' }))"
 			rem Мержим в соседний temp, а не сразу поверх цели. Прежний вызов шёл без -y на
 			rem существующий файл: ffmpeg спрашивал «File exists. Overwrite? [y/N]» и висел,
 			rem ожидая stdin, которого в batch/GUI нет. А упавший мерж оставлял partial под
@@ -1266,7 +1266,7 @@ exit /b
 		set "audio_line="
 		rem Только строки Stream #...: Audio:, а не Audio: в метаданных.
 		rem Поля разбираем напрямую, без дополнительного пайпа и regex cmd.exe.
-		for /f "tokens=1,2,3,*" %%c in ('""!ffmpeg!" -i "!_extract_probe!" 2^>^&1 ^<nul"') do if "%%c"=="Stream" if "%%e"=="Audio:" (
+		for /f "tokens=1,2,3,*" %%c in ('""!ffmpeg!" -nostdin -i "!_extract_probe!" 2^>^&1 ^<nul"') do if "%%c"=="Stream" if "%%e"=="Audio:" (
 			set "_audio_stream=%%d"
 			if "!_audio_stream:~0,1!"=="#" if not defined audio_line set "audio_line=Audio: %%f"
 		)

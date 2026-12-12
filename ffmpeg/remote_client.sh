@@ -33,7 +33,7 @@
 #                              macOS — красно, то есть на половине CI.
 # Побайтовый проход безопасен и для UTF-8: продолжающие байты кириллицы всегда
 # ≥ 0x80 и с 0x5C/0x22 не совпадают, поэтому «Шрифт» проходит насквозь.
-# Второй аргумент — имя переменной для результата (без него — печать в stdout).
+# Второй аргумент — имя переменной для результата, третий включает JSON-экранирование.
 remote_escape_dq() {
 	local s="$1" out='' i c
 	for (( i = 0; i < ${#s}; i++ )); do
@@ -41,6 +41,9 @@ remote_escape_dq() {
 		case $c in
 			'\') out="$out\\\\" ;;
 			'"') out="$out\\\"" ;;
+			[$'\001'-$'\037'])
+				if [ "${3:-}" = json ]; then printf -v c '\\u%04x' "'$c"; fi
+				out="$out$c" ;;
 			*)   out="$out$c" ;;
 		esac
 	done
@@ -49,7 +52,8 @@ remote_escape_dq() {
 
 # --- JSON: сборка ---
 remote_json_escape() {
-	remote_escape_dq "$1"
+	local LC_ALL=C
+	remote_escape_dq "$1" '' json
 }
 
 # --- Нормализация адреса службы ---
@@ -239,7 +243,8 @@ remote_op_for_config() {
 # зовётся на каждом ответе службы, и прежние конвейеры стоили около восьми
 # процессов на поле (в Git Bash процесс — 30–250 мс). Выражения те же, что были у
 # sed: строковое значение в кавычках, иначе — бескавычечное до разделителя.
-# Проверяет объект JSON и читает одно поле верхнего уровня.
+# Проверяет объект JSON и читает одно поле верхнего уровня. Режим type различает
+# пустую строку, null и отсутствие поля, в том числе при захвате вывода через $().
 remote_json_field() {
 	local json="$1" key="$2" mode="${3:-value}"
 	printf '%s\n' "$json" | LC_ALL=C awk -v key="$key" -v mode="$mode" '
@@ -251,7 +256,7 @@ remote_json_field() {
 		return 1
 	}
 	function string_token() {
-		if (!match(rest, /^"([^"\\[:cntrl:]]|\\(["\\\/bfnrt]|u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]))*"/)) exit 1
+		if (!match(rest, /^"([^"\\\000-\037]|\\(["\\\/bfnrt]|u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]))*"/)) exit 1
 		token = substr(rest, 2, RLENGTH - 2)
 		rest = substr(rest, RLENGTH + 1)
 	}
@@ -312,7 +317,7 @@ remote_json_field() {
 		ws()
 		if (rest != "") exit 1
 		if (mode == "type" && selected_type != "") print selected_type
-		if (mode == "value" && selected_type != "null" && selected != "") print selected
+		if (mode == "value" && (selected_type == "string" || selected_type == "scalar")) print selected
 		if (mode == "raw" && selected_type != "") print raw
 		if (mode == "elements" && selected_type == "array") printf "%s", entries
 	}'
@@ -422,11 +427,25 @@ remote_retry_delay() {
 	if [ "${#REMOTE_RETRY_DELAY}" -gt 2 ] || [ "$REMOTE_RETRY_DELAY" -gt 60 ]; then REMOTE_RETRY_DELAY=60; fi
 }
 
+remote_attempt_count() {
+	local count="$1" name="$2" fallback="$3"
+	REMOTE_ATTEMPT_COUNT="$fallback"
+	[ -n "$count" ] || return 0
+	case "$count" in
+		*[!0-9]*) ;;
+		*)
+			while [ "${#count}" -gt 1 ] && [ "${count:0:1}" = 0 ]; do count="${count:1}"; done
+			if [ "$count" != 0 ] && [ "${#count}" -le 10 ] && [ "$count" -le 2147483647 ]; then
+				REMOTE_ATTEMPT_COUNT="$count"
+				return 0
+			fi ;;
+	esac
+	printf '[ПРЕДУПРЕЖДЕНИЕ] %s: ожидается положительное целое число; используется %s.\n' "$name" "$fallback" >&2
+}
+
 remote_http_retry() {
-	local tries="${REMOTE_HTTP_RETRIES:-4}" try=1 pause="${REMOTE_RETRY_SECONDS:-3}"
-	case "$tries" in *[!0-9]*) tries=4 ;; esac
-	while [ "${#tries}" -gt 1 ] && [ "${tries:0:1}" = 0 ]; do tries="${tries:1}"; done
-	if [ "$tries" = 0 ] || [ "${#tries}" -gt 10 ] || [ "$tries" -gt 2147483647 ]; then tries=4; fi
+	remote_attempt_count "${REMOTE_HTTP_RETRIES:-}" REMOTE_HTTP_RETRIES 4
+	local tries="$REMOTE_ATTEMPT_COUNT" try=1 pause
 	remote_retry_delay; pause="$REMOTE_RETRY_DELAY"
 	while :; do
 		remote_http "$@"
@@ -1027,6 +1046,8 @@ REMOTE_UPLOAD_ID=""
 REMOTE_UPLOAD_DURATION=""
 remote_upload() {
 	local file="$1" size offset=0 chunk uid="" answer
+	remote_attempt_count "${REMOTE_UPLOAD_RETRIES:-}" REMOTE_UPLOAD_RETRIES 3
+	local tries="$REMOTE_ATTEMPT_COUNT"
 	REMOTE_UPLOAD_ID=""
 	REMOTE_UPLOAD_DURATION=""
 	size="$(file_size "$file")"
@@ -1093,7 +1114,7 @@ remote_upload() {
 		#
 		# Повтор отправки куска: разрыв на 90-м проценте трёхгигабайтного файла
 		# не должен стоить всего файла (спека, §8).
-		local try=1 sent="no" tries="${REMOTE_UPLOAD_RETRIES:-3}"
+		local try=1 sent="no"
 		remote_retry_delay
 		while [ "$try" -le "$tries" ]; do
 			if remote_upload_chunk "$uid" "$file" "$offset" \
@@ -1384,7 +1405,8 @@ remote_wait() {
 	local jid="$1" label="$2" polls=0 answer state
 	remote_poll_seconds
 	local poll_interval="$REMOTE_POLL_INTERVAL"
-	local last_change limit limit_gpu lim sig last_sig="" fails=0 maxfails="${REMOTE_POLL_MAX_FAILS:-5}" now
+	remote_attempt_count "${REMOTE_POLL_MAX_FAILS:-}" REMOTE_POLL_MAX_FAILS 5
+	local last_change limit limit_gpu lim sig last_sig="" fails=0 maxfails="$REMOTE_ATTEMPT_COUNT" now
 	# Время — EPOCHSECONDS (bash 5+, без процесса на каждом опросе); bash 3.2 — date.
 	last_change="${EPOCHSECONDS:-$(date +%s)}"
 	# Оба порога — один раз до цикла: подстановка на каждом опросе стоила бы процесса.
@@ -1504,9 +1526,8 @@ remote_fetch() {
 	# и посреди тела) — обрыв. Без него служба, принявшая соединение и замолчавшая,
 	# вешала клиента навсегда; .ps1 стережёт то же самое: Timeout = 600 с до заголовков
 	# и ReadWriteTimeout = 600 с на застой тела.
-	local tries="${REMOTE_HTTP_RETRIES:-4}" try=1 pause
-	case "$tries" in ''|*[!0-9]*) tries=4 ;; esac
-	[ "$tries" -gt 0 ] 2>/dev/null || tries=4
+	remote_attempt_count "${REMOTE_HTTP_RETRIES:-}" REMOTE_HTTP_RETRIES 4
+	local tries="$REMOTE_ATTEMPT_COUNT" try=1 pause
 	remote_retry_delay; pause="$REMOTE_RETRY_DELAY"
 	while :; do
 		rm -f -- "$dst"

@@ -188,6 +188,33 @@ assert_eq "ключ без учёта регистра, placeholders с учёт
     "$(read_config mixed_refs other '')"
 unset FFCONV_CASE ffconv_case
 
+suite "config.ini: один снимок на запуск"
+cat > "$CONFIG_FILE" <<'EOCONFIG'
+[other]
+log_file = ${FFCONV_MISSING_LOG}base.log
+LOG_FILE = ${FFCONV_IGNORED_DUP}
+note =
+NOTE = не заменяет пустую строку
+[REMOTE]
+endpoint = ${FFCONV_MISSING_ENDPOINT}
+EOCONFIG
+_snapshot=$(
+  {
+    unset FFCONV_MISSING_LOG FFCONV_IGNORED_DUP FFCONV_MISSING_ENDPOINT
+    first='' second='' empty=''
+    read_config log_file other default first
+    # Смена файла на диске после запуска не меняет снимок.
+    printf '[other]\nlog_file = replaced.log\n' > "$CONFIG_FILE"
+    read_config LOG_FILE OTHER default second
+    read_config note other default empty
+    printf '%s|%s|%s\n' "$first" "$second" "$empty"
+  } 2>&1
+)
+assert_contains "оба чтения из одного снимка, пустое значение сохранено" 'base.log|base.log|' "$_snapshot"
+assert_eq "предупреждение напечатано ровно один раз" "1" "$(printf '%s\n' "$_snapshot" | grep -c 'WARN: переменная FFCONV_MISSING_LOG')"
+assert_not_contains "дубликат не подставляется" 'FFCONV_IGNORED_DUP' "$_snapshot"
+assert_not_contains "[REMOTE] не предупреждает о пустом адресе" 'FFCONV_MISSING_ENDPOINT' "$_snapshot"
+
 # ══════════════════════════════════════════════════════════════
 suite "run_v21.sh: Task 8 (анализ исходника)"
 # ══════════════════════════════════════════════════════════════

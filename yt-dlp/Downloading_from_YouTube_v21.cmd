@@ -557,7 +557,9 @@ if not "%translate_lang%"=="" (
     set "staged_archive=!_dl_manifest!.archive"
     set "keep_original=0"
     set /p "keep_original=Сохранить оригинал рядом с переводом? [1 - да, 0 - нет]: "
-    if exist "!archive_path!" (copy /y "!archive_path!" "!staged_archive!" >nul || exit /b 1)
+    if exist "!archive_path!" (
+        copy /y "!archive_path!" "!staged_archive!" >nul || goto :archive_stage_failed
+    )
     set "archive_arg=--download-archive "!staged_archive!""
 )
 
@@ -849,6 +851,12 @@ call :restore_console
 if not "%dl_errorlevel%"=="0" exit /b 1
 if defined translate_failed exit /b 1
 exit /b 0
+
+:archive_stage_failed
+echo [ОШИБКА] Не удалось подготовить копию архива загрузок.
+del "!_dl_manifest!" "!staged_archive!" 2>nul
+call :restore_console
+exit /b 1
 
 :restore_console
 color

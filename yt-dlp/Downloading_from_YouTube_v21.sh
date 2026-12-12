@@ -1115,9 +1115,14 @@ translate_audio() {
     local vot_timeout="${TRANSLATE_TIMEOUT_SEC:-900}"
     case "$vot_timeout" in ''|*[!0-9]*) vot_timeout=900 ;; esac
     local vot_rc=0
+    # Отложить уборку до регистрации PID: trap может прерваться сразу после `&`.
+    local vot_interrupted=no
+    trap 'vot_interrupted=yes' INT TERM
     env "${vot_env[@]}" "${vot_cmd[@]}" &
-    local vot_pid=$!
-    YTDLP_VOT_PID="$vot_pid"
+    YTDLP_VOT_PID=$!
+    trap _cleanup_on_int INT TERM
+    if [ "$vot_interrupted" = yes ]; then _cleanup_on_int; fi
+    local vot_pid="$YTDLP_VOT_PID"
     if [ "$vot_timeout" -gt 0 ]; then
         # Первую секунду опрашиваем пятью шагами по 0.2 с: быстрый ответ не ждёт
         # полной секунды. Таймаут считается в секундах, как и раньше.

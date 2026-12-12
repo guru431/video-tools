@@ -138,15 +138,19 @@ Write-Output ("bad_input_throws=" + $guard)
 # non-ASCII letters into '?', and sha256sum -c could not find the file.
 $shaDir = Join-Path ([System.IO.Path]::GetTempPath()) ('sha_' + [guid]::NewGuid().ToString('N'))
 [void][System.IO.Directory]::CreateDirectory($shaDir)
-$exeName = 'v' + [char]0x0438 + [char]0x0434 + 'eo.exe'
-$exe = Join-Path $shaDir $exeName
-[System.IO.File]::WriteAllText($exe, 'x')
-Write-ExeChecksum $exe | Out-Null
-$h = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
-$want = [System.Text.UTF8Encoding]::new($false).GetBytes($h + '  ' + $exeName + "`n")
-$got = [System.IO.File]::ReadAllBytes("$exe.sha256")
-Write-Output ("sha_utf8=" + [int]([System.Convert]::ToBase64String($got) -eq [System.Convert]::ToBase64String($want)))
-Remove-Item -LiteralPath $shaDir -Recurse -Force
+try {
+    $exeName = 'v' + [char]0x0438 + [char]0x0434 + 'eo.exe'
+    $exe = Join-Path $shaDir $exeName
+    $stage = Join-Path $shaDir 'staged.exe'
+    Copy-Item -LiteralPath (Join-Path $Root 'ffmpeg/_VideoConverter_v21.exe') -Destination $stage
+    Publish-BuiltExe $stage $exe
+    $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
+    $want = [System.Text.UTF8Encoding]::new($false).GetBytes($h + '  ' + $exeName + "`n")
+    $got = [System.IO.File]::ReadAllBytes("$exe.sha256")
+    Write-Output ("sha_utf8=" + [int]([System.Convert]::ToBase64String($got) -eq [System.Convert]::ToBase64String($want)))
+} finally {
+    Remove-Item -LiteralPath $shaDir -Recurse -Force
+}
 PS1EOF
 
 out=$($PS_CMD -NoProfile -NonInteractive -File "$win_harness" \
@@ -188,6 +192,6 @@ assert_eq "неразбираемый вход роняет сборку"    "th
 # ══════════════════════════════════════════════════════════════
 suite "Write-ExeChecksum: имя в .sha256 — UTF-8 без BOM, LF"
 # ══════════════════════════════════════════════════════════════
-assert_eq "кириллица в имени EXE не искажается" "1" "$(get_field sha_utf8)"
+assert_eq "sidecar содержит имя опубликованного EXE в UTF-8" "1" "$(get_field sha_utf8)"
 
 summary

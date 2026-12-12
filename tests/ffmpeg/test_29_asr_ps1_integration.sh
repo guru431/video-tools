@@ -139,12 +139,13 @@ assert_contains "overwrite — ошибок нет" "Ошибки:      0" "$RUN
 # ══════════════════════════════════════════════════════════════
 suite "ASR PS1: два входа на один .txt"
 # ══════════════════════════════════════════════════════════════
-reset_dirs; : > "$IN/x.mp4"; : > "$IN/x.mkv"
+reset_dirs; : > "$IN/x.MP4"; : > "$IN/x.mkv"
 run_ps 200
 assert_contains "коллизия — одна ошибка" "Ошибки:      1" "$RUN_OUT"
 assert_eq "коллизия — код 1" "1" "$RUN_RC"
 assert_contains "конфликт назван" "конфликт выходов" "$RUN_OUT"
 posts; assert_eq "отправлен только первый" "1" "$POSTS"
+assert_contains "байтовый порядок: x.MP4 обрабатывается первым" "x.MP4" "$(cat "$WORK/ff.log")"
 # Регистр — как у карты коллизий конвертера: на Windows X.txt и x.txt один файл.
 reset_dirs; : > "$IN/X.mp4"; : > "$IN/x.mkv"
 run_ps 200
@@ -157,7 +158,7 @@ _ck_ps="$(mktemp_suffix "${TMPDIR:-/tmp}/asr_ck_" .ps1)"
 cat > "$_ck_ps" <<'PSEOF'
 param([string]$Worker)
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Worker, [ref]$null, [ref]$null)
-foreach ($name in 'Get-CollisionKey', 'New-CollisionMap') {
+foreach ($name in 'Get-CollisionKey', 'New-CollisionMap', 'Get-CanonPath', 'Get-RelDir', 'Get-InputPathOrder') {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $fn) { Write-Output "NOFUNC=$name"; exit 1 }
     . ([scriptblock]::Create($fn.Extent.Text))
@@ -166,12 +167,27 @@ function Test-Clash { $m = New-CollisionMap; $m[(Get-CollisionKey '/out/x.txt')]
 Write-Output ("WIN=" + (Test-Clash))
 $IsLinux = $true
 Write-Output ("LINUX=" + (Test-Clash))
+$_sep = [IO.Path]::DirectorySeparatorChar
+$canon_sources = Get-CanonPath 'C:\data\in'
+$pathComparison = [StringComparison]::Ordinal
+Write-Output ("REL_OWN=" + (Get-RelDir 'C:\data\in\sub'))
+Write-Output ("REL_OTHER=" + (Get-RelDir 'C:\data\IN\sub'))
+$bmp = [string][char]0xe000
+$supplementary = [char]::ConvertFromUtf32(0x10000)
+$files = @(
+    [pscustomobject]@{ FullName = "C:\data\$supplementary.mp4"; Name = 'supplementary' }
+    [pscustomobject]@{ FullName = "C:\data\$bmp.mp4"; Name = 'bmp' }
+)
+Write-Output ("UNICODE=" + (Get-InputPathOrder $files)[0].Name)
 PSEOF
 _ck_out="$("$PS_BIN" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(_w "$_ck_ps")" \
     -Worker "$(_w "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.ps1")" 2>&1 | tr -d '\r')"
 rm -f "$_ck_ps"
 assert_contains "Windows: ключи X.txt и x.txt совпадают" "WIN=True" "$_ck_out"
 assert_contains "Linux: ключи X.txt и x.txt различны" "LINUX=False" "$_ck_out"
+assert_contains "относительная подпапка своего корня" 'REL_OWN=\sub\' "$_ck_out"
+assert_contains "корень с другим регистром не вычитается" 'REL_OTHER=\' "$(printf '%s\n' "$_ck_out" | grep -Fx 'REL_OTHER=\')"
+assert_contains "BMP сортируется перед дополнительными кодовыми точками" "UNICODE=bmp" "$_ck_out"
 _asr_src="$(cat "$PROJECT_DIR/ffmpeg/asr_client.ps1")"
 assert_contains "распознавание: карта — New-CollisionMap" '$script:AsrClaimed = New-CollisionMap' "$_asr_src"
 assert_contains "распознавание: ключ — Get-CollisionKey" '$claim = Get-CollisionKey (Get-CanonPath $outTxt)' "$_asr_src"

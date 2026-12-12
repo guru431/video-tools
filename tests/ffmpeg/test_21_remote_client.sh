@@ -41,6 +41,11 @@ assert_eq "строка 2"     "running" "$(remote_json_field "$_j" state)"
 assert_eq "число"        "42"      "$(remote_json_field "$_j" progress)"
 assert_eq "false"        "false"   "$(remote_json_field "$_j" reused)"
 assert_empty "нет поля"            "$(remote_json_field "$_j" missing)"
+assert_eq "пустая строка имеет тип string" "string" "$(remote_json_field '{"a":""}' a type)"
+assert_eq "null имеет тип null" "null" "$(remote_json_field '{"a":null}' a type)"
+assert_empty "у отсутствующего поля нет типа" "$(remote_json_field '{}' a type)"
+assert_eq "пустая строка выводит LF" " " \
+    "$(remote_json_field '{"a":""}' a | tr '\n' ' ')"
 # Ключ-подстрока не должен матчиться вместо полного имени.
 assert_empty "частичный ключ"      "$(remote_json_field "$_j" job)"
 

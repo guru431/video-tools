@@ -634,7 +634,7 @@ esac
 #     под -iname "*.mp4" и в in-place режиме (destination == source) становились
 #     входами следующего запуска.
 find_inputs() {
-	find "$folder_sources" -type f ! -name '.ffconv-partial-*' \( "${format_find_pred[@]}" \) -print0
+	find "$folder_sources" \( -type d -name '.ffconv-partial-*' -prune \) -o \( -type f ! -name '.ffconv-partial-*' \( "${format_find_pred[@]}" \) -print0 \)
 }
 
 # --- D8. Логирование ---

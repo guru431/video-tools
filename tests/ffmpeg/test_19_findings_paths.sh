@@ -128,7 +128,7 @@ if [ -f "$DST/season.mp4/ep.mp4" ]; then pass "файл внутри 'season.mp4
 if [ -d "$DST/season.mp4" ]; then pass "'season.mp4' в destination — каталог, а не файл"; else fail "'season.mp4' в destination — каталог" "каталог" "не каталог"; fi
 rm -rf "$IN/season.mp4" "$DST/season.mp4"
 
-assert_contains "SH: выборка входов через -type f"          'find "$folder_sources" -type f' "$SH_SRC"
+assert_contains "SH: выборка входов через -type f"          '-type f ! -name' "$SH_SRC"
 assert_contains "SH: единая функция выборки find_inputs"    'find_inputs() {' "$SH_SRC"
 assert_contains "PS1: Get-ChildItem -File"                  'Get-ChildItem -LiteralPath $folder_sources -Recurse -File' "$PS1_SRC"
 assert_contains "CMD: каталог отсекается в :process_file"    'if exist "!full_path!\" exit /b' "$CMD_SRC"
@@ -170,11 +170,15 @@ suite "P5: .ffconv-partial-* не становится входом следую
 # Недобитый temp прерванного прогона подпадает под маску *.mp4; в in-place режиме
 # (destination == source) он попадал во вход следующего запуска.
 touch "$IN/.ffconv-partial-orphan.mp4"
+mkdir -p "$IN/.ffconv-partial-orphan-dir"
+touch "$IN/.ffconv-partial-orphan-dir/result.mp4"
 touch "$IN/ok.mp4"
 run_capture
 if log_has ".ffconv-partial-orphan.mp4"; then fail "partial-файл не берётся во вход" "нет вызова ffmpeg на него" "вызван"; else pass "partial-файл не берётся во вход"; fi
+if log_has ".ffconv-partial-orphan-dir/result.mp4"; then fail "файл в staging-каталоге не берётся во вход"; else pass "файл в staging-каталоге не берётся во вход"; fi
 if [ -f "$DST/ok.mp4" ]; then pass "обычный файл рядом с partial сконвертирован"; else fail "обычный файл сконвертирован" "есть out/ok.mp4" "нет"; fi
-rm -f "$IN/.ffconv-partial-orphan.mp4" "$IN/ok.mp4" "$DST/ok.mp4" "$MF_DST/.ok.ffconv"
+rm -f "$IN/.ffconv-partial-orphan.mp4" "$IN/.ffconv-partial-orphan-dir/result.mp4" "$IN/ok.mp4" "$DST/ok.mp4" "$MF_DST/.ok.ffconv"
+rmdir "$IN/.ffconv-partial-orphan-dir"
 
 assert_contains "SH: выборка исключает .ffconv-partial-*"  "! -name '.ffconv-partial-*'" "$SH_SRC"
 assert_contains "PS1: выборка исключает .ffconv-partial-*" "-not \$_.Name.StartsWith('.ffconv-partial-')" "$PS1_SRC"

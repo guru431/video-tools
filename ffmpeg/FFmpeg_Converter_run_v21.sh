@@ -42,7 +42,7 @@ config_find_key() {
 	return 1
 }
 
-load_config() {
+load_ffconv_config() {
 	CONFIG_LOADED_FILE="$CONFIG_FILE"
 	CONFIG_SECTIONS=()
 	CONFIG_KEYS=()
@@ -152,7 +152,7 @@ load_config() {
 
 read_config() {
 	local result="${3:-}" _ncm_on=false
-	if [ "$CONFIG_FILE" != "$CONFIG_LOADED_FILE" ]; then load_config; fi
+	if [ "$CONFIG_FILE" != "$CONFIG_LOADED_FILE" ]; then load_ffconv_config; fi
 	if shopt -q nocasematch; then _ncm_on=true; fi
 	shopt -s nocasematch
 	if config_find_key "$2" "$1"; then result="${CONFIG_VALUES[CONFIG_INDEX]}"; fi

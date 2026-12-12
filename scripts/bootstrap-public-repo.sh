@@ -13,14 +13,19 @@ esac
 echo "==> git config core.hooksPath .githooks"
 git config core.hooksPath .githooks
 
+if [ -L .sanitize-patterns ]; then
+  echo 'ERROR: expected a regular .sanitize-patterns file.' >&2
+  exit 1
+fi
+
 if [ ! -f .sanitize-patterns ]; then
   echo "==> creating .sanitize-patterns from .sanitize-patterns.example"
   (umask 077; set -C; cat .sanitize-patterns.example > .sanitize-patterns)
-  chmod 600 .sanitize-patterns
-  echo "    Edit it and add your REAL private values (file is gitignored)."
 else
   echo "==> .sanitize-patterns already present"
 fi
+chmod 600 .sanitize-patterns
+echo "    Edit it and add your REAL private values (file is gitignored)."
 
 echo "==> done. Commits now run through .githooks/pre-commit."
 echo "    Optional history scan (if installed): gitleaks detect --source ."

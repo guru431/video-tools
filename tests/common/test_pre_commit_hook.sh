@@ -73,6 +73,38 @@ assert_contains     "удаление секрета → коммит созда
 rm -rf "$R"
 
 # ══════════════════════════════════════════════════════════════
+suite "bootstrap: ранее созданный denylist защищён без потери содержимого"
+# ══════════════════════════════════════════════════════════════
+R=$(new_repo)
+mkdir -p "$R/scripts"
+cp "$PROJECT_DIR"/scripts/bootstrap-{public-repo.sh,public-repo.cmd,sanitize-patterns.ps1} "$R/scripts/"
+printf 'private marker for test\n' > "$R/.sanitize-patterns"
+if BOOTSTRAP_OUT=$(bash "$R/scripts/bootstrap-public-repo.sh" 2>&1); then
+    pass "bootstrap поверх старого файла успешен"
+else
+    fail "bootstrap поверх старого файла успешен" "код 0" "$BOOTSTRAP_OUT"
+fi
+assert_eq "содержимое сохранено" "private marker for test" "$(cat "$R/.sanitize-patterns")"
+case "$OSTYPE" in
+    msys*|cygwin*)
+        args_path=$(cygpath -aw "$R/.sanitize-patterns")
+        # Передаём абсолютный путь через окружение, включая пробелы в TEMP.
+        access_ok=$(BOOTSTRAP_PATH="$args_path" powershell.exe -NoProfile -NonInteractive -Command '
+            $acl = Get-Acl -LiteralPath $env:BOOTSTRAP_PATH
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+            $acl.AreAccessRulesProtected -and $rules.Count -eq 1 -and $rules[0].IdentityReference -eq $sid
+        ' | tr -d '\r')
+        assert_eq "Windows: только SID владельца в DACL" "True" "$access_ok"
+        ;;
+    *)
+        mode=$(stat -c '%a' "$R/.sanitize-patterns" 2>/dev/null || stat -f '%Lp' "$R/.sanitize-patterns")
+        assert_eq "POSIX: режим файла 0600" "600" "$mode"
+        ;;
+esac
+rm -rf "$R"
+
+# ══════════════════════════════════════════════════════════════
 suite "pre-commit: чистый коммит проходит"
 # ══════════════════════════════════════════════════════════════
 R=$(new_repo)

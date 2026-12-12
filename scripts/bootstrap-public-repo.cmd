@@ -8,25 +8,11 @@ cd /d "%~dp0.."
 echo ==^> git config core.hooksPath .githooks
 git config core.hooksPath .githooks || exit /b 1
 
-if not exist ".sanitize-patterns" (
-    echo ==^> creating .sanitize-patterns from .sanitize-patterns.example
-    rem Set the owner-only DACL on creation, independent of the checkout's inherited ACL.
-    powershell -NoProfile -NonInteractive -Command ^
-        "$ErrorActionPreference = 'Stop';" ^
-        "$content = [IO.File]::ReadAllBytes((Join-Path $PWD '.sanitize-patterns.example'));" ^
-        "$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User;" ^
-        "$acl = [Security.AccessControl.FileSecurity]::new(); $acl.SetAccessRuleProtection($true, $false);" ^
-        "$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'));" ^
-        "$file = [IO.FileStream]::new((Join-Path $PWD '.sanitize-patterns'), 'CreateNew', [Security.AccessControl.FileSystemRights]::Write, 'None', 4096, 'None', $acl);" ^
-        "try { $file.Write($content, 0, $content.Length) } finally { $file.Dispose() }" || goto :failed
-    echo     Edit it and add your REAL private values ^(file is gitignored^).
-) else (
-    echo ==^> .sanitize-patterns already present
-)
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0bootstrap-sanitize-patterns.ps1" || goto :failed
 
 echo ==^> done. Commits now run through .githooks/pre-commit.
 exit /b 0
 
 :failed
-echo ERROR: could not create the private denylist. >&2
+echo ERROR: could not prepare the private denylist. >&2
 exit /b 1

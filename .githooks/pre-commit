@@ -18,6 +18,33 @@ fi
 trap 'rm -rf "$hook_tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
+# Git Bash creates directories with inherited Windows ACLs. Restrict the empty
+# directory before storing denylist entries or matches from staged binaries.
+if command -v cygpath >/dev/null 2>&1; then
+  hook_tmp_win=$(cygpath -aw "$hook_tmp") || exit 1
+  if ! HOOK_PRIVATE_TEMP="$hook_tmp_win" powershell.exe -NoProfile -NonInteractive -Command '
+    $ErrorActionPreference = "Stop"
+    $dir = Get-Item -LiteralPath $env:HOOK_PRIVATE_TEMP
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $sid = $identity.User
+    if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a temporary directory without a reparse point."
+    }
+    $owner = $dir.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier])
+    if ($owner -ne $sid -and $owner -ne $identity.Owner) {
+        throw "Unexpected owner of the temporary directory."
+    }
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        $sid, "FullControl", "ContainerInherit, ObjectInherit", "None", "Allow"))
+    $dir.SetAccessControl($acl)
+  '; then
+    echo 'BLOCKED: pre-commit could not protect its temporary directory.' >&2
+    exit 1
+  fi
+fi
+
 # 1) Block sensitive filenames being newly introduced (allow *.example* templates).
 #    --diff-filter=ACR (not just A): a plain rename of an already-tracked file into a
 #    sensitive name has status R (and a copy — C); with only A both slipped past the

@@ -156,7 +156,8 @@ assert_contains "Windows: X.txt и x.txt — конфликт" "конфликт
 # что распознавание зовёт именно их, сверяется по исходнику.
 _ck_ps="$(mktemp_suffix "${TMPDIR:-/tmp}/asr_ck_" .ps1)"
 cat > "$_ck_ps" <<'PSEOF'
-param([string]$Worker)
+param([string]$Worker, [string]$StateModule)
+. $StateModule
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Worker, [ref]$null, [ref]$null)
 foreach ($name in 'Get-CollisionKey', 'New-CollisionMap', 'Get-CanonPath', 'Get-RelDir', 'Get-InputPathOrder') {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
@@ -181,7 +182,8 @@ $files = @(
 Write-Output ("UNICODE=" + (Get-InputPathOrder $files)[0].Name)
 PSEOF
 _ck_out="$("$PS_BIN" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(_w "$_ck_ps")" \
-    -Worker "$(_w "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.ps1")" 2>&1 | tr -d '\r')"
+    -Worker "$(_w "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.ps1")" \
+    -StateModule "$(_w "$PROJECT_DIR/ffmpeg/state_paths.ps1")" 2>&1 | tr -d '\r')"
 rm -f "$_ck_ps"
 assert_contains "Windows: ключи X.txt и x.txt совпадают" "WIN=True" "$_ck_out"
 assert_contains "Linux: ключи X.txt и x.txt различны" "LINUX=False" "$_ck_out"

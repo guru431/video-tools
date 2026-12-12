@@ -30,6 +30,33 @@ IN="$WORK/in"; DST="$WORK/out"
 mkdir -p "$IN" "$DST"
 : > "$IN/a.mp4"
 
+suite "Служебное состояние: длинный путь и псевдоним 8.3"
+STATE_ALIAS_MODULE=$(cygpath -aw "$PROJECT_DIR/ffmpeg/state_paths.ps1")
+STATE_ALIAS_PARENT=$(cygpath -alw "$WORK")
+alias_result=$(STATE_ALIAS_MODULE="$STATE_ALIAS_MODULE" STATE_ALIAS_PARENT="$STATE_ALIAS_PARENT" \
+    "$PS_CMD" -NoProfile -NonInteractive -Command '
+        $ErrorActionPreference = "Stop"
+        . $env:STATE_ALIAS_MODULE
+        $long = Join-Path $env:STATE_ALIAS_PARENT "Long State Folder Fixture"
+        [void][IO.Directory]::CreateDirectory($long)
+        $fso = New-Object -ComObject Scripting.FileSystemObject
+        $short = $fso.GetFolder($long).ShortPath
+        if ($short -eq $long) { "NO_ALIAS"; exit 0 }
+        "existing=" + ((Get-FFconvStatePath $long) -eq (Get-FFconvStatePath $short))
+        $longChild = Join-Path $long "missing-child"
+        $shortChild = Join-Path $short "missing-child"
+        "missing=" + ((Get-FFconvStatePath $longChild) -eq (Get-FFconvStatePath $shortChild))
+        $env:FFCONV_STATE_DIR = $shortChild
+        "root=" + ((Get-FFconvStatePath $long).StartsWith("$longChild\", [StringComparison]::OrdinalIgnoreCase))
+    ' 2>&1 | tr -d '\r')
+if [ "$alias_result" = "NO_ALIAS" ]; then
+    skip "NTFS выдаёт псевдоним 8.3" "8.3 отключено на томе тестов"
+else
+    assert_contains "существующий каталог использует единый ключ" "existing=True" "$alias_result"
+    assert_contains "новый каталог под коротким путём использует единый ключ" "missing=True" "$alias_result"
+    assert_contains "переопределённый каталог состояния разворачивается" "root=True" "$alias_result"
+fi
+
 # Запускает воркер с заданным mock-поведением и печатает содержимое progress JSON.
 # $1 — MOCK_FFMPEG_FAIL (0/1), $2 — создать ли cancel-файл (yes/no),
 # $3 — дополнительные присваивания PowerShell перед запуском (перекрывают базовые).

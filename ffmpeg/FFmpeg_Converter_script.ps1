@@ -169,8 +169,13 @@ function Resolve-RootPath {
 	} catch {}
 	return $Path
 }
-$folder_sources     = Resolve-RootPath $folder_sources
-$folder_destination = Resolve-RootPath $folder_destination
+$stateModuleRoot = if ($guiAppDir) { $guiAppDir } else { $PSScriptRoot }
+if (-not (Get-Command Get-FFconvStatePath -ErrorAction SilentlyContinue)) {
+	. (Join-Path $stateModuleRoot 'state_paths.ps1')
+}
+$manifestDestination = Resolve-RootPath $folder_destination
+$folder_sources     = Expand-FFconvWindowsPath (Resolve-RootPath $folder_sources)
+$folder_destination = Expand-FFconvWindowsPath $manifestDestination
 
 # ffmpeg обязателен ровно тогда, когда именно он и считает. При
 # [remote] enabled = yes считает служба, и требовать локальный ffmpeg значило бы
@@ -700,9 +705,9 @@ $_sep = [System.IO.Path]::DirectorySeparatorChar
 # в который настоящий прогон пишет.
 function Get-CanonPath {
 	param([string]$Path)
-	try { return [System.IO.Path]::GetFullPath(
-		$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)) } catch {}
-	try { return [System.IO.Path]::GetFullPath($Path) } catch { return $Path }
+	try { return (Expand-FFconvWindowsPath ([System.IO.Path]::GetFullPath(
+		$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)))) } catch {}
+	try { return (Expand-FFconvWindowsPath ([System.IO.Path]::GetFullPath($Path))) } catch { return $Path }
 }
 # Ключ карты коллизий выходов: регистр опускается только там, где ФС его не различает
 # (Windows, macOS). Паритет с collision_key в .sh: на Linux X.mp4 и x.mp4 — разные
@@ -955,11 +960,7 @@ function Publish-EncodedResult {
 
 # --- Manifest готовности: input → outputs → completion state ---
 $script:ManifestRoot = ''
-
-$stateModuleRoot = if ($guiAppDir) { $guiAppDir } else { $PSScriptRoot }
-if (-not (Get-Command Get-FFconvStatePath -ErrorAction SilentlyContinue)) {
-	. (Join-Path $stateModuleRoot 'state_paths.ps1')
-}
+$script:LegacyManifestRoots = $null
 
 function Move-LegacyManifestFile {
 	param([string]$Source, [string]$Destination)
@@ -1071,8 +1072,10 @@ function Remove-ManifestOutputs {
 	$newKeys = New-CollisionMap
 	foreach ($n in $NewOutputs) { if ($n) { $newKeys[(Get-CollisionKey (Get-CanonPath $n))] = $true } }
 	foreach ($p in $OldOutputs) {
-		if (-not $p -or !(Test-Path -LiteralPath $p -PathType Leaf)) { continue }
-		$key = Get-CollisionKey (Get-CanonPath $p)
+		if (-not $p) { continue }
+		$oldPath = Get-CanonPath $p
+		if (!(Test-Path -LiteralPath $oldPath -PathType Leaf)) { continue }
+		$key = Get-CollisionKey $oldPath
 		if ([System.IO.Path]::GetDirectoryName($key) -cne $outDirKey) { continue }
 		if ($key -ceq $inKey) { continue }
 		if ([System.IO.Path]::GetExtension($key) -cne $extKey) { continue }
@@ -1081,7 +1084,7 @@ function Remove-ManifestOutputs {
 			Log-Msg "INFO" "[DRY-RUN] после успешного кодирования был бы удалён выход прошлого прогона: $p"
 		} else {
 			Log-Msg "INFO" "Удаление выхода прошлого прогона: $p"
-			Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+			Remove-Item -LiteralPath $oldPath -Force -ErrorAction SilentlyContinue
 		}
 	}
 }
@@ -1401,13 +1404,16 @@ function Encode-File {
 	$manifest = Join-Path $stateDirectory ".$file_name.ffconv"
 	$legacyPath = Join-Path $outputDirectory ".$file_name.ffconv"
 	if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and !(Test-Path -LiteralPath $manifest)) {
-		if (!$script:LegacyManifestRoot) { $script:LegacyManifestRoot = Get-FFconvStatePath $folder_destination -Legacy }
-		$legacyStateFile = Join-Path $script:LegacyManifestRoot ($file_path.TrimStart($_sep) + ".$file_name.ffconv")
-		if (Test-Path -LiteralPath $legacyStateFile -PathType Leaf) { $legacyPath = $legacyStateFile }
-		else {
-			if (!$script:LegacyActualRoot) { $script:LegacyActualRoot = Get-FFconvStatePath $folder_destination -Legacy -ActualCase }
-			$legacyStateFile = Join-Path $script:LegacyActualRoot ($file_path.TrimStart($_sep) + ".$file_name.ffconv")
-			if (Test-Path -LiteralPath $legacyStateFile -PathType Leaf) { $legacyPath = $legacyStateFile }
+		if (!$script:LegacyManifestRoots) {
+			$script:LegacyManifestRoots = @(
+				Get-FFconvStatePath $manifestDestination -Unexpanded
+				Get-FFconvStatePath $manifestDestination -Legacy
+				Get-FFconvStatePath $manifestDestination -Legacy -ActualCase
+			) | Select-Object -Unique
+		}
+		foreach ($legacyRoot in $script:LegacyManifestRoots) {
+			$legacyStateFile = Join-Path $legacyRoot ($file_path.TrimStart($_sep) + ".$file_name.ffconv")
+			if (Test-Path -LiteralPath $legacyStateFile -PathType Leaf) { $legacyPath = $legacyStateFile; break }
 		}
 	}
 	$legacyManifest = ''

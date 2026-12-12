@@ -1,28 +1,16 @@
 ﻿function Get-FFconvStatePath {
-    param([string]$Destination, [switch]$Legacy, [switch]$ActualCase)
+    param([string]$Destination, [switch]$Legacy, [switch]$ActualCase, [switch]$Unexpanded)
     $key = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination).TrimEnd('\', '/')
     $state = $env:FFCONV_STATE_DIR
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
-        if ($ActualCase -and [IO.Directory]::Exists($key)) {
-            $segments = [Collections.Generic.List[string]]::new()
-            $cursor = $key
-            while ($cursor -and [IO.Path]::GetFileName($cursor)) {
-                $parent = [IO.Path]::GetDirectoryName($cursor)
-                $leaf = [IO.Path]::GetFileName($cursor)
-                try {
-                    $actual = Get-ChildItem -LiteralPath $parent -Directory -Force -Filter $leaf -ErrorAction Stop |
-                        Where-Object { $_.Name -ieq $leaf } | Select-Object -First 1
-                    if ($actual) { $leaf = $actual.Name }
-                } catch {}
-                $segments.Insert(0, $leaf)
-                $cursor = $parent
-            }
-            if ($cursor) { $key = [IO.Path]::Combine($cursor, ($segments -join '\')) }
+        if ($ActualCase -or (!$Legacy -and !$Unexpanded -and $key.Contains('~'))) {
+            $key = (Expand-FFconvWindowsPath $key -ActualCase:$ActualCase).TrimEnd('\', '/')
         }
         $key = $key.Replace('\', '/')
         if ($Legacy) { $key = [regex]::Replace($key, '[A-Z]', { param($m) $m.Value.ToLowerInvariant() }) }
         else { $key = $key.ToLowerInvariant() }
         if (!$state) { $state = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'FFmpegConverter/state' }
+        $state = Expand-FFconvWindowsPath $state
     } elseif (!$state) {
         $base = if ($env:XDG_STATE_HOME) { $env:XDG_STATE_HOME } else { Join-Path $HOME '.local/state' }
         $state = Join-Path $base 'ffmpeg-converter'
@@ -31,6 +19,28 @@
     try { $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key))) }
     finally { $sha.Dispose() }
     Join-Path $state $digest.Replace('-', '').ToLowerInvariant()
+}
+
+function Expand-FFconvWindowsPath {
+    param([string]$Path, [switch]$ActualCase)
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $Path -match '^[A-Za-z]:$' -or
+        (!$ActualCase -and !$Path.Contains('~'))) { return $Path }
+
+    # Native filesystem filters also match DOS aliases and return the long name.
+    # Resolve ancestors from the root, including for a new destination directory.
+    $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    $parent = [IO.Path]::GetPathRoot($resolved)
+    foreach ($leaf in $resolved.Substring($parent.Length).Split('\', [StringSplitOptions]::RemoveEmptyEntries)) {
+        if ($ActualCase -or $leaf.Contains('~')) {
+            try {
+                $actual = Get-ChildItem -LiteralPath $parent -Force -Filter $leaf -ErrorAction Stop |
+                    Select-Object -First 1
+                if ($actual) { $leaf = $actual.Name }
+            } catch {}
+        }
+        $parent = [IO.Path]::Combine($parent, $leaf)
+    }
+    return $parent
 }
 
 function Get-FFconvStateReport {

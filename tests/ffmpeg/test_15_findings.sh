@@ -1172,7 +1172,8 @@ else
     # бывает, поэтому — сами функции воркера (разбор AST), $IsLinux и Test-Path подменены.
     _mo_ps="$(mktemp_suffix "${TMPDIR:-/tmp}/purge_ck_" .ps1)"
     cat > "$_mo_ps" <<'PSEOF'
-param([string]$Worker)
+param([string]$Worker, [string]$StateModule)
+. $StateModule
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Worker, [ref]$null, [ref]$null)
 foreach ($name in 'Get-CanonPath', 'Get-CollisionKey', 'New-CollisionMap', 'Remove-ManifestOutputs') {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
@@ -1188,7 +1189,8 @@ $IsLinux = $true
 Write-Output ("LINUX=" + ((Purge) -join '|'))
 PSEOF
     _mo_out="$("$_ps_bin" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$_mo_ps")" \
-        -Worker "$(cygpath -w "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.ps1")" 2>&1 | tr -d '\r')"
+        -Worker "$(cygpath -w "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.ps1")" \
+        -StateModule "$(cygpath -w "$PROJECT_DIR/ffmpeg/state_paths.ps1")" 2>&1 | tr -d '\r')"
     rm -f "$_mo_ps"
     assert_contains "PS1 очистка, Windows: X.mp4 и x.mp4 — один выход, не удаляется" "WIN=" "$_mo_out"
     assert_not_contains "PS1 очистка, Windows: удаление не названо" "WIN=LOG=" "$_mo_out"

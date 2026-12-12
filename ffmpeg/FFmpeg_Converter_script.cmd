@@ -890,6 +890,7 @@ rem а goto из тела for обрывал бы перечисление фа�
 		set "_mf_legacy=%folder_destination%!file_path!.!file_name!.ffconv"
 		if not exist "!_mf!" if defined _mf_legacy_root if exist "!_mf_legacy_root!!file_path!.!file_name!.ffconv" set "_mf_legacy=!_mf_legacy_root!!file_path!.!file_name!.ffconv"
 		if not exist "!_mf!" if defined _mf_legacy_actual if exist "!_mf_legacy_actual!!file_path!.!file_name!.ffconv" set "_mf_legacy=!_mf_legacy_actual!!file_path!.!file_name!.ffconv"
+		if not exist "!_mf!" if defined _mf_unexpanded if exist "!_mf_unexpanded!!file_path!.!file_name!.ffconv" set "_mf_legacy=!_mf_unexpanded!!file_path!.!file_name!.ffconv"
 		set "_mf_header="
 		if exist "!_mf_legacy!" for /f "usebackq delims=" %%H in ("!_mf_legacy!") do if not defined _mf_header set "_mf_header=%%H"
 		if not "!_mf_header!"=="# ffconv-manifest v1" set "_mf_legacy="
@@ -1567,9 +1568,10 @@ rem --- Manifest готовности: input -> outputs -> completion state ---
 set "_mf_root="
 set "_mf_legacy_root="
 set "_mf_legacy_actual="
+set "_mf_unexpanded="
 set "FFCONV_STATE_MODULE=%~dp0state_paths.ps1"
-for /f "delims=" %%H in ('powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); . $env:FFCONV_STATE_MODULE; Get-FFconvStatePath $env:folder_destination; Get-FFconvStatePath $env:folder_destination -Legacy; Get-FFconvStatePath $env:folder_destination -Legacy -ActualCase" ^<nul') do (
-	if not defined _mf_root (set "_mf_root=%%H") else if not defined _mf_legacy_root (set "_mf_legacy_root=%%H") else set "_mf_legacy_actual=%%H"
+for /f "delims=" %%H in ('powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); . $env:FFCONV_STATE_MODULE; Get-FFconvStatePath $env:folder_destination; Get-FFconvStatePath $env:folder_destination -Legacy; Get-FFconvStatePath $env:folder_destination -Legacy -ActualCase; Get-FFconvStatePath $env:folder_destination -Unexpanded" ^<nul') do (
+	if not defined _mf_root (set "_mf_root=%%H") else if not defined _mf_legacy_root (set "_mf_legacy_root=%%H") else if not defined _mf_legacy_actual (set "_mf_legacy_actual=%%H") else set "_mf_unexpanded=%%H"
 )
 if not defined _mf_root exit /b 1
 exit /b 0

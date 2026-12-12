@@ -1,6 +1,6 @@
 {
     "build_version":  "21.0.0.0",
-    "source_commit":  "6080618bf2101e83d205648eb4a437aa6e521bbf",
+    "source_commit":  "9264b6434995089a19fcef937ba29f36d17d5a82",
     "source_tree_dirty":  false,
     "ps2exe":  {
                    "commit":  "d32d5ce21c458696e860a7533943b1466d925be9",
@@ -10,12 +10,12 @@
                       {
                           "path":  "ffmpeg/_VideoConverter_v21.exe",
                           "source":  "ffmpeg/FFmpeg_Converter_run_win_v21.ps1",
-                          "sha256":  "AD361BAEEC5A35AEE0E432D5A1B50B85E5964F7B26D2EB47DCAF2BA8370AD913"
+                          "sha256":  "319DF410220373FED0F557B193DFFFBFCFB3EED4248B17B9A81289CB3630B071"
                       },
                       {
                           "path":  "yt-dlp/_VideoDownloader_v21.exe",
                           "source":  "yt-dlp/Downloading_from_YouTube_v21.ps1",
-                          "sha256":  "CDEF0018CF69BE9DE8BEEA85BF2AD0E8B18A19B05AABFE72E6D5F444A6F9F0A3"
+                          "sha256":  "58DCAD9D838C3D9329B5D1A05742F73BD9B4E0E9795A3D021915D9D53FBE82B8"
                       }
                   ]
 }

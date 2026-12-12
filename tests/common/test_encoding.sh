@@ -83,7 +83,7 @@ elif _attrs=$(git -C "$PROJECT_DIR" check-attr eol -- "${_sidecars[@]}" 2>/dev/n
         assert_contains "eol=lf: $f" "$f: eol: lf" "$_attrs"
     done
 else
-    skip ".sha256: действующий атрибут eol" "git не ответил"
+    skip_required ".sha256: действующий атрибут eol" "git не ответил"
 fi
 
 summary

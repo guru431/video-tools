@@ -301,6 +301,7 @@ read_config() {
         line="${line%"${line##*[![:space:]]}"}"
         # \r из CRLF-файлов (config.ini на Windows может быть CRLF)
         line="${line%$'\r'}"
+        line="${line#$'\xEF\xBB\xBF'}"
         # Пропустить комментарии и пустые строки
         [[ -z "$line" || "$line" == \#* ]] && continue
 
@@ -317,13 +318,21 @@ read_config() {
         # Ключ=значение внутри нужной секции
         if $in_section && [[ "$line" =~ ^${key}[[:space:]]*=[[:space:]]*(.*) ]]; then
             value="${BASH_REMATCH[1]}"
-            # Inline-комментарий: режем по ПЕРВОМУ " # " (пробел+решётка) через parameter
-            # expansion — как ffmpeg run.sh. Прежний regex с жадным .* резал по ПОСЛЕДНЕМУ
-            # " #", утаскивая часть значения. `val#ue` без пробела не комментарий.
-            if [[ "$value" == *' #'* ]]; then
+            local _qhead="" _q
+            case "$value" in
+                '"'*'"'*|"'"*"'"*)
+                    _q="${value:0:1}"; value="${value:1}"
+                    _qhead="${_q}${value%%"$_q"*}${_q}"; value="${value#*"$_q"}" ;;
+                '"'*|"'"*) _qhead="$value"; value="" ;;
+            esac
+            if [[ "$value" == *" #"* ]]; then
                 value="${value%% #*}"
                 value="${value%"${value##*[![:space:]]}"}"
             fi
+            value="${_qhead}${value}"
+            case "$value" in
+                '"'*'"'|"'"*"'") value="${value:1:${#value}-2}" ;;
+            esac
             # Подстановка ${ENV_VAR} из окружения. Не задана → пустая строка + WARN.
             # Несколько вхождений поддерживаются (цикл по первому ${...} за итерацию).
             #
@@ -526,6 +535,11 @@ build_cookie_args() {
 
 # Ссылка несёт ?list=/&list= (без учёта регистра) — то есть ведёт на плейлист.
 # Прежде это был `echo | grep -qi '[?&]list='`: два процесса на каждую проверку.
+playlist_download() {
+    case "$1" in */playlist\?*) url_has_list "$1"; return ;; esac
+    [ "${PLAYLIST_MODE:-auto}" != single ] && url_has_list "$1"
+}
+
 url_has_list() {
     lower_ascii "$1"
     case "$LOWER_ASCII" in *'?list='*|*'&list='*) return 0 ;; esac
@@ -926,6 +940,13 @@ download_url() {
     # Шаблон вывода
     cmd+=(-o "$output_template")
 
+    # Плейлист: single → только указанное видео, full → весь плейлист,
+    # auto → решает yt-dlp (прежнее поведение).
+    case "${PLAYLIST_MODE:-auto}" in
+        single) cmd+=(--no-playlist) ;;
+        full)   cmd+=(--yes-playlist) ;;
+    esac
+
     if [ "$subs_only" = "true" ]; then
         # F31. Ручные субтитры не теряем: --write-subs запрашивает авторские, --write-auto-subs
         # оставляет автоматические как fallback. Раньше слался только auto-флаг, хотя ни UI,
@@ -936,13 +957,6 @@ download_url() {
     else
         build_format_args "$quality" "$FORMAT_PRESET" "$(detect_platform "$url")"
         cmd+=("${FMT_ARGS_ARR[@]}")
-
-        # Плейлист: single → только указанное видео, full → весь плейлист,
-        # auto → решает yt-dlp (прежнее поведение).
-        case "${PLAYLIST_MODE:-auto}" in
-            single) cmd+=(--no-playlist) ;;
-            full)   cmd+=(--yes-playlist) ;;
-        esac
 
         # Метаданные и главы источника (архивная ценность; для видео без глав — no-op).
         cmd+=(--embed-metadata --embed-chapters)
@@ -1024,6 +1038,18 @@ download_url() {
         COUNT_FAIL=$((COUNT_FAIL + 1))
         return 1
     fi
+}
+
+manifest_video_paths() {
+    local media
+    while IFS= read -r media || [ -n "$media" ]; do
+        media="${media%$'\r'}"
+        case "${media##*.}" in
+            mp4|mkv|webm|MP4|MKV|WEBM)
+                if [ -f "$media" ]; then printf '%s\n' "$media"
+                else log_warn "yt-dlp сообщил путь, которого нет: $media" >&2; fi ;;
+        esac
+    done < <(sort -u "$1")
 }
 
 # ── AI-перевод аудиодорожки ────────────────────────────────────────────────
@@ -1139,7 +1165,7 @@ translate_audio() {
     # Сохраняем исходное расширение (.mp4/.mkv/.webm): -c:v copy VP9/AV1 в mp4 может
     # упасть, а mv ниже целит в оригинальное имя видеофайла.
     local ext="${video_file##*.}"
-    local output_file="${video_file%.*}_translated.${ext}"
+    local output_file merge_dir
     # WebM-контейнер не принимает AAC → для .webm-источника кодируем перевод в libopus.
     # `tr` вместо ${ext,,}: Bash 3.2 на macOS падает на ,,-раскрытии (bad substitution).
     local a_codec="aac"
@@ -1186,6 +1212,16 @@ translate_audio() {
         return 1
     fi
     _register_tmp_path "$merge_err"
+    local video_dir="${video_file%/*}"
+    [ "$video_dir" != "$video_file" ] || video_dir=.
+    if ! merge_dir=$(mktemp -d "$video_dir/.yt-merge.XXXXXX"); then
+        rm -f -- "$merge_err"
+        rm -rf -- "$temp_dir"
+        log_error "Не удалось создать каталог мержа рядом с видео."
+        return 1
+    fi
+    _register_tmp_path "$merge_dir"
+    output_file="$merge_dir/result.$ext"
     # Трёхбуквенные коды и handler_name: в mp4 per-stream `title` не пишется вовсе,
     # а имя дорожки плееры (VLC, mpv) берут из handler_name. Без него обе дорожки
     # dual_track оставались безымянными в контейнере по умолчанию. В mix метки
@@ -1231,7 +1267,16 @@ translate_audio() {
         # F4: rename не считаем успехом вслепую — проверяем exit code mv. При отказе
         # (заблокированный файл, нет прав на каталог) оригинал остаётся нетронутым, а
         # перевод не выдаётся за успешный.
-        if mv "$output_file" "$video_file"; then
+        if [ "${KEEP_ORIGINAL:-false}" = true ]; then
+            local translated="${video_file%.*}_translated.$ext"
+            if [ ! -e "$translated" ] && mv -n -- "$output_file" "$translated" && [ ! -e "$output_file" ]; then
+                log_ok "Оригинал: $video_file"
+                log_ok "Перевод: $translated"
+                ret=0
+            else
+                log_error "Не удалось опубликовать отдельный перевод: $translated"
+            fi
+        elif mv -- "$output_file" "$video_file"; then
             log_ok "Перевод добавлен: $video_file"
             ret=0
         else
@@ -1247,9 +1292,8 @@ translate_audio() {
         fi
         [ -f "$output_file" ] && rm -f "$output_file"
     fi
-    rm -f "$merge_err"
-
-    rm -rf "$temp_dir"
+    rm -f -- "$merge_err"
+    rm -rf -- "$merge_dir" "$temp_dir"
     return $ret
 }
 
@@ -1539,8 +1583,8 @@ load_config() {
     read_config "file" "cookies" "youtube_cookies.txt" COOKIE_FILE_PATH
     read_config "browser" "cookies" "chrome" COOKIE_BROWSER
     read_config "base_dir" "output" "_video_" BASE_DIR
-    read_config "template" "output" '%(uploader)s/%(upload_date)s - %(title).100U.%(ext)s' OUTPUT_TEMPLATE
-    read_config "playlist_template" "output" '%(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U.%(ext)s' PLAYLIST_TEMPLATE
+    read_config "template" "output" '%(uploader)s/%(upload_date)s - %(title).100U [%(id)s].%(ext)s' OUTPUT_TEMPLATE
+    read_config "playlist_template" "output" '%(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U [%(id)s].%(ext)s' PLAYLIST_TEMPLATE
     read_config "default_quality" "download" "720" QUALITY
     read_config "format_preset" "download" "auto" FORMAT_PRESET
     read_config "continue_on_error" "download" "true" CONTINUE_ON_ERROR
@@ -1616,6 +1660,8 @@ load_config() {
     read_config "original_lang" "translation" "en" TRANSLATE_ORIG_LANG
     # Потолок времени на один вызов vot-cli-live. 0 = без ограничения.
     read_config "timeout_sec" "translation" "900" TRANSLATE_TIMEOUT_SEC
+    read_config "keep_original" "translation" "false" KEEP_ORIGINAL
+    to_bool "$KEEP_ORIGINAL" "false" "[translation] keep_original"; KEEP_ORIGINAL="$BOOL_VALUE"
     case "$TRANSLATE_TIMEOUT_SEC" in
         ''|*[!0-9]*)
             log_warn "[translation] timeout_sec = '$TRANSLATE_TIMEOUT_SEC' — ожидается целое число секунд, использую 900."
@@ -1919,6 +1965,17 @@ main() {
     load_config
     parse_args "$@"
 
+    if [ "$BATCH_MODE" = "true" ]; then
+        local opt
+        for opt in "$@"; do
+            case "$opt" in
+                --trim-start|--trim-end|--force-keyframes)
+                    log_error "$opt поддерживается только при загрузке одного URL."
+                    return 1 ;;
+            esac
+        done
+    fi
+
     # --doctor печатает отчёт и выходит: он про окружение, а не про загрузку.
     if [ "${DOCTOR_MODE:-false}" = "true" ]; then
         run_doctor
@@ -1941,7 +1998,7 @@ main() {
         elif [ "$QUALITY" = "audio" ]; then
             log_warn "AI-перевод не поддерживается для загрузки только аудио (quality=audio) — перевод отключён."
             TRANSLATE_ENABLED="false"
-        elif url_has_list "$URL"; then
+        elif playlist_download "$URL"; then
             log_warn "AI-перевод недоступен для плейлистов (vot переводит по одному URL) — скачивайте видео по одному. Перевод отключён."
             TRANSLATE_ENABLED="false"
         elif [ "$TRIM_START_ON" = "true" ] || [ "$TRIM_END_ON" = "true" ] || [ "$SPONSORBLOCK" = "remove" ]; then
@@ -1966,7 +2023,7 @@ main() {
         # playlist = single качается одно видео, и playlist-шаблон разложил бы его
         # по несуществующей структуре плейлиста.
         local template
-        if [ "${PLAYLIST_MODE:-auto}" != "single" ] && url_has_list "$URL"; then
+        if playlist_download "$URL"; then
             template="${BASE_DIR}/$(limit_output_template "$BASE_DIR" "$PLAYLIST_TEMPLATE")"
         else
             template="${BASE_DIR}/$(limit_output_template "$BASE_DIR" "$OUTPUT_TEMPLATE")"
@@ -1988,7 +2045,16 @@ main() {
             : > "$dl_manifest"
         fi
 
-        DL_MANIFEST="$dl_manifest" download_url "$URL" "$template" "$QUALITY" "$SUBS_ONLY" "$archive_path" \
+        local staged_archive=""
+        if [ "$TRANSLATE_ENABLED" = true ] && [ -n "$archive_path" ] && [ "$DRY_RUN" != true ]; then
+            staged_archive=$(mktemp "${TMPDIR:-/tmp}/ytdlp_archive.XXXXXX") || return 1
+            _register_tmp_path "$staged_archive"
+            if [ -e "$archive_path" ] && ! cp -- "$archive_path" "$staged_archive"; then
+                rm -f -- "$staged_archive"
+                return 1
+            fi
+        fi
+        DL_MANIFEST="$dl_manifest" download_url "$URL" "$template" "$QUALITY" "$SUBS_ONLY" "${staged_archive:-$archive_path}" \
             "$TRIM_START_ON" "$TRIM_START_VAL" "$TRIM_END_ON" "$TRIM_END_VAL" "$FORCE_KEYFRAMES"
         local dl_rc=$?
 
@@ -2002,33 +2068,34 @@ main() {
             # печатаем план перевода и НЕ трактуем отсутствие файла как провал.
             echo "[DRY-RUN] AI-перевод ($TRANSLATE_LANG, $TRANSLATE_VOICE, режим $TRANSLATE_MODE): vot-cli-live --reslang=$TRANSLATE_LANG -- \"$URL\", затем ffmpeg-мерж в скачанный файл"
         elif [ "$dl_rc" -eq 0 ] && [ "$TRANSLATE_ENABLED" = "true" ] && [ "$SUBS_ONLY" != "true" ]; then
-            local _tr_found=0
+            local _tr_found=0 _tr_failed=0
             while IFS= read -r media; do
-                [ -z "$media" ] && continue
-                # Манифест может содержать промежуточные не-медиа результаты (например
-                # sidecar-субтитры) — переводим только видеоконтейнеры.
-                case "${media##*.}" in
-                    mp4|mkv|webm) ;;
-                    *) continue ;;
-                esac
-                if [ ! -f "$media" ]; then
-                    log_warn "AI-перевод: yt-dlp сообщил путь, которого нет: $media"
-                    continue
-                fi
                 _tr_found=1
                 if ! translate_audio "$media" "$URL" "$TRANSLATE_LANG" "$TRANSLATE_VOICE" \
                         "$TRANSLATE_MODE" "$TRANSLATE_ORIG_LANG" \
                         "$TRANSLATE_ORIG_VOL" "$TRANSLATE_TRANS_VOL" "$PROXY_URL"; then
                     COUNT_FAIL=$((COUNT_FAIL + 1))
+                    _tr_failed=1
                 fi
-            done < <(sort -u "$dl_manifest" 2>/dev/null)
+            done < <(manifest_video_paths "$dl_manifest")
             if [ "$_tr_found" -eq 0 ]; then
                 # F14. Запрошенный перевод без результата — это провал, а не предупреждение:
                 # иначе скрипт рапортует общий успех, не переведя ничего.
                 log_error "AI-перевод: yt-dlp не сообщил ни одного медиафайла — переводить нечего."
                 COUNT_FAIL=$((COUNT_FAIL + 1))
+            elif [ "$_tr_failed" = 0 ] && [ -s "$staged_archive" ]; then
+                local entry
+                if ! mkdir -p -- "$(dirname -- "$archive_path")"; then return 1; fi
+                while IFS= read -r entry || [ -n "$entry" ]; do
+                    entry="${entry%$'\r'}"
+                    [ -n "$entry" ] || continue
+                    if ! grep -Fxq -- "$entry" "$archive_path" 2>/dev/null; then
+                        printf '%s\n' "$entry" >> "$archive_path" || return 1
+                    fi
+                done < "$staged_archive"
             fi
         fi
+        [ -z "$staged_archive" ] || rm -f -- "$staged_archive"
         [ -n "$dl_manifest" ] && rm -f "$dl_manifest" 2>/dev/null
     else
         log_error "Укажите URL или используйте --batch"

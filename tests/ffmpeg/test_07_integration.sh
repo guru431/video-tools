@@ -121,7 +121,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         fail "mock ffmpeg был вызван" "лог создан" "лог не найден"
     fi
 else
-    skip "Базовый запуск" "ffmpeg не установлен для создания тестового файла"
+    skip_required "Базовый запуск" "ffmpeg не установлен для создания тестового файла"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -141,7 +141,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         pass "dry_run: кодирующий вызов ffmpeg пропущен"
     fi
 else
-    skip "dry_run тест" "нет тестового MP4"
+    skip_required "dry_run тест" "нет тестового MP4"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -155,10 +155,10 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains "mkv container"   "mkv"          "$call_args"
         assert_contains "libx265 codec"   "-c:v libx265" "$call_args"
     else
-        skip "mkv/libx265 тест" "mock не был вызван"
+        skip_required "mkv/libx265 тест" "mock не был вызван"
     fi
 else
-    skip "Выходной формат" "нет тестового MP4"
+    skip_required "Выходной формат" "нет тестового MP4"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -176,7 +176,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains "audio_only aac: выход .m4a"     ".m4a"     "$call_args"
         assert_not_contains "audio_only: нет -b:v"       "-b:v"     "$call_args"
     else
-        skip "audio_only тест" "mock не был вызван"
+        skip_required "audio_only тест" "mock не был вызван"
     fi
 
     # F06: явный libmp3lame → сегодняшнее поведение (libmp3lame + mp3-выход).
@@ -186,10 +186,10 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains "audio_only libmp3lame: содержит libmp3lame" "libmp3lame" "$call_args"
         assert_contains "audio_only libmp3lame: выход .mp3"          ".mp3"       "$call_args"
     else
-        skip "audio_only libmp3lame тест" "mock не был вызван"
+        skip_required "audio_only libmp3lame тест" "mock не был вызван"
     fi
 else
-    skip "audio_only тест" "нет тестового MP4"
+    skip_required "audio_only тест" "нет тестового MP4"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -210,7 +210,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains "GPU+burn: hwdownload,format=nv12 перед subtitles" \
             "hwdownload,format=nv12,subtitles" "$call_args"
     else
-        skip "GPU+burn тест" "mock не был вызван"
+        skip_required "GPU+burn тест" "mock не был вызван"
     fi
 
     # GPU выключен → subtitles без hwdownload (CPU-кадры, скачивать нечего)
@@ -221,12 +221,12 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains     "CPU burn: есть subtitles"   "subtitles"  "$call_args"
         assert_not_contains "CPU burn: нет hwdownload"   "hwdownload" "$call_args"
     else
-        skip "CPU burn тест" "mock не был вызван"
+        skip_required "CPU burn тест" "mock не был вызван"
     fi
 
     rm -f "$INPUT_DIR/test_video.srt"
 else
-    skip "GPU+burn субтитры" "нет тестового MP4"
+    skip_required "GPU+burn субтитры" "нет тестового MP4"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -243,14 +243,14 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         call_args=$(cat "$FFMPEG_LOG")
         # force_divisible_by=2: без него decrease на нестандартных пропорциях даёт
         # нечётную сторону (1366×768 → 1280×719), и yuv420p-энкодер падает.
-        assert_contains     "keep_aspect+GPU: CPU scale+pad"          "scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=" "$call_args"
+        assert_contains     "keep_aspect+GPU: CPU scale+pad"          "scale=trunc(min(1280\,720*dar)/2)*2:trunc(min(720\,1280/dar)/2)*2,setsar=1,pad=" "$call_args"
         assert_contains     "keep_aspect+GPU: hwdownload перед scale"  "hwdownload,format=nv12,scale=" "$call_args"
         assert_not_contains "keep_aspect+GPU: не scale_cuda"           "scale_cuda" "$call_args"
     else
-        skip "F4 keep_aspect+GPU" "mock не вызван"
+        skip_required "F4 keep_aspect+GPU" "mock не вызван"
     fi
 else
-    skip "F4 keep_aspect+GPU" "нет тестового MP4"
+    skip_required "F4 keep_aspect+GPU" "нет тестового MP4"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -267,11 +267,11 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_not_contains "audio_only+burn: нет -vf"         "-vf"        "$call_args"
         assert_not_contains "audio_only+burn: нет subtitles="  "subtitles=" "$call_args"
     else
-        skip "F19 audio_only+burn" "mock не вызван"
+        skip_required "F19 audio_only+burn" "mock не вызван"
     fi
     rm -f "$INPUT_DIR/test_video.srt"
 else
-    skip "F19 audio_only+burn" "нет тестового MP4"
+    skip_required "F19 audio_only+burn" "нет тестового MP4"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -372,7 +372,7 @@ POST /v1/uploads	500	{"error":"нет места"}
         pass "abort не зовёт локальный ffmpeg для кодирования"
     fi
 else
-    skip "on_failure = local" "ffmpeg не установлен для создания тестового файла"
+    skip_required "on_failure = local" "ffmpeg не установлен для создания тестового файла"
 fi
 rm -f "$CURL_LOG"
 
@@ -451,6 +451,39 @@ assert_not_contains "файл не уходит целиком под видом
 assert_eq "повторной загрузки нет" "1" "$(grep -F -- '-X POST' "$CURL_LOG" 2>/dev/null | grep -c 'mock.invalid/v1/uploads$')"
 assert_eq "ни одной задачи не создано" "0" "$(grep -F -- '-X POST' "$CURL_LOG" 2>/dev/null | grep -c 'mock.invalid/v1/jobs$')"
 rm -rf "$_tc_in" "$_tc_out"; rm -f "$CURL_LOG" "$_tc_seq"
+
+suite "Содержимое опубликованных частей"
+if [ "$HAS_TEST_VIDEO" = 1 ]; then
+    media_dir=$(mktemp -d "${TMPDIR:-/tmp}/ff_media_XXXXXX")
+    mkdir -p "$media_dir/in"
+    if "$REAL_FFMPEG" -hide_banner -loglevel error -y \
+        -f lavfi -i "color=red:s=64x48:r=25:d=1.2" -f lavfi -i "color=blue:s=64x48:r=25:d=1.2" \
+        -f lavfi -i "sine=frequency=440:duration=2.4" -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0[v]' \
+        -map '[v]' -map 2:a -c:v libx264 -c:a aac "$media_dir/in/clip.mp4"; then
+        printf '1\n00:00:00,200 --> 00:00:00,600\nfirst cue\n\n2\n00:00:02,200 --> 00:00:02,360\nlast cue\n' > "$media_dir/in/clip.srt"
+        run_script_out 'ffmpeg="$REAL_FFMPEG"' 'folder_sources="$media_dir/in"' 'folder_destination="$media_dir/parts"' \
+            'length_coding=":+:00-00-01"' 'video_subtitles=":+:meta"' > "$media_dir/run.log"
+        tail_part="$media_dir/parts/clip (part.3).mp4"
+        assert_file_exists "дробный хвост опубликован" "$tail_part"
+        cues=$("$REAL_FFMPEG" -v error -i "$tail_part" -map 0:s:0 -f srt - 2>/dev/null)
+        assert_contains "в последней части сохранена её реплика" "last cue" "$cues"
+        assert_not_contains "первая реплика не повторилась" "first cue" "$cues"
+        run_script_out 'ffmpeg="$REAL_FFMPEG"' 'folder_sources="$media_dir/in"' 'folder_destination="$media_dir/fast"' \
+            'start_coding=":+:00-00-00"' 'length_coding=":+:00-00-01"' 'playback_speed=":+:2"' > "$media_dir/run.log"
+        fast_info=$("$REAL_FFMPEG" -hide_banner -i "$media_dir/fast/clip.mp4" 2>&1)
+        if [[ $fast_info =~ Duration:[[:space:]]00:00:00\.[456][0-9] ]]; then
+            pass "секунда источника после ускорения длится около 0.5 с"
+        else
+            fail "секунда источника после ускорения длится около 0.5 с" "0.5 с" "$fast_info"
+        fi
+        assert_contains "ускоренный фрагмент содержит звук" "Audio:" "$fast_info"
+    else
+        fail "создание цветного клипа" "успех FFmpeg" "не удалось"
+    fi
+    rm -rf -- "$media_dir"
+else
+    skip_required "проверка содержимого опубликованных частей" "не удалось создать тестовый MP4"
+fi
 
 # ── Cleanup ───────────────────────────────────────────────────
 rm -f "$FFMPEG_LOG"

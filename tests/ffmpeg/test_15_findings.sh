@@ -252,18 +252,18 @@ touch "$IN/f.mp4"
 run_capture 'output_container=":+:webm"'   # дефолтные libx264 + aac — несовместимы
 assert_contains "webm+libx264: сообщение о видеокодеке" "WebM не поддерживает видеокодек" "$OUT_TEXT"
 # Прерывание ДО пакета: итоговая сводка не печатается (exit до цикла файлов).
-assert_not_contains "webm+libx264: пакет прерван до сводки" "Обработано:" "$OUT_TEXT"
+assert_not_contains "webm+libx264: пакет прерван до сводки" "Опубликовано результатов:" "$OUT_TEXT"
 if log_has "-c:v libx264"; then fail "webm abort: перекодирование не запущено" "нет encode" "запущено"; else pass "webm abort: перекодирование не запущено"; fi
 
 run_capture 'output_container=":+:webm"' 'video_codec=":+:libvpx-vp9"' 'audio_codec=":+:libopus"'
-assert_contains "webm+vp9+opus: валидная комбинация доходит до сводки" "Обработано:" "$OUT_TEXT"
+assert_contains "webm+vp9+opus: валидная комбинация доходит до сводки" "Опубликовано результатов:" "$OUT_TEXT"
 
 # F24: отключённый аудиокодек (статус '-') не передаётся в ffmpeg как -c:a вовсе,
 # поэтому отклонять его как «несовместимый с WebM» не за что — контейнер сам
 # выберет дефолт. Проверка смотрела на значение из конфига, игнорируя статус.
 run_capture 'output_container=":+:webm"' 'video_codec=":+:libvpx-vp9"' 'audio_codec=":-:aac"'
 assert_not_contains "webm + отключённый aac: НЕ отклонён" "WebM не поддерживает аудиокодек" "$OUT_TEXT"
-assert_contains     "webm + отключённый aac: доходит до сводки" "Обработано:" "$OUT_TEXT"
+assert_contains     "webm + отключённый aac: доходит до сводки" "Опубликовано результатов:" "$OUT_TEXT"
 if log_has "-c:a aac"; then fail "webm + отключённый aac: -c:a не передан" "нет -c:a aac" "передан в ffmpeg"; else pass "webm + отключённый aac: -c:a не передан"; fi
 # Включённый несовместимый кодек по-прежнему обязан отклоняться.
 run_capture 'output_container=":+:webm"' 'video_codec=":+:libvpx-vp9"' 'audio_codec=":+:aac"'
@@ -460,7 +460,7 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*|*NT*) _ps_ok=1 ;; *) _ps_ok="" ;; esa
 _ps_bin=""
 for _c in powershell pwsh; do command -v "$_c" >/dev/null 2>&1 && _ps_bin="$_c" && break; done
 if [ -z "$_ps_ok" ] || [ -z "$_ps_bin" ]; then
-    skip "PS1: те же границы, что у SH" "нужен Windows PowerShell (мок ffmpeg — .cmd)"
+    skip_required "PS1: те же границы, что у SH" "нужен Windows PowerShell (мок ffmpeg — .cmd)"
 else
     # Мок обязан печатать строки silencedetect целиком в stderr, как настоящий ffmpeg.
     # Хвост «silence_duration: 5>&2» cmd читал как перенаправление потока 5, и
@@ -522,7 +522,7 @@ rm -f "$DST"/frag*.mp4
 assert_eq "SH: нет паузы у конца — номинальные 20 с" "-ss 30 -t 20 " "$(frag_t "24:28")"
 rm -f "$DST"/frag*.mp4
 if [ -z "$_ps_ok" ] || [ -z "$_ps_bin" ]; then
-    skip "PS1: конец фрагмента у паузы около start+length" "нужен Windows PowerShell (мок ffmpeg — .cmd)"
+    skip_required "PS1: конец фрагмента у паузы около start+length" "нужен Windows PowerShell (мок ffmpeg — .cmd)"
 else
     _ps_log="$WORK/mock_ps.log"; rm -f "$_ps_log"
     MOCK_FFMPEG_ENCODERS="" MOCK_FFMPEG_LOG="$(cygpath -w "$_ps_log")" \
@@ -678,7 +678,7 @@ suite "F18: прерванное кодирование не оставляет 
 # только атомарным переименованием уже дописанного файла.
 touch "$IN/tx.mp4"; rm -f "$DST/tx.mp4" "$DST"/.ffconv-partial-* "$MF_DST"/.tx.ffconv
 run_capture
-if log_has ".ffconv-partial-tx.mp4"; then pass "ffmpeg пишет во временное имя, а не в цель"; else fail "ffmpeg пишет во временное имя" "аргумент .ffconv-partial-tx.mp4" "ffmpeg получил финальное имя"; fi
+if log_has ".ffconv-partial-"; then pass "ffmpeg пишет во временное имя, а не в цель"; else fail "ffmpeg пишет во временное имя" "аргумент .ffconv-partial-tx.mp4" "ffmpeg получил финальное имя"; fi
 ENC_ARGS=$(grep -F -- "-c:v libx264" "$FFMPEG_LOG" 2>/dev/null | head -1)
 if grep -qE -- "(^| )$DST/tx\.mp4( |$)" <<< "$ENC_ARGS"; then fail "финальное имя не передаётся ffmpeg" "нет $DST/tx.mp4 в аргументах" "$ENC_ARGS"; else pass "финальное имя не передаётся ffmpeg"; fi
 rm -f "$DST/tx.mp4" "$MF_DST/.tx.ffconv"
@@ -704,14 +704,14 @@ CMD_SRC2="$(cat "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.cmd")"
 
 # --- Транзакционная запись: ffmpeg получает temp, цель появляется переименованием ---
 assert_contains     "PS1: есть Get-PartialPath"                 'function Get-PartialPath'          "$PS1_SRC2"
-assert_contains     "PS1: temp — префикс (расширение сохранено)" '".ffconv-partial-$leaf"'          "$PS1_SRC2"
+assert_contains     "PS1: temp — префикс (расширение сохранено)" '".ffconv-partial-" + [Guid]::NewGuid()'          "$PS1_SRC2"
 assert_contains     "PS1: ffmpeg пишет в out_tmp"               '$ffmpegArgs += @($out_tmp, "-y")'  "$PS1_SRC2"
 # Переименование живёт в Publish-EncodedResult — общей функции локального и
 # удалённого путей, поэтому имена параметров, а не $out_tmp/$out_file.
 assert_contains     "PS1: цель появляется переименованием"      'Move-Item -LiteralPath $Tmp -Destination $Destination -Force' "$PS1_SRC2"
 assert_not_contains "PS1: цель не передаётся ffmpeg напрямую"   '$ffmpegArgs += @($out_file, "-y")' "$PS1_SRC2"
-assert_contains     "CMD: temp — префикс (расширение сохранено)" 'set "out_tmp=%folder_destination%!file_path!.ffconv-partial-!file_name!!pref!.!current_format_out!"' "$CMD_SRC2"
-assert_contains     "CMD: ffmpeg пишет в out_tmp"               '!out_seek! "!out_tmp!" -y'         "$CMD_SRC2"
+assert_contains     "CMD: temp — префикс (расширение сохранено)" 'set "out_tmp=%folder_destination%!file_path!.ffconv-partial-!random!' "$CMD_SRC2"
+assert_contains     "CMD: ffmpeg пишет в out_tmp"               '-abort_on empty_output "!out_tmp!" -n'         "$CMD_SRC2"
 assert_contains     "CMD: цель появляется переименованием"      'move /y "!out_tmp!" "!out_file!"'  "$CMD_SRC2"
 
 # --- Manifest вместо (part.1) ---
@@ -887,7 +887,7 @@ assert_contains "PS1: проверка в Encode-File"         'ContainsKey((Get
 assert_contains "PS1: карта выходов — Ordinal-таблица" '$collision_outputs = New-CollisionMap' "$src_ps1_col"
 assert_contains "PS1: карта входов — Ordinal-таблица"  '$_cmap = New-CollisionMap' "$src_ps1_col"
 # Карта не должна строиться в режимах с другой формулой выхода.
-assert_contains "PS1: merge/extract/frame исключены"  '$merge_files -ne "yes" -and $extract_audio_copy -ne "yes" -and $create_frame -ne "yes"' "$src_ps1_col"
+assert_contains "PS1: извлечение аудио участвует в карте коллизий"  '($create_frame -ne "yes" -or $extract_audio_copy -eq "yes")' "$src_ps1_col"
 
 assert_contains "CMD: карта коллизий строится"        '_col_file'                "$src_cmd_col"
 assert_contains "CMD: группа конфликта помечается"    'Конфликт выходов'         "$src_cmd_col"
@@ -1115,7 +1115,7 @@ $*
 " 2>&1 < /dev/null)
 }
 if [ -z "$_ps_ok" ] || [ -z "$_ps_bin" ]; then
-    skip "PS1: D2 — очистка по manifest" "нужен Windows PowerShell (мок ffmpeg — .cmd)"
+    skip_required "PS1: D2 — очистка по manifest" "нужен Windows PowerShell (мок ffmpeg — .cmd)"
 else
     d2_setup win
     d2_ps1 "$W_IN" "$W_DST" "\$dry_run='yes'"
@@ -1200,7 +1200,7 @@ fi
 # обрывает вызывающий скрипт. Выход создаётся, когда последний аргумент — -y.
 # MOCK_FFMPEG_BROKEN — проверка валидности выхода (-f null) проваливается.
 if ! cmd //c "exit 0" >/dev/null 2>&1 || [ -z "$_ps_bin" ]; then
-    skip "CMD: D2 — очистка по manifest" "нужны cmd.exe и PowerShell (сборка мока)"
+    skip_required "CMD: D2 — очистка по manifest" "нужны cmd.exe и PowerShell (сборка мока)"
 else
     D2_BIN="$WORK/d2bin"; mkdir -p "$D2_BIN"
     cat > "$D2_BIN/mock.cs" << 'CSEOF'
@@ -1216,15 +1216,17 @@ public class M {
         int ns = 0; int.TryParse(System.Environment.GetEnvironmentVariable("MOCK_FFMPEG_SUBS") ?? "0", out ns);
         for (int i = 0; i < ns; i++) System.Console.Error.WriteLine("    Stream #0:" + (i + 2) + "(eng): Subtitle: subrip");
         if (System.Environment.GetEnvironmentVariable("MOCK_FFMPEG_BROKEN") != null && System.Array.IndexOf(a, "null") >= 0) return 1;
-        if (System.Environment.GetEnvironmentVariable("MOCK_FFMPEG_FAIL") != null && a.Length > 1 && a[a.Length - 1] == "-y") return 1;
-        if (a.Length > 1 && a[a.Length - 1] == "-y") System.IO.File.WriteAllText(a[a.Length - 2], "MOCK");
+        bool encode = a.Length > 1 && (a[a.Length - 1] == "-y" || a[a.Length - 1] == "-n");
+        if (System.Environment.GetEnvironmentVariable("MOCK_FFMPEG_FAIL") != null && encode) return 1;
+        if (encode) System.IO.File.WriteAllText(a[a.Length - 2], "MOCK");
+        if (a.Length > 1 && a[a.Length - 1].EndsWith(".png")) System.IO.File.WriteAllText(a[a.Length - 1].Replace("%05d", "00001").Replace("%%", "%"), "MOCK");
         return 0;
     }
 }
 CSEOF
     "$_ps_bin" -NoProfile -Command "Add-Type -TypeDefinition (Get-Content -Raw -LiteralPath '$(cygpath -w "$D2_BIN/mock.cs")') -OutputAssembly '$(cygpath -w "$D2_BIN/ffmpeg.exe")' -OutputType ConsoleApplication" >/dev/null 2>&1
     if [ ! -f "$D2_BIN/ffmpeg.exe" ]; then
-        skip "CMD: D2 — очистка по manifest" "не удалось собрать мок ffmpeg.exe (Add-Type)"
+        skip_required "CMD: D2 — очистка по manifest" "не удалось собрать мок ffmpeg.exe (Add-Type)"
     else
         d2_cmd() {   # $1 = source, $2 = destination (Windows-пути), $3 = доп. set-строки
             local w="$WORK/d2_run.cmd" v
@@ -1400,14 +1402,14 @@ CSEOF
         # Свой частичный каталог (маркер .frames_partial) пересоздаётся.
         cx_reset; : > "$CX_IN/fr.mp4"; mkdir -p "$CX_OUT/fr"; : > "$CX_OUT/fr/.frames_partial"; : > "$CX_OUT/fr/fr_00001.png"
         d2_cmd "$W_CX_IN" "$W_CX_OUT" 'set "create_frame=yes"'
-        if [ -f "$CX_OUT/fr/.frames_complete" ] && [ ! -e "$CX_OUT/fr/.frames_partial" ] && [ ! -e "$CX_OUT/fr/fr_00001.png" ]; then
+        if [ -f "$CX_OUT/fr/.frames_complete" ] && [ ! -e "$CX_OUT/fr/.frames_partial" ] && [ "$(cat "$CX_OUT/fr/fr_00001.png")" = MOCK ]; then
             pass "CMD кадры: свой частичный каталог пересоздан, маркер завершения есть"
         else fail "CMD кадры: свой частичный каталог пересоздан" ".frames_complete без .frames_partial и старых кадров" "$(ls -A "$CX_OUT/fr" 2>/dev/null | tr '\n' ' ')"; fi
         # '%' из имени в шаблоне image2 удваивается (как в .sh/.ps1): «50% off_%05d.png»
         # ffmpeg отвергает — «% o» не спецификатор, — и кадры не извлекались.
         cx_reset; : > "$CX_IN/50% off.mp4"
         d2_cmd "$W_CX_IN" "$W_CX_OUT" $'set "create_frame=yes"\nset "MOCK_FFMPEG_LOG='"$W_CX_LOG"'"'
-        assert_contains "CMD кадры: '%' имени удвоен в шаблоне image2" '50%% off\50%% off_%05d.png' "$(cat "$CX_LOG" 2>/dev/null)"
+        assert_contains "CMD кадры: '%' имени удвоен в шаблоне image2" '50%% off_%05d.png' "$(cat "$CX_LOG" 2>/dev/null)"
         # dry_run + overwrite_existing=yes при готовом выходе извлечения: команда, как в
         # .sh/.ps1, а не «пропущено» (del при dry_run не выполняется, и ворота «выхода
         # нет» оставались закрыты). Выход не трогается; без overwrite — пропуск.
@@ -1622,7 +1624,7 @@ CMDEOF
     [ "$M10_GOT" = "$M10_WANT" ] || printf '%s\n' "$M10_CMD_OUT" | tail -15
     assert_eq "CMD: порядок склейки ordinal" "$M10_WANT" "$M10_GOT"
 else
-    skip "PS1/CMD: порядок склейки" "нет Windows PowerShell или не собрался мок ffmpeg.exe"
+    skip_required "PS1/CMD: порядок склейки" "нет Windows PowerShell или не собрался мок ffmpeg.exe"
 fi
 
 # ── Cleanup ───────────────────────────────────────────────────

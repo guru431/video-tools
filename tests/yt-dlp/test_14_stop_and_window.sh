@@ -69,7 +69,7 @@ if [ -n "$PS_CMD" ]; then
 fi
 
 if [ "$winforms_ok" -ne 1 ]; then
-    skip "Stop-ProcessTree" "нет Windows PowerShell + WinForms"
+    skip_required "Stop-ProcessTree" "нет Windows PowerShell + WinForms"
 else
     win_prod=$(cygpath -w "$DLP_PS1" 2>/dev/null || echo "$DLP_PS1")
     harness=$(mktemp_suffix /tmp/test_stoptree_ .ps1)

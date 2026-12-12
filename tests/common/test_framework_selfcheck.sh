@@ -132,35 +132,20 @@ _bad_temp_rc=$?
 assert_eq "недоступный TMPDIR — отказ при старте" "1" "$_bad_temp_rc"
 assert_contains "недоступный TMPDIR — явный провал раннеру" "TESTS_RESULT pass=0 fail=1 skip=0" "$_bad_temp"
 
-suite "STRICT_SKIP: частичный пропуск инструмента — провал"
-# Execute the actual runner branch, including its early return and counters.
-_strict_block=$(sed -n '/^    if .*STRICT_SKIP.*skip.*-gt 0/,/^    fi/p' "$TESTS_DIR/run_tests.sh")
+suite "STRICT_SKIP: учитывается машинная причина пропуска"
+_strict_block=$(sed -n '/^    if .*STRICT_SKIP.*required_skip.*-gt 0/,/^    fi/p' "$TESTS_DIR/run_tests.sh")
 exercise_strict_skip() {
-    # Переменные читает настоящий блок раннера через eval.
-    # shellcheck disable=SC2034
-    local output="$1" skip=1 pass=2 suite_name=probe
+    local required_skip="$1" skip=2 fail=0
     eval "$_strict_block"
+    printf "%s/%s" "$fail" "$skip"
 }
-# Переключатель и счётчики также использует извлечённый production-блок.
-# shellcheck disable=SC2034
 STRICT_SKIP=1
-TOTAL_FAIL=0; TOTAL_PASS=0
-# shellcheck disable=SC2034
-TOTAL_SKIP=0
-# shellcheck disable=SC2034
-SUITE_RESULTS=()
-exercise_strict_skip '  ○ PS1 (пропущен: PowerShell не найден)'
-assert_eq "нет инструмента при частичном покрытии → провал" "1" "$TOTAL_FAIL"
-assert_eq "успешные проверки учтены" "2" "$TOTAL_PASS"
-TOTAL_FAIL=0; TOTAL_PASS=0
-# shellcheck disable=SC2034
-TOTAL_SKIP=0
-# shellcheck disable=SC2034
-SUITE_RESULTS=()
-exercise_strict_skip '  ○ имя файла (пропущен: ФС не хранит перевод строки в имени)'
-assert_eq "ограничение файловой системы разрешено" "0" "$TOTAL_FAIL"
-exercise_strict_skip '  ✓ инструмент не найден в ожидаемом отрицательном сценарии'
-assert_eq "слова вне строки пропуска не влияют" "0" "$TOTAL_FAIL"
+assert_eq "обязательный пропуск становится провалом" "1/1" "$(exercise_strict_skip 1)"
+assert_eq "допустимые пропуски остаются пропусками" "0/2" "$(exercise_strict_skip 0)"
 unset STRICT_SKIP
+assert_eq "обычный прогон сохраняет обязательные пропуски" "0/2" "$(exercise_strict_skip 1)"
+runner="$TESTS_DIR/run_tests.sh"
+"$BASH" "$runner" --list --fast ffmepg common >/dev/null 2>&1
+assert_eq "второй модуль не скрывает опечатку" "2" "$?"
 
 summary

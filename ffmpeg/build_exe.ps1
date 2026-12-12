@@ -2,16 +2,26 @@
 $scriptPs1 = Join-Path $PSScriptRoot 'FFmpeg_Converter_script.ps1'
 $out       = Join-Path $PSScriptRoot '_VideoConverter_v21.exe'
 $ps2exePs  = Join-Path $PSScriptRoot '..\tools\ps2exe.ps1'
-$tmpSrc    = Join-Path $PSScriptRoot '_build_tmp.ps1'
 $icon      = Join-Path $PSScriptRoot 'converter.ico'
 
 # Общие константы (SHA-пин ps2exe + версия) и проверка — один источник на оба build-скрипта.
 . (Join-Path $PSScriptRoot '../tools/_build_common.ps1')
 Assert-Ps2Exe $ps2exePs
+$ErrorActionPreference = 'Stop'
+if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) { throw "Не найден значок: $icon" }
+$buildPath = Join-Path $PSScriptRoot ('.build-' + [Guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($buildPath)
+$tmpSrc = Join-Path $buildPath 'source.ps1'
+$tmpExe = Join-Path $buildPath (Split-Path -Leaf $out)
+try {
 
 # --- Встраиваем script.ps1 в run_win.ps1 ---
 Write-Host "Embedding FFmpeg_Converter_script.ps1..."
-$scriptContent = Remove-PsComments ([System.IO.File]::ReadAllText($scriptPs1, [System.Text.Encoding]::UTF8))
+$statePs1 = Join-Path $PSScriptRoot 'state_paths.ps1'
+$stateContent = Remove-PsComments ([IO.File]::ReadAllText($statePs1, [Text.Encoding]::UTF8))
+$subtitlePs1 = Join-Path $PSScriptRoot 'subtitle_window.ps1'
+$subtitleContent = Remove-PsComments ([IO.File]::ReadAllText($subtitlePs1, [Text.Encoding]::UTF8))
+$scriptContent = $stateContent + "`n" + $subtitleContent + "`n" + (Remove-PsComments ([System.IO.File]::ReadAllText($scriptPs1, [System.Text.Encoding]::UTF8)))
 
 # Модуль удалённого бэкенда встраиваем в ту же строку: EXE обязан быть
 # самодостаточным, а рядом с EXE файла remote_client.ps1 нет, и удалённый счёт молча
@@ -19,20 +29,18 @@ $scriptContent = Remove-PsComments ([System.IO.File]::ReadAllText($scriptPs1, [S
 # не объявлены (Get-Command Set-RemoteActive) — здесь они уже вклеены, и дот-сорсинг
 # не выполняется вовсе.
 $remotePs1 = Join-Path $PSScriptRoot 'remote_client.ps1'
-if (Test-Path -LiteralPath $remotePs1) {
-    Write-Host 'Embedding remote_client.ps1...'
-    $remoteContent = Remove-PsComments ([System.IO.File]::ReadAllText($remotePs1, [System.Text.Encoding]::UTF8))
-    $scriptContent = $remoteContent + "`n" + $scriptContent
-}
+if (-not (Test-Path -LiteralPath $remotePs1 -PathType Leaf)) { throw "Не найден обязательный модуль: $remotePs1" }
+Write-Host 'Embedding remote_client.ps1...'
+$remoteContent = Remove-PsComments ([System.IO.File]::ReadAllText($remotePs1, [System.Text.Encoding]::UTF8))
+$scriptContent = $remoteContent + "`n" + $scriptContent
 
 # Модуль распознавания речи — по той же причине и тем же способом: script.ps1
 # подключает его только при отсутствии функции Invoke-AsrRun.
 $asrPs1 = Join-Path $PSScriptRoot 'asr_client.ps1'
-if (Test-Path -LiteralPath $asrPs1) {
-    Write-Host 'Embedding asr_client.ps1...'
-    $asrContent = Remove-PsComments ([System.IO.File]::ReadAllText($asrPs1, [System.Text.Encoding]::UTF8))
-    $scriptContent = $asrContent + "`n" + $scriptContent
-}
+if (-not (Test-Path -LiteralPath $asrPs1 -PathType Leaf)) { throw "Не найден обязательный модуль: $asrPs1" }
+Write-Host 'Embedding asr_client.ps1...'
+$asrContent = Remove-PsComments ([System.IO.File]::ReadAllText($asrPs1, [System.Text.Encoding]::UTF8))
+$scriptContent = $asrContent + "`n" + $scriptContent
 
 # Встраиваемый текст живёт внутри here-string @'…'@. Строка, начинающаяся с '@ (после
 # необязательных пробелов), закрыла бы её досрочно: EXE собрался бы, CI smoke-build
@@ -59,42 +67,25 @@ $scriptContent
 # Remove-PsComments в tools/_build_common.ps1. В репозитории врезки остаются.
 $mainContent = Remove-PsComments ([System.IO.File]::ReadAllText($src, [System.Text.Encoding]::UTF8))
 # Вставляем встроенный скрипт ПЕРЕД первой строкой кода (после комментариев)
-$combined = $embedBlock + "`n" + $mainContent
+$combined = $stateContent + "`n" + $embedBlock + "`n" + $mainContent
 [System.IO.File]::WriteAllText($tmpSrc, $combined, [System.Text.Encoding]::UTF8)
 Write-Host "Combined file: $([math]::Round((Get-Item -LiteralPath $tmpSrc).Length / 1KB)) KB"
 
 Write-Host "Loading ps2exe function..."
 . $ps2exePs
 
-# Удаляем прежний EXE ДО сборки: иначе при падении Invoke-ps2exe остался бы старый
-# файл и Test-Path ниже дал бы ложный SUCCESS.
-Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-
 Write-Host "Running Invoke-ps2exe..."
-$ErrorActionPreference = 'Stop'
-try {
     Invoke-ps2exe `
         -inputFile  $tmpSrc `
-        -outputFile $out `
+        -outputFile $tmpExe `
         -iconFile   $icon `
         -noConsole `
         -STA `
         -x64 `
         -title   "Video Converter (ffmpeg) v21" `
         -version $script:BuildVersion
-} catch {
-    Write-Host "FAIL: $_"
-    Remove-Item -LiteralPath $tmpSrc -Force -ErrorAction SilentlyContinue
-    exit 1
-}
-
-Remove-Item -LiteralPath $tmpSrc -Force -ErrorAction SilentlyContinue
-
-if (Test-Path -LiteralPath $out) {
-    $size = [math]::Round((Get-Item -LiteralPath $out).Length / 1KB)
-    Write-Host "SUCCESS: $out ($size KB)"
-    Write-ExeChecksum $out
-} else {
-    Write-Host "FAILED: EXE not created"
-    exit 1
+    Publish-BuiltExe $tmpExe $out
+    Write-Host "SUCCESS: $out"
+} finally {
+    Remove-Item -LiteralPath $buildPath -Recurse -Force -ErrorAction SilentlyContinue
 }

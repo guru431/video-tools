@@ -18,7 +18,7 @@ source "$TESTS_DIR/lib/framework.sh"
 # Проверяем доступность cmd (Git Bash на Windows)
 if ! cmd //c "exit 0" &>/dev/null; then
     suite "CMD: парсер config.ini (run_v21)"
-    skip "Все тесты парсера" "cmd.exe не доступен"
+    skip_required "Все тесты парсера" "cmd.exe не доступен"
     summary
     exit 0
 fi

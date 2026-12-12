@@ -99,7 +99,7 @@ fi
 
 if [ "$winforms_ok" -ne 1 ]; then
     suite "PS1 yt-dlp: реальные функции (dot-source production)"
-    skip "Read-Config/Get-Platform/formatPresets/Quote-WinArg" "нет Windows PowerShell + WinForms"
+    skip_required "Read-Config/Get-Platform/formatPresets/Quote-WinArg" "нет Windows PowerShell + WinForms"
     summary
     exit $?
 fi

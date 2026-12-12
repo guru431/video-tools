@@ -28,7 +28,7 @@ fi
 
 suite "path matrix: Quote-WinArg (CommandLineToArgvW)"
 if [ "$winforms_ok" -ne 1 ]; then
-    skip "Quote-WinArg матрица" "нет Windows PowerShell + WinForms"
+    skip_required "Quote-WinArg матрица" "нет Windows PowerShell + WinForms"
 else
     win_prod=$(cygpath -w "$YT_PS1" 2>/dev/null || echo "$YT_PS1")
     harness=$(mktemp_suffix /tmp/test_pathmx_ .ps1)
@@ -80,7 +80,7 @@ suite "path matrix: ffmpeg CMD '!'-детект"
 have_cmd=0
 command -v cmd &>/dev/null && have_cmd=1
 if [ "$have_cmd" -ne 1 ]; then
-    skip "'!'-детект матрица" "нет cmd (не Windows)"
+    skip_required "'!'-детект матрица" "нет cmd (не Windows)"
 else
     workdir=$(mktemp -d /tmp/test_bang_XXXXXX)
     : > "$workdir/plain.mp4"

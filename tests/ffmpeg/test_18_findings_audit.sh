@@ -90,8 +90,8 @@ if log_has "-vn -c:a copy"; then pass "extract overwrite (не dry): извле�
 rm -f "$IN/a.mp4" "$DST/a.m4a"
 
 # Паритет PS1/CMD (source-scan): удаление под guard'ом dry_run.
-assert_contains "PS1 extract: удаление под guard'ом dry_run" 'if ($dry_run -ne "yes") { Remove-Item -LiteralPath $outAudio' "$PS1_SRC"
-assert_contains "CMD extract: удаление под guard'ом dry_run" 'if "%overwrite_existing%"=="yes" if not "%dry_run%"=="yes" del "!out_audio!"' "$CMD_SRC"
+assert_contains "PS1 extract: готовый файл заменяется после записи временного" '[IO.File]::Replace($tmpAudio, $outAudio,' "$PS1_SRC"
+assert_contains "CMD extract: публикует временный файл" 'move /y "!_ea_tmp!" "!out_audio!"' "$CMD_SRC"
 # Обычный путь CMD выход перед кодированием не удаляет вовсе (ни при dry_run, ни без):
 # ffmpeg пишет во временное имя, move /y заменяет цель после успеха, а при провале
 # прежний выход остаётся. overwrite=yes лишь открывает ворота кодирования.

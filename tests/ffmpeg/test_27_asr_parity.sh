@@ -21,7 +21,7 @@ for _c in powershell.exe powershell pwsh; do
 done
 if [ -z "$PS_BIN" ]; then
     suite "ASR: паритет .sh ↔ .ps1"
-    skip "паритет" "PowerShell не найден"
+    skip_required "паритет" "PowerShell не найден"
     summary
     exit 0
 fi

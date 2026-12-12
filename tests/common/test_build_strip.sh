@@ -49,8 +49,8 @@ assert_contains "yt-dlp: собирается из временной копии
 assert_contains "yt-dlp: копия — результат вырезания" 'Remove-PsComments ([System.IO.File]::ReadAllText($src' "$YT_BUILD"
 assert_not_contains "yt-dlp: исходник в ps2exe не уходит" '-inputFile  $src' "$YT_BUILD"
 # Временная копия не должна пережить сборку (в ней тот же код, но без объяснений).
-tmp_cleanup=$(printf '%s\n' "$YT_BUILD" | grep -c 'Remove-Item -LiteralPath $tmpSrc')
-assert_eq "yt-dlp: временная копия удаляется и при провале, и при успехе" "2" "$tmp_cleanup"
+tmp_cleanup=$(printf '%s\n' "$YT_BUILD" | grep -c 'Remove-Item -LiteralPath $buildPath')
+assert_eq "yt-dlp: временная копия удаляется и при провале, и при успехе" "1" "$tmp_cleanup"
 
 # ── Функциональная часть: нужен Windows PowerShell ────────────────────────
 PS_CMD=""
@@ -59,7 +59,7 @@ for c in powershell powershell.exe; do
 done
 if [ -z "$PS_CMD" ]; then
     suite "Remove-PsComments: поведение"
-    skip "Проверка вырезания на настоящих файлах" "powershell не доступен"
+    skip_required "Проверка вырезания на настоящих файлах" "powershell не доступен"
     summary
     exit 0
 fi

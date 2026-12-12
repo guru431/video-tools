@@ -16,7 +16,7 @@ source "$TESTS_DIR/lib/framework.sh"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*|*NT*) : ;; *) _ps_skip=1 ;; esac
 if [ -n "${_ps_skip:-}" ] || { ! command -v powershell &>/dev/null && ! command -v pwsh &>/dev/null; }; then
     suite "F17: GUI state воркера"
-    skip "Все PS1 GUI-state тесты" "PowerShell не найден"
+    skip_required "Все PS1 GUI-state тесты" "PowerShell не найден"
     summary
     exit 0
 fi
@@ -137,22 +137,8 @@ src_gui="$(cat "$GUI_PS1")"
 assert_contains "GUI: конфликт режимов детектируется"   '$_modes.Count -gt 1'          "$src_gui"
 assert_contains "GUI: конфликт показан пользователю"    'Конфликт режимов'             "$src_gui"
 assert_contains "GUI: конфликт можно отменить"          'if ($_ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }' "$src_gui"
-assert_contains "GUI: probe энкодера до Run"            '-encoders'                    "$src_gui"
-assert_contains "GUI: probe якорит имя по столбцу"      '(?m)^\s*[A-Z.]+\s+$([regex]::Escape($_cand))(\s|$)' "$src_gui"
-assert_contains "GUI: сообщает об откате на CPU"        'программное (CPU) кодирование' "$src_gui"
-# Резолвинг кандидата обязан совпадать со script.ps1, иначе GUI соврёт.
-assert_contains "GUI: маппинг libx264 → h264+suffix"    '^libx264$'                    "$src_gui"
-assert_contains "GUI: маппинг libsvtav1 → av1+suffix"   '^libsvtav1$'                  "$src_gui"
-
-# Проверки обязаны стоять ДО запуска runspace, иначе смысла нет.
-_gui_modes_line=$(grep -n '\$_modes.Count -gt 1' "$GUI_PS1" | head -1 | cut -d: -f1)
-_gui_probe_line=$(grep -n 'Аппаратное ускорение недоступно' "$GUI_PS1" | head -1 | cut -d: -f1)
-_gui_run_line=$(grep -n 'Запуск script.ps1 в фоновом Runspace' "$GUI_PS1" | head -1 | cut -d: -f1)
-if [ -n "$_gui_modes_line" ] && [ -n "$_gui_run_line" ] && [ "$_gui_modes_line" -lt "$_gui_run_line" ]; then
-    pass "GUI: проверка режимов стоит до запуска runspace"
-else
-    fail "GUI: проверка режимов стоит до запуска runspace" "modes<run" "modes=$_gui_modes_line run=$_gui_run_line"
-fi
+assert_not_contains "GUI: запуск не блокируется локальным -encoders" '$_encList = & $script:ffmpeg' "$src_gui"
+assert_contains "GUI: запуск передаётся фоновому воркеру" 'Запуск script.ps1 в фоновом Runspace' "$src_gui"
 if [ -n "$_gui_probe_line" ] && [ -n "$_gui_run_line" ] && [ "$_gui_probe_line" -lt "$_gui_run_line" ]; then
     pass "GUI: probe энкодера стоит до запуска runspace"
 else

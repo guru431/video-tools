@@ -37,6 +37,32 @@ function Write-ExeChecksum {
     }
 }
 
+# Публикация пары после проверки временного EXE и создания контрольной суммы.
+function Publish-BuiltExe {
+    param([string]$Staged, [string]$Destination)
+
+    $version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Staged).FileVersion
+    if ($version -ne $script:BuildVersion) { throw "Неверная версия EXE: $version" }
+    Write-ExeChecksum $Staged
+
+    $hadExe = [IO.File]::Exists($Destination)
+    $backup = "$Staged.old"
+    if ($hadExe) { [IO.File]::Replace($Staged, $Destination, $backup) }
+    else { [IO.File]::Move($Staged, $Destination) }
+    try {
+        $sidecar = "$Destination.sha256"
+        if ([IO.File]::Exists($sidecar)) {
+            [IO.File]::Replace("$Staged.sha256", $sidecar, "$Staged.sha256.old")
+        } else {
+            [IO.File]::Move("$Staged.sha256", $sidecar)
+        }
+    } catch {
+        if ($hadExe) { [IO.File]::Replace($backup, $Destination, "$Staged.failed") }
+        else { [IO.File]::Delete($Destination) }
+        throw
+    }
+}
+
 # Снимает комментарии с текста PowerShell-скрипта ПЕРЕД упаковкой в EXE.
 #
 # Зачем. Вердикт антивируса выносит облачная эвристика по СУММЕ признаков, а оба

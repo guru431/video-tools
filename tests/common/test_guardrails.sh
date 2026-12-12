@@ -439,6 +439,10 @@ assert_empty "каждый зарегистрированный тест упо�
 _stale_counts=""
 for _d in "$README_F" "$TESTING_F" "$PROJECT_DIR/CLAUDE.md" "$PROJECT_DIR/AGENTS.md"; do
     [ -f "$_d" ] || continue
+    if ! { : < "$_d"; } 2>/dev/null; then
+        fail "документ читается: ${_d#$PROJECT_DIR/}" "доступен" "отказ чтения"
+        continue
+    fi
     _hit=$(grep -oiE '[0-9]{3,}[[:space:]]+(тест|test)[a-zа-я]*' "$_d" | head -1)
     [ -n "$_hit" ] && _stale_counts="$_stale_counts $(basename "$_d"):$_hit"
 done
@@ -451,7 +455,7 @@ assert_empty "в документах нет захардкоженных чис
 # противоречили друг другу. Дешевле запретить число, чем сверять его в двух местах.
 _stale_files=""
 for _d in "$PROJECT_DIR/CLAUDE.md" "$PROJECT_DIR/AGENTS.md"; do
-    [ -f "$_d" ] || continue
+    [ -f "$_d" ] && { : < "$_d"; } 2>/dev/null || continue
     _hit=$(grep -oiE '[0-9]+[[:space:]]+(файл|file)[a-zа-я]*' "$_d" | head -1)
     [ -n "$_hit" ] && _stale_files="$_stale_files $(basename "$_d"):$_hit"
 done
@@ -637,7 +641,7 @@ if [ -f "$CHK" ]; then
         if command -v "$_c" >/dev/null 2>&1; then _ps_chk="$_c"; break; fi
     done
     if [ -z "$_ps_chk" ]; then
-        skip "Get-StaleExeSources: поведение при сбое git" "powershell не доступен"
+        skip_required "Get-StaleExeSources: поведение при сбое git" "powershell не доступен"
     else
         _stale_ps=$(mktemp_suffix "${TMPDIR:-/tmp}/chk_stale_" .ps1)
         cat > "$_stale_ps" << 'PS1EOF'
@@ -650,6 +654,7 @@ if (-not $fn) { Write-Output 'NOFUNC'; exit 1 }
 $root = 'C:\repo'
 $exes = @(@{ Path = 'a/x.exe'; Source = 'a/x.ps1' })
 $exeDeps = @{ 'a/x.exe' = @('a/x.ps1', 'a/y.ps1') }
+$commonDeps = @()
 function git {
     if ($args -contains 'log') {
         switch ($script:logMode) {

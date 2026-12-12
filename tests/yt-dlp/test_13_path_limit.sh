@@ -44,7 +44,7 @@ suite "SH: limit_output_template — бюджет от длины базовой
 source "$DLP_SH" > /dev/null 2>&1 < /dev/null
 
 if ! declare -f limit_output_template > /dev/null; then
-    skip "limit_output_template" "функция не определена в $DLP_SH"
+    skip_required "limit_output_template" "функция не определена в $DLP_SH"
 else
     # База 45 символов → budget 181; дефолты (uploader 30 + playlist 45 +
     # playlist_index 4 + title 100 + ext 5 + литералы 6) = 190 → дефицит 9
@@ -176,7 +176,7 @@ assert_contains "CMD: шаблон строится через :limit_template" 
 assert_not_contains "CMD: нет захардкоженного .100U в шаблоне" 'set "output_tpl=%%(uploader)s' "$cmd_src"
 
 if ! cmd //c "exit 0" &>/dev/null; then
-    skip "CMD: расчёт бюджета" "cmd.exe не доступен"
+    skip_required "CMD: расчёт бюджета" "cmd.exe не доступен"
 else
     # Подпрограммы берём ИЗ production-файла (не копия) — иначе тест зеленеет
     # на устаревшей копии, как это уже было с таблицей форматов.
@@ -202,10 +202,10 @@ else
     # не расчёт, а экранирование. Путь с '!' проверяется отдельным кейсом ниже.
     out=$(run_limit 'C:\000\x_git\Downloading_from_YouTube\_video_')
     assert_eq "CMD плейлист = SH/PS1" \
-        'PL=%(uploader).30s\%(playlist).45s\%(playlist_index)03d - %(title).91U.%(ext)s' \
+        'PL=%(uploader).30s\%(playlist).45s\%(playlist_index)03d - %(title).77U [%(id)s].%(ext)s' \
         "$(printf '%s\n' "$out" | grep '^PL=')"
     assert_eq "CMD одиночное видео = SH" \
-        'SG=%(uploader).30s\%(upload_date)s - %(title).100U.%(ext)s' \
+        'SG=%(uploader).30s\%(upload_date)s - %(title).100U [%(id)s].%(ext)s' \
         "$(printf '%s\n' "$out" | grep '^SG=')"
 
     out=$(run_limit 'C:\dl')
@@ -222,7 +222,7 @@ else
     # В .cmd одиночный '!' при delayed expansion съедается, поэтому экранируем.
     out=$(run_limit 'C:\000\^!_git\Downloading_from_YouTube\_video_')
     assert_eq "CMD путь с '!' считается как 45 символов" \
-        'PL=%(uploader).30s\%(playlist).45s\%(playlist_index)03d - %(title).91U.%(ext)s' \
+        'PL=%(uploader).30s\%(playlist).45s\%(playlist_index)03d - %(title).77U [%(id)s].%(ext)s' \
         "$(printf '%s\n' "$out" | grep '^PL=')"
 fi
 
@@ -240,7 +240,7 @@ if [ -n "$PS_CMD" ]; then
 fi
 
 if [ "$winforms_ok" -ne 1 ]; then
-    skip "Limit-OutputTemplate" "нет Windows PowerShell + WinForms"
+    skip_required "Limit-OutputTemplate" "нет Windows PowerShell + WinForms"
 else
     win_prod=$(cygpath -w "$DLP_PS1" 2>/dev/null || echo "$DLP_PS1")
     harness=$(mktemp_suffix /tmp/test_pathlimit_ .ps1)

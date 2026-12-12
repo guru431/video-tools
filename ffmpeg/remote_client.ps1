@@ -134,6 +134,10 @@ function Test-RemoteConfigValues {
 	if ($playback_speed_status -eq '+' -and "$playback_speed_value" -notmatch '^\d+(\.\d+)?$') {
 		Write-RemotePreflightError "[speed] playback_speed ожидается числом с точкой (получено: '$playback_speed_value')."; $ok = $false
 	}
+	if ($audio_codec_status -ne '+' -and ($audio_bitrate_status -eq '+' -or $audio_number_channels_status -eq '+' -or
+	    $audio_sampling_rate_status -eq '+' -or ($audio_normalize_status -eq '+' -and $audio_normalize_value -ne 'none'))) {
+		Write-RemotePreflightError "Для изменения параметров звука на удалённой службе включите [audio] codec."; $ok = $false
+	}
 	return $ok
 }
 
@@ -201,9 +205,9 @@ function Get-RemoteOpForConfig {
 	$p = "`"codec`":`"$codec`""
 
 	if ($video_quality_status -eq '+') {
-		$p += ",`"quality`":$video_quality_value"
+		$p += ",`"quality`":$($video_quality_value -replace '^0+(?=[0-9])', '')"
 	} elseif ($video_bitrate_status -eq '+') {
-		$p += ",`"bitrate`":$([int]$video_bitrate_value * 1000),`"bitrate_cap_source`":true"
+		$p += ",`"bitrate`":$([int64]$video_bitrate_value * 1000),`"bitrate_cap_source`":true"
 	}
 
 	if ($video_resolution_status -eq '+') { $p += ",`"resolution`":`"$video_resolution_value`"" }
@@ -211,7 +215,7 @@ function Get-RemoteOpForConfig {
 	# `keep_aspect_ratio = -yes` локально означает «выключено», а удалённо уезжало
 	# как true — один config.ini давал разную геометрию.
 	if ($keep_aspect_ratio_status -eq '+' -and $keep_aspect_ratio_value -eq 'yes') { $p += ",`"keep_aspect`":true" } else { $p += ",`"keep_aspect`":false" }
-	if ($video_number_frames_status -eq '+') { $p += ",`"fps`":$video_number_frames_value" }
+	if ($video_number_frames_status -eq '+') { $p += ",`"fps`":$($video_number_frames_value -replace '^0+(?=[0-9])', '')" }
 	# rotate служба принимает числом (1 или 2) либо строкой "off": допустимые
 	# значения — ("off", 1, 2), и "2" в кавычках в этот список не входит. Отказ
 	# приходил 400-м уже ПОСЛЕ полной загрузки файла.
@@ -223,7 +227,7 @@ function Get-RemoteOpForConfig {
 		}
 	}
 	if ($playback_speed_status -eq '+' -and $playback_speed_value -ne '1.0') {
-		$p += ",`"speed`":$playback_speed_value"
+		$p += ",`"speed`":$($playback_speed_value -replace '^0+(?=[0-9])', '')"
 	}
 
 	# Поле subtitles уезжает только когда sidecar РЕАЛЬНО найден: `subtitles = +burn`
@@ -242,7 +246,7 @@ function Get-RemoteOpForConfig {
 	# Значение — после отображения локального пути (Get-RemoteContainer).
 	$p += ",`"container`":`"$(Get-RemoteContainer)`""
 	$t = if ($threads) { $threads } else { 4 }
-	$p += ",`"threads`":$t"
+	$p += ",`"threads`":$($t -replace '^0+(?=[0-9])', '')"
 
 	if ($gpu_preset_status -eq '+') { $p += ",`"preset`":`"$gpu_preset_value`"" }
 	if ($gpu_tune_status -eq '+')   { $p += ",`"tune`":`"$gpu_tune_value`"" }
@@ -254,9 +258,9 @@ function Get-RemoteOpForConfig {
 		$a = "`"codec`":`"$audio_codec_value`""
 		# audio.bitrate служба принимает в КБИТ/С (целое 8–640, подставляет `-b:a Nk`),
 		# а video.bitrate выше — в бит/с. Асимметрия намеренная: ×1000 здесь не нужен.
-		if ($audio_bitrate_status -eq '+')        { $a += ",`"bitrate`":$audio_bitrate_value" }
-		if ($audio_number_channels_status -eq '+') { $a += ",`"channels`":$audio_number_channels_value" }
-		if ($audio_sampling_rate_status -eq '+')   { $a += ",`"rate`":$audio_sampling_rate_value" }
+		if ($audio_bitrate_status -eq '+')        { $a += ",`"bitrate`":$($audio_bitrate_value -replace '^0+(?=[0-9])', '')" }
+		if ($audio_number_channels_status -eq '+') { $a += ",`"channels`":$($audio_number_channels_value -replace '^0+(?=[0-9])', '')" }
+		if ($audio_sampling_rate_status -eq '+')   { $a += ",`"rate`":$($audio_sampling_rate_value -replace '^0+(?=[0-9])', '')" }
 		if ($audio_normalize_status -eq '+')       { $a += ",`"normalize`":`"$audio_normalize_value`"" }
 	} else {
 		$a = "`"codec`":`"copy`""
@@ -366,6 +370,10 @@ function Invoke-RemoteHttp {
 				if ($dst) {
 					$buf = New-Object byte[] 1048576
 					while (($n = $src.Read($buf, 0, $buf.Length)) -gt 0) {
+						if ($script:RemoteCancelCheck -and (& $script:RemoteCancelCheck)) {
+							$localErr = 'отменено пользователем'
+							break
+						}
 						try { $dst.Write($buf, 0, $n) } catch { $localErr = $_.Exception.Message; break }
 					}
 				}
@@ -868,12 +876,16 @@ function Send-RemoteUpload {
 	# отправленных гигабайт, а sidecar (см. выше) загонял следующий запуск в тот же
 	# таймаут. Отдельный потолок в 30 минут.
 	$r = Invoke-RemoteHttp POST "/uploads/$uid/complete" "{`"size`":$size,`"sha256`":`"$sha`"}" @{} '' $null 1800000
+	if ($r.Code -ne 200 -and ((Test-RemoteRetryableCode $r.Code) -or $r.Code -eq 409)) {
+		$probe = Invoke-RemoteHttp GET "/uploads/$uid/probe"
+		if ($probe.Code -eq 200) { $r = $probe }
+	}
 	if ($r.Code -ne 200) {
 		Write-Host "[ОШИБКА] Служба не подтвердила загрузку: HTTP $($r.Code)."
 		# Sidecar здесь ОБЯЗАН исчезнуть: он хранит upload_id, и следующий запуск
 		# воскрешал ту же загрузку — GET отвечал received == size, куски не слались,
 		# complete снова возвращал 409. Повтор «с нуля» из спеки не происходил никогда.
-		Clear-RemoteUploadSidecar
+		if (-not (Test-RemoteRetryableCode $r.Code)) { Clear-RemoteUploadSidecar }
 		return $null
 	}
 	# Ответ на complete содержит только upload_id и status: длительности там нет и

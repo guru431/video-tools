@@ -61,7 +61,7 @@ for _m in "-vn -c:a copy" "-r 1/1" "-f concat -safe 0"; do
 done
 
 if [ -z "$PS_BIN" ]; then
-    skip "прогон воркера через AddScript" "PowerShell не найден"
+    skip_required "прогон воркера через AddScript" "PowerShell не найден"
     summary
     exit 0
 fi

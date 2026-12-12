@@ -72,8 +72,8 @@ assert_not_contains "rotation - -> нет transpose"  "transpose"  "$(getv "$OUT
 suite "Фильтры: масштабирование (scale)"
 OUT=$(run_script 'video_resolution=":+:1280x720"' 'keep_aspect_ratio=":+:yes"')
 VF=$(getv "$OUT" vf_chain)
-assert_contains "1280x720 + aspect: scale"      "scale=1280:720"                   "$VF"
-assert_contains "1280x720 + aspect: force_ar"   "force_original_aspect_ratio=decrease" "$VF"
+assert_contains "1280x720 + aspect: scale"      "scale=trunc(min(1280"                   "$VF"
+assert_contains "1280x720 + aspect: DAR"   "720*dar" "$VF"
 
 OUT=$(run_script 'video_resolution=":+:1280x720"' 'keep_aspect_ratio=":-:yes"')
 VF=$(getv "$OUT" vf_chain)
@@ -81,7 +81,7 @@ assert_contains "1280x720 no aspect: scale"      "scale=1280:720"  "$VF"
 assert_not_contains "1280x720 no aspect: no ar"  "force_original_aspect_ratio"  "$VF"
 
 OUT=$(run_script 'video_resolution=":+:1920x1080"' 'keep_aspect_ratio=":+:yes"')
-assert_contains "1920x1080"  "scale=1920:1080"  "$(getv "$OUT" vf_chain)"
+assert_contains "1920x1080"  "scale=trunc(min(1920"  "$(getv "$OUT" vf_chain)"
 
 OUT=$(run_script 'video_resolution=":-:1280x720"')
 assert_not_contains "resolution - -> нет scale"  "scale="  "$(getv "$OUT" vf_chain)"
@@ -100,7 +100,7 @@ assert_not_contains "speed disabled: нет setpts"  "setpts"  "$(getv "$OUT" vf
 
 suite "Фильтры: atempo каскад (> 2.0)"
 OUT=$(run_script 'playback_speed=":+:4.0"')
-assert_contains "speed 4.0 -> каскад 2x2"  "atempo=2.0,atempo=2.0"  "$(getv "$OUT" af_chain)"
+assert_contains "speed 4.0 -> каскад 2x2"  "atempo=2.0,atempo=2"  "$(getv "$OUT" af_chain)"
 
 OUT=$(run_script 'playback_speed=":+:3.0"')
 AF=$(getv "$OUT" af_chain)
@@ -131,7 +131,7 @@ OUT=$(run_script 'MOCK_FFMPEG_ENCODERS="V..... h264_nvenc"' 'hw_accel=":+:nvidia
 VF=$(getv "$OUT" vf_chain)
 assert_contains "rotation+nvidia → transpose=2"  "transpose=2"  "$VF"
 assert_not_contains "rotation+nvidia → нет transpose_cuda"  "transpose_cuda"  "$VF"
-assert_contains "rotation+nvidia → CPU scale"  "scale=1280:720:force_original_aspect_ratio"  "$VF"
+assert_contains "rotation+nvidia → CPU scale"  "scale=trunc(min(1280"  "$VF"
 assert_not_contains "rotation+nvidia → нет scale_cuda"  "scale_cuda"  "$VF"
 assert_contains "rotation+nvidia → hwdownload в цепочке"  "hwdownload"  "$VF"
 
@@ -195,7 +195,7 @@ suite "Медиа-информация: Audio в метаданных не яв�
 eval "$(sed -n '/^parse_media_info() {/,/^}/p' "$SCRIPT")"
 parse_media_info $'    title: Audio: bogus\n  Duration: 01:02:03.45, bitrate: 1000 kb/s\n    Stream #0:0: Video: h264, Audio: fake\n    Stream #0:1(eng): Audio: aac, 48000 Hz'
 assert_eq "кодек взят из аудиодорожки" "aac" "$MI_ACODEC"
-assert_eq "дробь Duration уже отсекается до ASR" "01:02:03" "$MI_DUR"
+assert_eq "дробная часть Duration сохранена" "01:02:03.45" "$MI_DUR"
 
 suite "Сводка размеров: рост и округление"
 _size_block=$(sed -n '/^if \[ "$total_in_bytes" -gt 0 \]; then/,/^fi/p' "$SCRIPT")

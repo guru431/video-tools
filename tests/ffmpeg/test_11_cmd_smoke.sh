@@ -15,7 +15,7 @@ source "$TESTS_DIR/lib/framework.sh"
 # Проверяем доступность cmd (Git Bash на Windows)
 if ! cmd //c "exit 0" &>/dev/null; then
     suite "CMD smoke-тест"
-    skip "Все CMD smoke-тесты" "cmd.exe не доступен"
+    skip_required "Все CMD smoke-тесты" "cmd.exe не доступен"
     summary
     exit 0
 fi
@@ -38,7 +38,7 @@ printf 'fake video data' > "$TMP_DIR/src/50% off.mp4"
 WIN_BIN_FOR_PS=$(cygpath -w "$TMP_DIR/bin")
 powershell -NoProfile -Command "Add-Type -TypeDefinition 'public class M{public static int Main(string[] a){System.Console.Error.WriteLine(\"    title: Audio: not_a_stream\");System.Console.Error.WriteLine(\"  Duration: 00:00:10.00, start: 0.000000, bitrate: 1000 kb/s\");System.Console.Error.WriteLine(\"    Stream #0:1(und): Audio: aac (LC), 48000 Hz, stereo, fltp, 128 kb/s\");System.Console.Error.WriteLine(\"    Stream #0:2(eng): Audio: mp3, 48000 Hz, stereo, fltp, 128 kb/s\");System.Console.WriteLine(\"ffmpeg version 6.0-mock\");return 0;}}' -OutputAssembly '$WIN_BIN_FOR_PS\\ffmpeg.exe' -OutputType ConsoleApplication" >/dev/null 2>&1
 if [ ! -f "$TMP_DIR/bin/ffmpeg.exe" ]; then
-    skip "Все CMD smoke-тесты" "не удалось собрать мок ffmpeg.exe (Add-Type)"
+    skip_required "Все CMD smoke-тесты" "не удалось собрать мок ffmpeg.exe (Add-Type)"
     rm -rf "$TMP_DIR"
     summary
     exit 0
@@ -122,8 +122,8 @@ assert_contains "DRY-RUN команда содержит входной sample.m
 assert_contains "DRY-RUN сохраняет литеральный % в имени файла" "50% off.mp4" "$output"
 assert_not_contains "имя с % не искажено (нет '50 off.mp4')" "50 off.mp4" "$output"
 assert_contains "DRY-RUN команда содержит -c:v libx264" "-c:v libx264" "$output"
-assert_contains "keep_aspect: CPU scale+pad с force_divisible_by=2" "scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1280:720" "$output"
-assert_contains "итоговая сводка напечатана" "Обработано:" "$output"
+assert_contains "keep_aspect: CPU scale+pad с force_divisible_by=2" "scale=trunc(min(1280\,720*dar)/2)*2:trunc(min(720\,1280/dar)/2)*2,setsar=1,pad=1280:720" "$output"
+assert_contains "итоговая сводка напечатана" "Опубликовано результатов:" "$output"
 
 # D7. dry_run только печатает команды: корень destination создавался до и вне
 # проверки dry_run, и холостой прогон оставлял каталог назначения на диске.

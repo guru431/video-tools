@@ -14,7 +14,7 @@ source "$TESTS_DIR/lib/framework.sh"
 # Проверяем доступность cmd (Git Bash на Windows)
 if ! cmd //c "exit 0" &>/dev/null; then
     suite "CMD тесты"
-    skip "Все CMD тесты" "cmd.exe не доступен"
+    skip_required "Все CMD тесты" "cmd.exe не доступен"
     summary
     exit 0
 fi
@@ -253,7 +253,7 @@ assert_contains "atempo 3.0 → atempo=2.0"        "atempo=2.0"  "$result"
 assert_contains "atempo 3.0 → остаток atempo=1.5" "atempo=1.5"  "$result"
 
 result=$(atempo_cmd "4.0")
-assert_contains "atempo 4.0 → каскад 2x2"  "atempo=2.0,atempo=2.0"  "$result"
+assert_contains "atempo 4.0 → каскад 2x2"  "atempo=2.0,atempo=2"  "$result"
 
 result=$(atempo_cmd "0.25")
 assert_contains "atempo 0.25 → каскад 0.5x0.5"  "atempo=0.5,atempo=0.5"  "$result"
@@ -501,7 +501,7 @@ assert_not_contains "CMD AMF: нет одиночного -qp mapping"  '_amf" s
 assert_contains "CMD: WARN о взаимоисключающих режимах" "взаимоисключающих режимов" "$src_cmd"
 # F1: удаление под guard'ом dry_run — extract при overwrite перезаписывает, но dry_run
 # только печатает команду и не трогает существующий выход.
-assert_contains "CMD: extract уважает overwrite_existing" 'if exist "!out_audio!" if "%overwrite_existing%"=="yes" if not "%dry_run%"=="yes" del' "$src_cmd"
+assert_contains "CMD: extract уважает overwrite_existing" 'if exist "!out_audio!" if not "%overwrite_existing%"=="yes" (' "$src_cmd"
 # F-collision (#6): skip файлов внутри каталога назначения
 assert_contains "CMD: dest-inside-source флаг" 'set "dest_inside_source=1"' "$src_cmd"
 

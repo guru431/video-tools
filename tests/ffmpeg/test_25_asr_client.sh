@@ -241,7 +241,7 @@ unset MOCK_CURL_CODE_SEQ_FILE
 
 export MOCK_CURL_ROUTES="POST /speech/transcriptions${TAB}200${TAB}<html>gateway</html>"
 asr_transcribe_part "part_000.flac" "resp_000.json"
-assert_eq "200 без segments — файл провален" "file|сервер ответил 200, но без поля segments" "$ASR_OUTCOME|$ASR_REASON"
+assert_eq "200 без segments — файл провален" "file|в ответе сервера нет массива segments" "$ASR_OUTCOME|$ASR_REASON"
 export MOCK_CURL_ROUTES="POST /speech/transcriptions${TAB}400${TAB}{\"detail\":\"ffprobe не прочитал аудио\"}"
 asr_transcribe_part "part_000.flac" "resp_000.json"
 assert_eq "400 — файл, detail дословно" "file|HTTP 400: ffprobe не прочитал аудио" "$ASR_OUTCOME|$ASR_REASON"

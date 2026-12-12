@@ -108,6 +108,13 @@ remote_container() {
 # тоже верно и опаснее: поле, которое мы не отправили, примет умолчание службы,
 # и результат тихо разойдётся с локальным. Поэтому каждое включённое (+) поле
 # config.ini обязано оказаться здесь.
+remote_decimal() {
+	local n="$1"
+	n="${n#"${n%%[!0]*}"}"
+	case "$n" in ""|.*) n="0$n" ;; esac
+	printf '%s' "$n"
+}
+
 remote_op_for_config() {
 	local start_sec="${1:-0}" length_sec="${2:-0}" sub_found="${3:-0}"
 	local op="transcode" p=""
@@ -119,10 +126,10 @@ remote_op_for_config() {
 	# quality и bitrate вместе служба отвергает 400. Локальный скрипт при
 	# включённом quality игнорирует битрейт — повторяем это правило здесь.
 	if [ "$video_quality_status" = "+" ]; then
-		p="$p,\"quality\":$video_quality_value"
+		p="$p,\"quality\":$(remote_decimal "$video_quality_value")"
 	elif [ "$video_bitrate_status" = "+" ]; then
 		# config.ini задаёт кбит/с, служба принимает бит/с.
-		p="$p,\"bitrate\":$((video_bitrate_value * 1000)),\"bitrate_cap_source\":true"
+		p="$p,\"bitrate\":$((10#$(remote_decimal "$video_bitrate_value") * 1000)),\"bitrate_cap_source\":true"
 	fi
 
 	[ "$video_resolution_status" = "+" ] && p="$p,\"resolution\":\"$video_resolution_value\""
@@ -134,7 +141,7 @@ remote_op_for_config() {
 	else
 		p="$p,\"keep_aspect\":false"
 	fi
-	[ "$video_number_frames_status" = "+" ] && p="$p,\"fps\":$video_number_frames_value"
+	[ "$video_number_frames_status" = "+" ] && p="$p,\"fps\":$(remote_decimal "$video_number_frames_value")"
 	# rotate служба принимает числом (1 или 2) либо строкой "off": допустимые
 	# значения у неё — ("off", 1, 2), и "2" В КАВЫЧКАХ в этот список не входит.
 	# Отказ приходил 400-м и ПОСЛЕ полной загрузки файла — то есть цена ошибки
@@ -148,7 +155,7 @@ remote_op_for_config() {
 	# speed=1.0 не отправляем: это умолчание службы, и лишнее поле только
 	# расширяет площадь расхождения при сверке холостых прогонов.
 	if [ "$playback_speed_status" = "+" ] && [ "$playback_speed_value" != "1.0" ]; then
-		p="$p,\"speed\":$playback_speed_value"
+		p="$p,\"speed\":$(remote_decimal "$playback_speed_value")"
 	fi
 
 	# Поле subtitles уезжает только когда sidecar РЕАЛЬНО найден. Раньше оно шло по
@@ -170,7 +177,7 @@ remote_op_for_config() {
 	# Значение — после отображения локального пути (remote_container).
 	remote_container
 	p="$p,\"container\":\"$REMOTE_CONTAINER\""
-	p="$p,\"threads\":${threads:-4}"
+	p="$p,\"threads\":$(remote_decimal "${threads:-4}")"
 
 	[ "$gpu_preset_status" = "+" ] && p="$p,\"preset\":\"$gpu_preset_value\""
 	[ "$gpu_tune_status" = "+" ]   && p="$p,\"tune\":\"$gpu_tune_value\""
@@ -185,9 +192,9 @@ remote_op_for_config() {
 		a="\"codec\":\"${audio_codec_value}\""
 		# audio.bitrate служба принимает в КБИТ/С (целое 8–640, подставляет `-b:a Nk`),
 		# а video.bitrate выше — в бит/с. Асимметрия намеренная: ×1000 здесь не нужен.
-		[ "$audio_bitrate_status" = "+" ]         && a="$a,\"bitrate\":$audio_bitrate_value"
-		[ "$audio_number_channels_status" = "+" ] && a="$a,\"channels\":$audio_number_channels_value"
-		[ "$audio_sampling_rate_status" = "+" ]   && a="$a,\"rate\":$audio_sampling_rate_value"
+		[ "$audio_bitrate_status" = "+" ]         && a="$a,\"bitrate\":$(remote_decimal "$audio_bitrate_value")"
+		[ "$audio_number_channels_status" = "+" ] && a="$a,\"channels\":$(remote_decimal "$audio_number_channels_value")"
+		[ "$audio_sampling_rate_status" = "+" ]   && a="$a,\"rate\":$(remote_decimal "$audio_sampling_rate_value")"
 		[ "$audio_normalize_status" = "+" ]       && a="$a,\"normalize\":\"$audio_normalize_value\""
 	else
 		a="\"codec\":\"copy\""
@@ -232,22 +239,85 @@ remote_op_for_config() {
 # зовётся на каждом ответе службы, и прежние конвейеры стоили около восьми
 # процессов на поле (в Git Bash процесс — 30–250 мс). Выражения те же, что были у
 # sed: строковое значение в кавычках, иначе — бескавычечное до разделителя.
+# Проверяет объект JSON и читает одно поле верхнего уровня.
 remote_json_field() {
-	local json="$1" key="$2" tail
-	local re_str='^[[:space:]]*:[[:space:]]*"([^"]*)"'
-	local re_bare='^[[:space:]]*:[[:space:]]*([^",}[:space:]]+)'
-	# Переводы строк схлопываем: pretty-printed JSON от службы иначе не разбирается
-	# (ключ и значение оказываются на разных строках).
-	json="${json//$'\n'/ }"
-	case "$json" in *"\"${key}\""*) ;; *) return 0 ;; esac
-	tail="${json#*\"${key}\"}"
-	if [[ $tail =~ $re_str ]] && [ -n "${BASH_REMATCH[1]}" ]; then
-		printf '%s' "${BASH_REMATCH[1]}"
-		return 0
-	fi
-	[[ $tail =~ $re_bare ]] && printf '%s' "${BASH_REMATCH[1]}"
-	return 0
+	local json="$1" key="$2" mode="${3:-value}"
+	printf '%s\n' "$json" | LC_ALL=C awk -v key="$key" -v mode="$mode" '
+	function ws() { sub(/^[ \t\r\n]+/, "", rest) }
+	function take(ch) {
+		ws()
+		if (substr(rest, 1, 1) != ch) return 0
+		rest = substr(rest, 2)
+		return 1
+	}
+	function string_token() {
+		if (!match(rest, /^"([^"\\[:cntrl:]]|\\(["\\\/bfnrt]|u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]))*"/)) exit 1
+		token = substr(rest, 2, RLENGTH - 2)
+		rest = substr(rest, RLENGTH + 1)
+	}
+	function value(depth, capture,   ch, name, item) {
+		if (depth > 100) exit 1
+		ws()
+		ch = substr(rest, 1, 1)
+		if (ch == "{") {
+			take("{")
+			if (!take("}")) {
+				do {
+					ws()
+					string_token()
+					name = token
+					if (!take(":")) exit 1
+					ws()
+					item = length(rest)
+					value(depth + 1, depth == 0 && key == name && mode == "elements")
+					if (depth == 0 && name == key) {
+						selected = token; selected_type = kind
+						raw = substr(original, length(original) - item + 1, item - length(rest))
+					}
+				} while (take(","))
+				if (!take("}")) exit 1
+			}
+			kind = "object"
+		} else if (ch == "[") {
+			take("[")
+			if (!take("]")) {
+				do {
+					ws()
+					item = length(rest)
+					value(depth + 1, 0)
+					if (capture) entries = entries substr(original, length(original) - item + 1, item - length(rest)) "\n"
+				} while (take(","))
+				if (!take("]")) exit 1
+			}
+			kind = "array"
+		} else if (ch == "\"") {
+			string_token()
+			kind = "string"
+			return
+		} else {
+			if (!match(rest, /^(null|true|false|-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?)/)) exit 1
+			token = substr(rest, 1, RLENGTH)
+			rest = substr(rest, RLENGTH + 1)
+			kind = token == "null" ? "null" : "scalar"
+			return
+		}
+		token = ""
+	}
+	{ rest = rest $0 "\n" }
+	END {
+		ws()
+		if (substr(rest, 1, 1) != "{") exit 1
+		original = rest
+		value(0, 0)
+		ws()
+		if (rest != "") exit 1
+		if (mode == "type" && selected_type != "") print selected_type
+		if (mode == "value" && selected_type != "null" && selected != "") print selected
+		if (mode == "raw" && selected_type != "") print raw
+		if (mode == "elements" && selected_type == "array") printf "%s", entries
+	}'
 }
+
 
 # --- HTTP ---
 # Бинарь берём из CURL_BIN, чтобы тест подменил его моком. Тот же приём, что
@@ -412,7 +482,8 @@ remote_resolve_api_key() {
 	}
 	# Только первая строка и без переводов: менеджеры паролей печатают '\n'.
 	out="$(printf '%s' "$out" | head -1)"
-	out="$(remote_normalize_endpoint "$out")"   # тот же trim пробелов
+	out="${out#"${out%%[![:space:]]*}"}"
+	out="${out%"${out##*[![:space:]]}"}"
 	if [ -z "$out" ]; then
 		echo "[ОШИБКА] [remote] api_key_command ничего не напечатала — ключ не получен." >&2
 		return 1
@@ -562,12 +633,15 @@ remote_validate_config() {
 		abort|local) ;;
 		*) echo "[ОШИБКА] [remote] on_failure принимает abort или local (получено: '${remote_on_failure}')." >&2; ok=1 ;;
 	esac
-	if [ "$video_resolution_status" = "+" ]; then
-		case "$video_resolution_value" in
-			*[!0-9x]*|x*|*x) echo "[ОШИБКА] [video] resolution ожидается в виде ШИРИНАxВЫСОТА без пробелов (получено: '${video_resolution_value}')." >&2; ok=1 ;;
-			*x*) ;;
-			*) echo "[ОШИБКА] [video] resolution ожидается в виде ШИРИНАxВЫСОТА (получено: '${video_resolution_value}')." >&2; ok=1 ;;
-		esac
+	local resolution_re='^[0-9]+x[0-9]+$'
+	if [ "$video_resolution_status" = "+" ] && ! [[ $video_resolution_value =~ $resolution_re ]]; then
+		echo "[ОШИБКА] [video] resolution ожидается в виде ШИРИНАxВЫСОТА." >&2; ok=1
+	fi
+	if [ "$audio_codec_status" != "+" ] && { [ "$audio_bitrate_status" = "+" ] ||
+	   [ "$audio_number_channels_status" = "+" ] || [ "$audio_sampling_rate_status" = "+" ] ||
+	   { [ "$audio_normalize_status" = "+" ] && [ "$audio_normalize_value" != "none" ]; }; }; then
+		echo "[ОШИБКА] Для изменения параметров звука на удалённой службе включите [audio] codec." >&2
+		ok=1
 	fi
 	if [ "$video_bitrate_status" = "+" ]; then
 		case "$video_bitrate_value" in
@@ -645,11 +719,16 @@ remote_preflight() {
 			echo "[ОШИБКА] 404 на /capabilities обычно означает адрес без версии API: проверьте, что [remote] endpoint оканчивается на /v1." >&2
 		return 1
 	fi
-	REMOTE_CAPS_ARGS_VERSION="$(remote_json_field "$caps" args_version)"
+	if ! REMOTE_CAPS_ARGS_VERSION="$(remote_json_field "$caps" args_version)"; then
+		echo "[ОШИБКА] Служба вернула некорректный JSON на /capabilities." >&2
+		return 1
+	fi
 	REMOTE_CAPS_ENCODERS="$(remote_caps_encoders "$caps")"
-	REMOTE_CHUNK_SIZE="$(remote_json_field "$caps" chunk_size)"
+	local limits
+	limits="$(remote_json_field "$caps" limits raw)"
+	REMOTE_CHUNK_SIZE="$(remote_json_field "$limits" chunk_size || remote_json_field "$caps" chunk_size)"
 	[ -n "$REMOTE_CHUNK_SIZE" ] || REMOTE_CHUNK_SIZE=$((32 * 1024 * 1024))
-	REMOTE_CAPS_WAIT_MAX="$(remote_json_field "$caps" wait_timeout_max_s)"
+	REMOTE_CAPS_WAIT_MAX="$(remote_json_field "$limits" wait_timeout_max_s || remote_json_field "$caps" wait_timeout_max_s)"
 	REMOTE_CAPS_CONTAINERS="$(remote_caps_containers "$caps")"
 	# Энкодер — здесь, а не на каждом файле. Контракт preflight именно такой:
 	# «отказать на сотом файле из двухсот дороже, чем на нулевом». Раньше список
@@ -1032,8 +1111,13 @@ remote_upload() {
 	done
 
 	local sha; sha="$(remote_sha256 "$file")" || return 1
-	remote_http POST "/uploads/$uid/complete" \
+	REMOTE_MAX_TIME="${REMOTE_COMPLETE_MAX_TIME:-1800}" remote_http POST "/uploads/$uid/complete" \
 		"{\"size\":$size,\"sha256\":\"$sha\"}"
+	if [ "$REMOTE_HTTP_CODE" != "200" ] && { remote_retryable_code "$REMOTE_HTTP_CODE" || [ "$REMOTE_HTTP_CODE" = 409 ]; }; then
+		local complete_code="$REMOTE_HTTP_CODE"
+		remote_http GET "/uploads/$uid/probe"
+		[ "$REMOTE_HTTP_CODE" = 200 ] || REMOTE_HTTP_CODE="$complete_code"
+	fi
 	if [ "$REMOTE_HTTP_CODE" != "200" ]; then
 		echo "[ОШИБКА] Служба не подтвердила загрузку: HTTP $REMOTE_HTTP_CODE." >&2
 		# Sidecar здесь ОБЯЗАН исчезнуть. Он хранит upload_id, и при следующем запуске
@@ -1041,7 +1125,7 @@ remote_upload() {
 		# received == size, куски не слались, complete снова возвращал 409 sha mismatch —
 		# файл попадал в тупик до ручного удаления sidecar'а. Спека (§11) обещает
 		# повтор «с нуля», и без очистки он не происходил НИКОГДА.
-		remote_upload_sidecar_clear
+		if ! remote_retryable_code "$REMOTE_HTTP_CODE"; then remote_upload_sidecar_clear; fi
 		return 1
 	fi
 	# Длительность службе уже известна: файл она приняла и разобрала. Локальный
@@ -1420,24 +1504,37 @@ remote_fetch() {
 	# и посреди тела) — обрыв. Без него служба, принявшая соединение и замолчавшая,
 	# вешала клиента навсегда; .ps1 стережёт то же самое: Timeout = 600 с до заголовков
 	# и ReadWriteTimeout = 600 с на застой тела.
-	code="$(remote_curl_auth | "$curl_bin" --config - -sS -X GET \
+	local tries="${REMOTE_HTTP_RETRIES:-4}" try=1 pause
+	case "$tries" in ''|*[!0-9]*) tries=4 ;; esac
+	[ "$tries" -gt 0 ] 2>/dev/null || tries=4
+	remote_retry_delay; pause="$REMOTE_RETRY_DELAY"
+	while :; do
+		rm -f -- "$dst"
+		code="$(remote_curl_auth | "$curl_bin" --config - -sS -X GET \
 		--connect-timeout "${REMOTE_CONNECT_TIMEOUT:-10}" \
 		--speed-limit 1 --speed-time 600 \
 		-o "$dst" -w '%{http_code}' \
-		"${remote_endpoint}/jobs/${jid}/result" 2>"$err")" || {
-		why="$(head -3 "$err" | tr '\n' ' ')"
-		remote_tmp_rm "$err"
-		printf "\n"
-		echo "[ОШИБКА] Обрыв связи при скачивании результата.${why:+ $why}" >&2
-		rm -f "$dst"; return 1
-	}
+		"${remote_endpoint}/jobs/${jid}/result" 2>"$err")" || code=000
+		[ "$code" = 200 ] && break
+		if [ "$try" -ge "$tries" ] || ! remote_retryable_code "$code"; then
+			why="$(head -3 "$err" | tr '\n' ' ')"
+			remote_tmp_rm "$err"
+			printf '\n'
+			if [ "$code" = 000 ]; then
+				echo "[ОШИБКА] Обрыв связи при скачивании результата.${why:+ $why}" >&2
+			else
+				echo "[ОШИБКА] Результат недоступен: HTTP $code.${why:+ $why}" >&2
+			fi
+			rm -f -- "$dst"
+			return 1
+		fi
+		[ "$pause" -le 60 ] || pause=60
+		sleep "$pause"
+		pause=$((pause * 2))
+		try=$((try + 1))
+	done
 	remote_tmp_rm "$err"
 	REMOTE_HTTP_CODE="$code"
-	if [ "$code" != "200" ]; then
-		printf "\n"
-		echo "[ОШИБКА] Результат недоступен: HTTP $code." >&2
-		rm -f "$dst"; return 1
-	fi
 	show_progress_bar 100 "$label" "скачивание"; printf "\n"
 
 	# Если служба назвала sha256/размер результата — сверяем ИХ, а не декодируем

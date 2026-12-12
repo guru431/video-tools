@@ -230,6 +230,7 @@ if (-not [System.IO.Path]::IsPathRooted($_cfg_destination)) { $_cfg_destination 
 $_cfg_audio_only         = Read-Config "audio_only"         "options" "no"
 $_cfg_merge_files        = Read-Config "merge_files"        "options" "no"
 $_cfg_create_frame       = Read-Config "create_frame"       "options" "no"
+$_cfg_contact_sheet      = Read-Config "contact_sheet"      "options" "0"
 $_cfg_copy_codecs        = Read-Config "copy_codecs"        "options" "no"
 $_cfg_extract_audio_copy = Read-Config "extract_audio_copy" "options" "no"
 $_cfg_overwrite_existing = Read-Config "overwrite_existing" "options" "no"
@@ -295,6 +296,7 @@ $_cfg_asr_pin     = Read-Config "pinned_pubkey" "asr" ""
 $_cfg_asr_lang    = Read-Config "language" "asr" "ru"
 $_cfg_asr_diarize = Read-Config "diarize" "asr" "yes"
 $_cfg_asr_spk     = Read-Config "num_speakers" "asr" ""
+$_cfg_asr_track   = Read-Config "audio_track" "asr" "1"
 $_cfg_formats      = Read-Config "format_files_in"    "other" "3gp,avi,flv,mp4,mpg,mpeg,wmv,mov,asf,mkv,m4v,webm,mts,vob,m4b,mp3,wma,ogg,m4a,aac"
 $_cfg_sub_style    = Read-Config "subtitles_style"    "other" "FontName=Arial,FontSize=24,PrimaryColour=&HFFFFFF&"
 $_cfg_dry_run      = Read-Config "dry_run"            "other" "no"
@@ -390,7 +392,7 @@ $btnCheckFfmpeg.Add_Click({
         $req.UserAgent = "ffmpeg-gui/1.0"
         $req.Proxy     = [System.Net.WebRequest]::GetSystemWebProxy()
         $req.Proxy.Credentials = [System.Net.CredentialCache]::DefaultCredentials
-        $req.UseDefaultCredentials = $true
+        $req.UseDefaultCredentials = $false
         $resp = $req.GetResponse()
         $rdr  = New-Object System.IO.StreamReader($resp.GetResponseStream())
         $latestVer = $rdr.ReadToEnd().Trim()
@@ -515,7 +517,7 @@ $checkCreateFrames = [System.Windows.Forms.CheckBox]::new()
 $checkCreateFrames.Location = [System.Drawing.Point]::new(388, 18)
 $checkCreateFrames.Size = [System.Drawing.Size]::new(185, 20)
 $checkCreateFrames.Text = "Разбить видео на кадры"
-$checkCreateFrames.Checked = ($_cfg_create_frame -eq "yes")
+$checkCreateFrames.Checked = ($_cfg_create_frame -eq "yes" -or $_cfg_contact_sheet -ne "0")
 $_go.Add($checkCreateFrames)
 
 # Row 2: CopyCodecs | Multithreads + textThreads
@@ -1611,6 +1613,14 @@ $buttonDoctor.Add_Click({
     $src = $textInputFolder.Text
     $lines += "Источник:   $src$(if (-not (Test-Path -LiteralPath $src)) { '   ← каталога НЕТ' })"
     $lines += "Назначение: $($textOutputFolder.Text)"
+    if ($textOutputFolder.Text) {
+        try {
+            if (-not (Get-Command Get-FFconvStatePath -ErrorAction SilentlyContinue)) {
+                . (Join-Path $script:_appDir 'state_paths.ps1')
+            }
+            $lines += @(Get-FFconvStateReport ([IO.Path]::Combine($script:_appDir, $textOutputFolder.Text)))
+        } catch { $lines += "Хранилище состояния: $_" }
+    }
     [System.Windows.Forms.MessageBox]::Show(($lines -join "`n"), "Проверка окружения",
         [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
 })
@@ -1698,6 +1708,7 @@ $buttonRun.Add_Click({
     $script:audio_only          = if ($checkSaveAudio.Checked)   { "yes" } else { "no" }
     $script:merge_files         = if ($checkMergeFiles.Checked)  { "yes" } else { "no" }
     $script:create_frame        = if ($checkCreateFrames.Checked) { "yes" } else { "no" }
+    $script:contact_sheet       = if ($checkCreateFrames.Checked) { $_cfg_contact_sheet } else { "0" }
     $script:copy_codecs         = if ($checkCopyCodecs.Checked)  { "yes" } else { "no" }
     $_threadsVal = if ($textThreads.Text -match '^[0-9]+$') { $textThreads.Text } else { '4' }
     # Выключенное — со значением поля, как остальные поля и :to_flag в CMD: воркер при
@@ -1833,44 +1844,6 @@ $buttonRun.Add_Click({
         if ($_ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     }
 
-    # ---- F33 (GUI). Точный энкодер проверяем ДО запуска ----
-    # Рантайм-защита в script.ps1 уже откатывается на CPU, но пользователь GUI узнавал
-    # об этом только из лога после старта — то есть выбрав GPU, тихо получал софтверное
-    # кодирование. Резолвинг кандидата обязан повторять логику script.ps1.
-    if ($hwIndex -gt 0 -and -not $chkAsr.Checked) {
-        $_hwSuffix = if ($hwIndex -eq 1) { "_nvenc" } else { "_qsv" }
-        $_hwLabel  = if ($hwIndex -eq 1) { "NVENC" }  else { "QSV" }
-        $_swCodec  = $comboVideoCodec.Text
-        $_cand = switch -Regex ($_swCodec) {
-            '^libx264$'   { "h264$_hwSuffix"; break }
-            '^libx265$'   { "hevc$_hwSuffix"; break }
-            '^libsvtav1$' { "av1$_hwSuffix";  break }
-            ([regex]::Escape($_hwSuffix) + '$') { $_swCodec; break }
-            default       { "" }
-        }
-        $_probeWarn = $null
-        if (-not $_cand) {
-            $_probeWarn = "У кодека $_swCodec нет $_hwLabel-варианта."
-        } else {
-            try {
-                $_encList = & $script:ffmpeg -encoders 2>&1 | Out-String
-                # Якорение по границам столбца — как в script.ps1: подстрочный match
-                # поймал бы av1_nvenc в строке про av1_nvenc_hypothetical.
-                if ($_encList -notmatch "(?m)^\s*[A-Z.]+\s+$([regex]::Escape($_cand))(\s|$)") {
-                    $_probeWarn = "Энкодер $_cand отсутствует в этой сборке ffmpeg."
-                }
-            } catch {
-                $_probeWarn = "Не удалось опросить ffmpeg -encoders: $($_.Exception.Message)"
-            }
-        }
-        if ($_probeWarn) {
-            $_ans = [System.Windows.Forms.MessageBox]::Show(
-                "$_probeWarn`n`nБудет использовано программное (CPU) кодирование — заметно медленнее.`n`nПродолжить?",
-                "Аппаратное ускорение недоступно", "YesNo", "Warning")
-            if ($_ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-        }
-    }
-
     # ---- Подготовка прогресса ----
     # progressFile создаётся сразу (worker читает); cancelFile — только путь
     # (Guid: имя уникально без необходимости создавать-и-удалять).
@@ -1929,11 +1902,12 @@ $buttonRun.Add_Click({
     $script:asr_language        = [string]$cmbAsrLang.SelectedItem
     $script:asr_diarize         = if ($chkAsrDiarize.Checked) { "yes" } else { "no" }
     $script:asr_num_speakers    = $txtAsrSpeakers.Text.Trim()
+    $script:asr_audio_track     = $_cfg_asr_track
 
     # Собираем все переменные для передачи в runspace
     $varsToPass = @{}
     foreach ($varName in @(
-        'folder_sources','folder_destination','audio_only','merge_files','create_frame',
+        'folder_sources','folder_destination','audio_only','merge_files','create_frame','contact_sheet',
         'copy_codecs','multithreads','parallel_files','extract_audio_copy','overwrite_existing',
         'audio_codec','audio_number_channels','audio_bitrate','audio_sampling_rate','audio_normalize',
         'video_codec','video_resolution','video_bitrate','video_number_frames','video_rotation',
@@ -1945,7 +1919,7 @@ $buttonRun.Add_Click({
         'dry_run','enable_log','log_file',
         'remote_enabled','remote_endpoint','remote_api_key','remote_api_key_command',
         'remote_prefer','remote_wait_timeout','remote_stall_timeout','remote_on_failure',
-        'asr_enabled','asr_endpoint','asr_api_key','asr_api_key_command','asr_pinned_pubkey','asr_language','asr_diarize','asr_num_speakers'
+        'asr_enabled','asr_endpoint','asr_api_key','asr_api_key_command','asr_pinned_pubkey','asr_language','asr_diarize','asr_num_speakers','asr_audio_track'
     )) {
         $v = Get-Variable -Name $varName -Scope Script -ErrorAction SilentlyContinue
         $varsToPass[$varName] = if ($v) { $v.Value } else { $null }
@@ -2018,10 +1992,12 @@ $buttonRun.Add_Click({
                 $json = [System.IO.File]::ReadAllText($global:_guiProgress) | ConvertFrom-Json
                 if ($json) {
                     $state = $json.state
-                    $progressBarFile.Value  = 100
-                    $progressBarTotal.Value = 100
+                    $progressBarFile.Value  = [Math]::Max(0, [Math]::Min(100, [int]$json.filePercent))
+                    $progressBarTotal.Value = [Math]::Max(0, [Math]::Min(100, [int]$json.totalPercent))
                     $labelProgressTotal.Text = "Файлов: $($json.fileNum) / $($json.totalFiles)"
                     $labelProgressSummary.Text = "OK: $($json.ok)   Ошибки: $($json.fail)   Пропущено: $($json.skip)"
+                    if ($json.localFallback -gt 0) { $labelProgressSummary.Text += "   Локально после сбоя службы: $($json.localFallback)" }
+                    $fallbackCount = [int]$json.localFallback
                     # message — причина ОТКАЗА, и только при отказе она ошибка: при
                     # state=success любое информационное сообщение воркера иначе
                     # превращало успешный батч в «Ошибку» с MessageBox. Fail-closed
@@ -2035,8 +2011,10 @@ $buttonRun.Add_Click({
             # не оставляет state — молчание не имеет права читаться как «Готово».
             if ($state -eq "cancelled") {
                 $labelProgressFile.Text = "Отменено"
+            } elseif ($state -eq "empty") {
+                $labelProgressFile.Text = "Входных файлов нет"
             } elseif ($state -eq "success" -and $errParts.Count -eq 0) {
-                $labelProgressFile.Text = "Готово"
+                $labelProgressFile.Text = if ($fallbackCount -gt 0) { "Готово с локальной обработкой" } else { "Готово" }
             } else {
                 $labelProgressFile.Text = "Ошибка"
                 if ($errParts.Count -eq 0) { $errParts += "Скрипт завершился без отчёта о результате (state='$state')" }

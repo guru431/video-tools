@@ -75,7 +75,7 @@ assert_eq "сырой ответ сохранён" "$BASIC" "$(cat "$OUT/sub/В�
 _ff="$(cat "$WORK/ff.log" 2>/dev/null)"
 assert_contains "звук — FLAC 16 кГц моно" "-map 0:a:0 -vn -ac 1 -ar 16000 -c:a flac" "$_ff"
 assert_not_contains "целиком — без -ss" "-ss" "$_ff"
-assert_contains "сводка" "Обработано:  1" "$RUN_OUT"
+assert_contains "сводка" "Опубликовано результатов:  1" "$RUN_OUT"
 assert_not_contains "ключ не печатается" "int-secret-key" "$RUN_OUT"
 assert_empty "временных файлов в назначении нет" "$(find "$OUT" -name '.ffconv-partial-*')"
 # Мок пишет часть в 18 байт: отправка на 1 Мбит/с — секунда сверх 1800 + 300.
@@ -161,7 +161,7 @@ ROUTES="GET /speech/limits${TAB}401${TAB}{\"detail\":\"bad key\"}"
 run_asr
 assert_eq "код 1" "1" "$RUN_RC"
 assert_contains "причина" "ключ не принят (HTTP 401)" "$RUN_OUT"
-assert_not_contains "файлы не трогались" "Обработано:" "$RUN_OUT"
+assert_not_contains "файлы не трогались" "Опубликовано результатов:" "$RUN_OUT"
 reset_dirs; ok_routes; : > "$IN/a.mp4"
 run_asr 'asr_language="de"'
 assert_eq "чужой язык — код 1" "1" "$RUN_RC"

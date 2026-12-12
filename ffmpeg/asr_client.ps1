@@ -120,7 +120,8 @@ function Get-AsrFfArgs {
 		$a += @('-ss', [string]$Offset)
 		if ($Length) { $a += @('-t', $Length) }
 	}
-	$a += @('-i', $In, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'flac', $Out)
+	$track = if ($asr_audio_track) { [int]$asr_audio_track } else { 1 }
+	$a += @('-i', $In, '-map', "0:a:$($track - 1)", '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'flac', $Out)
 	return $a
 }
 
@@ -140,6 +141,9 @@ function Get-AsrClean {
 
 function Test-AsrConfigValues {
 	$errors = @()
+	if ($asr_audio_track -and $asr_audio_track -cnotmatch '^[1-9][0-9]{0,3}\z') {
+		$errors += '[asr] audio_track: укажите номер дорожки от 1 до 9999.'
+	}
 	$eps = @(Format-AsrEndpoints $asr_endpoint)
 	if ($eps.Count -eq 0) { $errors += '[asr] endpoint пуст: задайте адрес сервера распознавания (или ${ASR_URL}).' }
 	foreach ($e in $eps) { if ($e -cnotmatch '^https?://.') { $errors += "[asr] endpoint: '$e' — адрес должен начинаться с http:// или https://." } }
@@ -415,7 +419,13 @@ function Invoke-AsrTranscribePart {
 	$o = Get-AsrOutcome $r.Rc $r.Code $detail $r.Err
 	if ($o.Outcome -eq 'ok') {
 		$txt = if (Test-Path -LiteralPath $respPath) { [System.IO.File]::ReadAllText($respPath, [System.Text.Encoding]::UTF8) } else { '' }
-		if (-not $txt.Contains('"segments"')) { $o = [pscustomobject]@{ Outcome = 'file'; Reason = 'сервер ответил 200, но без поля segments' } }
+		$json = $null
+		if ($txt -match '^\s*\{') {
+			try { $json = ConvertFrom-Json -InputObject $txt -ErrorAction Stop } catch {}
+		}
+		if ($json -isnot [pscustomobject] -or $json.segments -isnot [Array]) {
+			$o = [pscustomobject]@{ Outcome = 'file'; Reason = 'в ответе сервера нет массива segments' }
+		}
 	}
 	return $o
 }
@@ -438,6 +448,42 @@ function Write-AsrJson {
 
 # Правила шапки и реплик — спека §9.2; обязаны совпадать с awk в asr_client.sh
 # байт в байт (общие фикстуры tests/fixtures/asr, test_25/26/27).
+function Restore-AsrTranscript {
+	param([string]$Path)
+	$inputFile = Get-Item -LiteralPath $Path -ErrorAction Stop
+	if ($inputFile.PSIsContainer -or $inputFile.Name -notlike '*.asr.json') { throw 'Ожидается файл .asr.json' }
+	$name = $inputFile.Name.Substring(0, $inputFile.Name.Length - '.asr.json'.Length)
+	$output = Join-Path $inputFile.DirectoryName "$name.txt"
+	if (Test-Path -LiteralPath $output) { throw "Файл уже существует: $output" }
+	$workPath = Join-Path $inputFile.DirectoryName ('.asr-restore-' + [Guid]::NewGuid().ToString('N'))
+	$null = [IO.Directory]::CreateDirectory($workPath)
+	try {
+		$source = ConvertFrom-Json -InputObject (Read-AsrJsonText $inputFile.FullName) -ErrorAction Stop
+		$partLen = 0
+		$parts = @()
+		if ($source.chunks -is [array] -and $source.chunks.Count -gt 0) {
+			foreach ($chunk in $source.chunks) {
+				if ($chunk.response.segments -isnot [array] -or [string]$chunk.offset_seconds -cnotmatch '^[0-9]+\z') {
+					throw 'Некорректная часть ASR'
+				}
+				$temp = Join-Path $workPath "$($parts.Count).json"
+				[IO.File]::WriteAllText($temp, (ConvertTo-Json -InputObject $chunk.response -Depth 100))
+				$parts += [pscustomobject]@{ File = $temp; Offset = [int64]$chunk.offset_seconds }
+			}
+			if ($parts.Count -gt 1) { $partLen = $parts[1].Offset }
+		} elseif ($source.segments -is [array]) {
+			$parts = @([pscustomobject]@{ File = $inputFile.FullName; Offset = 0 })
+		} else { throw 'Нет массива segments или chunks' }
+		$temp = Join-Path $workPath 'result.txt'
+		$date = if ($env:FFCONV_ASR_NOW) { $env:FFCONV_ASR_NOW } else { Get-Date -Format 'yyyy-MM-dd HH:mm' }
+		$null = Write-AsrTranscript $name $date $partLen $temp $parts
+		[IO.File]::Move($temp, $output)
+		Write-Host "Восстановлено: $output"
+	} finally {
+		Remove-Item -LiteralPath $workPath -Recurse -Force -ErrorAction SilentlyContinue
+	}
+}
+
 function Write-AsrTranscript {
 	param([string]$Src, [string]$Date, [int64]$PartLen, [string]$Out, [object[]]$Parts)
 	$np = $Parts.Count
@@ -583,14 +629,22 @@ function Invoke-AsrFile {
 		return
 	}
 	$script:AsrClaimed[$claim] = $true
-	if ($overwrite_existing -ne 'yes' -and (Test-Path -LiteralPath $outTxt)) {
+	if ((Test-Path -LiteralPath $outTxt -PathType Container) -or (Test-Path -LiteralPath $outJson -PathType Container)) {
+		Write-AsrFileFail $name 'путь результата ASR занят каталогом'
+		return
+	}
+	if ($overwrite_existing -ne 'yes' -and (Test-Path -LiteralPath $outTxt -PathType Leaf) -and (Test-Path -LiteralPath $outJson -PathType Leaf)) {
 		Log-Msg 'SKIP' "${name}: расшифровка уже есть ($stem.txt)"
 		$script:countSkip++
 		Write-GUIProgress -CurrentFile $name
 		return
 	}
 	$info = ((& $ffmpeg -nostdin -i $File.FullName 2>&1 | ForEach-Object { "$_" }) -join "`n")
-	if ($info -notmatch 'Stream #.*Audio:') { Write-AsrFileFail $name 'нет звуковой дорожки'; return }
+	$track = if ($asr_audio_track) { [int]$asr_audio_track } else { 1 }
+	if ([regex]::Matches($info, '(?m)^\s*Stream #[^\r\n]*?Audio:').Count -lt $track) {
+		Write-AsrFileFail $name "нет звуковой дорожки №$track"
+		return
+	}
 	$m = [regex]::Match($info, 'Duration:\s+(\d+):(\d+):(\d+)')
 	if (-not $m.Success) { Write-AsrFileFail $name 'длительность не читается'; return }
 	$dur = [int64]$m.Groups[1].Value * 3600 + [int64]$m.Groups[2].Value * 60 + [int64]$m.Groups[3].Value + 1
@@ -663,16 +717,28 @@ function Invoke-AsrFile {
 			Write-AsrFileFail $name "не удалось собрать расшифровку из ответа сервера: $($_.Exception.Message)"
 			return
 		}
+		$jsonBackup = "$tmpJson.bak"
+		$jsonPublished = $false
 		try {
-			Move-Item -LiteralPath $tmpJson -Destination $outJson -Force -ErrorAction Stop
-			Move-Item -LiteralPath $tmpTxt -Destination $outTxt -Force -ErrorAction Stop
+			if ([IO.File]::Exists($outJson)) { [IO.File]::Replace($tmpJson, $outJson, $jsonBackup) }
+			else { [IO.File]::Move($tmpJson, $outJson) }
+			$jsonPublished = $true
+			if ([IO.File]::Exists($outTxt)) { [IO.File]::Replace($tmpTxt, $outTxt, "$tmpTxt.bak") }
+			else { [IO.File]::Move($tmpTxt, $outTxt) }
+			Remove-Item -LiteralPath $jsonBackup, "$tmpTxt.bak" -Force -ErrorAction SilentlyContinue
 		} catch {
+			if ($jsonPublished) {
+				try {
+					if ([IO.File]::Exists($jsonBackup)) { [IO.File]::Replace($jsonBackup, $outJson, "$tmpJson.failed") }
+					else { [IO.File]::Delete($outJson) }
+				} catch { Log-Msg 'FAIL' "Резервная копия JSON: $jsonBackup" }
+			}
 			Clear-AsrFileTemp
 			Write-AsrFileFail $name 'не удалось опубликовать результат (rename)'
 			return
 		}
 	} finally {
-		Remove-Item -LiteralPath $tmpJson, $tmpTxt -Force -ErrorAction SilentlyContinue
+		Remove-Item -LiteralPath $tmpJson, $tmpTxt, "$tmpJson.failed" -Force -ErrorAction SilentlyContinue
 	}
 	Clear-AsrFileTemp
 	$el = (Get-Date) - $started

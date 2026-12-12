@@ -7,7 +7,7 @@
 # Пишет release-manifest.json (провенанс: source commit, BuildVersion, ps2exe commit/SHA,
 # SHA256 каждого артефакта) и сверяет .sha256 sidecar'ы с текущими EXE.
 [CmdletBinding()]
-param([switch]$ManifestOnly, [switch]$SkipTests)
+param([switch]$ManifestOnly, [switch]$SkipTests, [switch]$Verify)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_build_common.ps1')
@@ -25,16 +25,19 @@ function Get-Sha256([string]$p) { (Get-FileHash -Algorithm SHA256 -LiteralPath $
 # script.ps1 + старый EXE»: тесты зелёные (они гоняют .ps1), манифест сходится,
 # а пользователь EXE получает поведение прошлой версии. Сверяем провенанс:
 # коммит сборки обязан быть НЕ СТАРШЕ последнего коммита, тронувшего исходник.
+$commonDeps = @("tools/_build_common.ps1", "tools/ps2exe.ps1")
 $exeDeps = @{
     'ffmpeg/_VideoConverter_v21.exe'  = @(
         'ffmpeg/FFmpeg_Converter_run_win_v21.ps1',
         'ffmpeg/FFmpeg_Converter_script.ps1',
         'ffmpeg/remote_client.ps1',
         'ffmpeg/asr_client.ps1',
-        'ffmpeg/converter.ico')
+        'ffmpeg/state_paths.ps1',
+        'ffmpeg/subtitle_window.ps1',
+        'ffmpeg/converter.ico', 'ffmpeg/build_exe.ps1')
     'yt-dlp/_VideoDownloader_v21.exe' = @(
         'yt-dlp/Downloading_from_YouTube_v21.ps1',
-        'yt-dlp/downloader.ico')
+        'yt-dlp/downloader.ico', 'yt-dlp/build_exe.ps1')
 }
 
 function Get-StaleExeSources {
@@ -42,7 +45,7 @@ function Get-StaleExeSources {
     $stale = @()
     if (-not $Commit -or $Commit -eq 'unknown') { return $stale }
     foreach ($e in $exes) {
-        foreach ($dep in $exeDeps[$e.Path]) {
+        foreach ($dep in ($exeDeps[$e.Path] + $commonDeps)) {
             $last = ''
             # try/catch, а не проверка кода: под $ErrorActionPreference = 'Stop'
             # любой stderr от git — терминирующая ошибка (см. ниже про dubious ownership).
@@ -107,28 +110,25 @@ try {
     $dirty = $false
     try { $dirty = [bool](& git -C $root status --porcelain 2>$null) } catch { $dirty = $true }
 
-    # В -ManifestOnly EXE не пересобираются, и провенанс берётся у тех файлов, что
-    # уже лежат на диске: именно здесь устаревший EXE обязан остановить релиз.
-    # В обычном режиме проверка идёт ПОСЛЕ сборки (ниже) и там тривиально проходит.
-    if ($ManifestOnly) {
+    if ($ManifestOnly -or $Verify) {
         $manifestOld = Join-Path $root 'release-manifest.json'
-        $builtAt = ''
-        if (Test-Path -LiteralPath $manifestOld) {
-            try { $builtAt = (Get-Content -LiteralPath $manifestOld -Raw | ConvertFrom-Json).source_commit } catch { $builtAt = '' }
+        $old = Get-Content -LiteralPath $manifestOld -Raw | ConvertFrom-Json
+        $builtAt = $old.source_commit
+        if ($builtAt -notmatch '^[0-9a-f]{40,64}$' -or $old.source_tree_dirty) {
+            throw 'Провенанс EXE отсутствует. Требуется пересборка.'
         }
-        # 'unknown' пишет в манифест прогон, у которого не ответил git: сверять с ним
-        # нечего, и это та же «свежесть не проверена», что и пустое поле.
-        if ($builtAt -and $builtAt -ne 'unknown') {
-            $stale = Get-StaleExeSources $builtAt
-            if ($stale.Count -gt 0) {
-                throw ("EXE устарел — пересоберите (без -ManifestOnly):`n  " + ($stale -join "`n  "))
-            }
-        } else {
-            Write-Host "WARN: в release-manifest.json нет source_commit — свежесть EXE не проверена."
+        if ($old.build_version -ne $script:BuildVersion -or
+            $old.ps2exe.commit -ne $script:Ps2ExeCommit -or $old.ps2exe.sha256 -ne $script:Ps2ExeSha) {
+            throw 'Изменились версия или компилятор EXE. Требуется пересборка.'
         }
-    }
-
-    if (-not $ManifestOnly) {
+        $stale = Get-StaleExeSources $builtAt
+        $sourcePaths = @($commonDeps + $exeDeps['ffmpeg/_VideoConverter_v21.exe'] + $exeDeps['yt-dlp/_VideoDownloader_v21.exe'])
+        $changes = & git -C $root status --porcelain -- @sourcePaths
+        if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Изменились незакоммиченные входы сборки EXE.' }
+        if ($stale.Count -gt 0) { throw ("EXE устарели: " + ($stale -join "; ")) }
+        $commit = $builtAt
+        $dirty = $false
+    } else {
         if ($dirty) { throw "рабочее дерево не чистое ДО сборки — зафиксируйте/уберите правки, иначе провенанс манифеста недостоверен" }
         if (-not $SkipTests) {
             Write-Host "== Тесты =="
@@ -166,7 +166,15 @@ try {
     foreach ($e in $exes) {
         $full = Join-Path $root $e.Path
         if (-not (Test-Path -LiteralPath $full)) { throw "не найден артефакт: $($e.Path)" }
+        $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($full).FileVersion
+        if ($version -ne $script:BuildVersion) { throw "Неверная FileVersion у $($e.Path): $version" }
         $sha = Get-Sha256 $full
+        if ($ManifestOnly -or $Verify) {
+            $saved = @($old.artifacts | Where-Object { $_.path -ceq $e.Path })
+            if ($saved.Count -ne 1 -or $saved[0].sha256 -ne $sha) {
+                throw "EXE не совпадает с артефактом манифеста: $($e.Path)"
+            }
+        }
         $sc = "$full.sha256"
         if (Test-Path -LiteralPath $sc) {
             $want = ((Get-Content -LiteralPath $sc -Raw) -split '\s+')[0]
@@ -174,7 +182,7 @@ try {
                 throw "sidecar не совпадает для $($e.Path): sidecar=$want факт=$sha"
             }
         } else {
-            Write-Host "WARN: нет sidecar $($e.Path).sha256"
+            throw "нет sidecar $($e.Path).sha256"
         }
         $artifacts += [ordered]@{ path = $e.Path; source = $e.Source; sha256 = $sha }
     }
@@ -191,6 +199,11 @@ try {
     $stale = Get-StaleExeSources $commit
     if ($stale.Count -gt 0) {
         throw ("провенанс не сходится — EXE не соответствует исходникам:`n  " + ($stale -join "`n  "))
+    }
+
+    if ($Verify) {
+        Write-Host "Провенанс и контрольные суммы EXE проверены."
+        return
     }
 
     $manifestPath = Join-Path $root 'release-manifest.json'

@@ -22,7 +22,7 @@ source "$TESTS_DIR/lib/framework.sh"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*|*NT*) : ;; *) _ps_skip=1 ;; esac
 if [ -n "${_ps_skip:-}" ] || { ! command -v powershell &>/dev/null && ! command -v pwsh &>/dev/null; }; then
     suite "PowerShell config parsing"
-    skip "Все PS1 тесты" "PowerShell не найден"
+    skip_required "Все PS1 тесты" "PowerShell не найден"
     summary
     exit 0
 fi

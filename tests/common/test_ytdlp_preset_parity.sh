@@ -33,7 +33,7 @@ fi
 
 if [ "$winforms_ok" -ne 1 ]; then
     suite "yt-dlp preset parity (SH ↔ PS1)"
-    skip "сравнение таблиц форматов" "нет Windows PowerShell + WinForms (нужна PS1-сторона)"
+    skip_required "сравнение таблиц форматов" "нет Windows PowerShell + WinForms (нужна PS1-сторона)"
     summary
     exit $?
 fi

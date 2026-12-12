@@ -27,6 +27,7 @@ set "folder_destination=_video_\1"
 set "audio_only=no"
 set "merge_files=no"
 set "create_frame=no"
+set "contact_sheet=0"
 set "copy_codecs=no"
 set "extract_audio_copy=no"
 set "overwrite_existing=no"
@@ -78,6 +79,7 @@ set "asr_pinned_pubkey="
 set "asr_language=ru"
 set "asr_diarize=yes"
 set "asr_num_speakers="
+set "asr_audio_track=1"
 
 :: --- Чтение config.ini ---
 set "CONFIG_FILE=!SCRIPT_DIR!config.ini"
@@ -282,6 +284,7 @@ if /i "!_section!"=="options" (
 	if /i "!_key!"=="audio_only" set "audio_only=!_val!"
 	if /i "!_key!"=="merge_files" set "merge_files=!_val!"
 	if /i "!_key!"=="create_frame" set "create_frame=!_val!"
+	if /i "!_key!"=="contact_sheet" set "contact_sheet=!_val!"
 	if /i "!_key!"=="copy_codecs" set "copy_codecs=!_val!"
 	if /i "!_key!"=="extract_audio_copy" set "extract_audio_copy=!_val!"
 	if /i "!_key!"=="overwrite_existing" set "overwrite_existing=!_val!"
@@ -351,6 +354,7 @@ if /i "!_section!"=="asr" (
 	if /i "!_key!"=="language" set "asr_language=!_val!"
 	if /i "!_key!"=="diarize" set "asr_diarize=!_val!"
 	if /i "!_key!"=="num_speakers" set "asr_num_speakers=!_val!"
+	if /i "!_key!"=="audio_track" set "asr_audio_track=!_val!"
 )
 exit /b
 
@@ -410,7 +414,7 @@ if not defined _abs set "log_file=!SCRIPT_DIR!!log_file!"
 
 rem Тестовый хук: --print-config печатает распарсенные переменные и выходит, не запуская script
 if "%~1"=="--print-config" (
-	for %%V in (folder_sources folder_destination audio_only merge_files create_frame copy_codecs extract_audio_copy overwrite_existing audio_codec audio_number_channels audio_bitrate audio_sampling_rate audio_normalize video_codec video_resolution video_bitrate video_number_frames video_rotation video_subtitles video_quality keep_aspect_ratio output_container multithreads parallel_files hw_accel gpu_preset gpu_tune gpu_rc playback_speed start_coding length_coding split_by_silence silence_duration silence_threshold save_old_extension format_files_in subtitles_style dry_run enable_log log_file remote_enabled remote_endpoint remote_api_key_command remote_prefer remote_wait_timeout remote_stall_timeout remote_on_failure asr_enabled asr_endpoint asr_api_key_command asr_pinned_pubkey asr_language asr_diarize asr_num_speakers) do echo %%V=!%%V!
+	for %%V in (folder_sources folder_destination audio_only merge_files create_frame contact_sheet copy_codecs extract_audio_copy overwrite_existing audio_codec audio_number_channels audio_bitrate audio_sampling_rate audio_normalize video_codec video_resolution video_bitrate video_number_frames video_rotation video_subtitles video_quality keep_aspect_ratio output_container multithreads parallel_files hw_accel gpu_preset gpu_tune gpu_rc playback_speed start_coding length_coding split_by_silence silence_duration silence_threshold save_old_extension format_files_in subtitles_style dry_run enable_log log_file remote_enabled remote_endpoint remote_api_key_command remote_prefer remote_wait_timeout remote_stall_timeout remote_on_failure asr_enabled asr_endpoint asr_api_key_command asr_pinned_pubkey asr_language asr_diarize asr_num_speakers asr_audio_track) do echo %%V=!%%V!
 	rem Ключ печатаем маской: --print-config — тестовый хук, но его вывод уходит
 	rem в логи CI, а Bearer-ключ службы не имеет права там оказаться.
 	if defined remote_api_key (echo remote_api_key=***) else (echo remote_api_key=)

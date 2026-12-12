@@ -18,7 +18,7 @@ for _c in powershell.exe powershell pwsh; do
 done
 if [ -z "$PS_BIN" ]; then
     suite "remote: паритет SH ↔ PS1"
-    skip "паритет сборщиков" "PowerShell не найден"
+    skip_required "паритет сборщиков" "PowerShell не найден"
     summary
     exit 0
 fi

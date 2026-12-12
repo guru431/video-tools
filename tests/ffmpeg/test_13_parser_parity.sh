@@ -123,7 +123,7 @@ suite "Кросс-парсерный паритет: SH read_config vs PS1 Read-
 # ══════════════════════════════════════════════════════════════
 
 if [ "$HAVE_PS1" != true ]; then
-    skip "Паритет SH↔PS1" "PowerShell не найден"
+    skip_required "Паритет SH↔PS1" "PowerShell не найден"
     summary
     exit 0
 fi
@@ -229,7 +229,7 @@ PSEOF
     assert_contains "CLI: лимит подстановок объяснён" 'CLI_LIMIT=WARN:' "$_rcc_out"
     assert_contains "GUI: лимит подстановок объяснён" 'WARN: превышен лимит подстановок' "$_rcc_out"
 else
-    skip "GUI-ридер: Remove-ConfigComment" "PowerShell не найден"
+    skip_required "GUI-ридер: Remove-ConfigComment" "PowerShell не найден"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -261,7 +261,7 @@ Write-Output \$log_file
         *) fail "PS1: log_file абсолютный" "абсолютный путь" "$ps1_log" ;;
     esac
 else
-    skip "PS1: log_file абсолютный" "PowerShell не найден"
+    skip_required "PS1: log_file абсолютный" "PowerShell не найден"
 fi
 
 # CMD: штатный хук --print-config печатает разобранные переменные и выходит.
@@ -274,7 +274,7 @@ if cmd //c "exit 0" &>/dev/null; then
         *) fail "CMD: log_file абсолютный" "абсолютный путь" "$cmd_log" ;;
     esac
 else
-    skip "CMD: log_file абсолютный" "cmd.exe не доступен"
+    skip_required "CMD: log_file абсолютный" "cmd.exe не доступен"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -301,7 +301,7 @@ if [ "$HAVE_PS1" = true ]; then
     assert_eq "PS1: [folders] source читается из файла с BOM" "C:/bom/in" \
         "$(run_ps1_readconfig "$BOM_WIN" source folders '__MISS__')"
 else
-    skip "PS1: [folders] source читается из файла с BOM" "PowerShell не найден"
+    skip_required "PS1: [folders] source читается из файла с BOM" "PowerShell не найден"
 fi
 
 # CMD-сторона: run-скрипт читает config.ini из СВОЕГО каталога, поэтому берётся его
@@ -317,7 +317,7 @@ if cmd //c "exit 0" &>/dev/null; then
     cmd_src=$(cmd //c "$RUN_CMD_WIN --print-config" < /dev/null 2>/dev/null | tr -d '\r' | grep '^folder_sources=' | head -1 | sed 's/^folder_sources=//')
     assert_eq "CMD: [folders] source читается из файла с BOM" "C:/bom/in" "$cmd_src"
 else
-    skip "CMD: [folders] source читается из файла с BOM" "cmd.exe не доступен"
+    skip_required "CMD: [folders] source читается из файла с BOM" "cmd.exe не доступен"
 fi
 
 suite "Потолок подстановок: SH и CMD предупреждают"

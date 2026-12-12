@@ -171,6 +171,7 @@ esac
 audio_only="$(read_config "audio_only" "options" "no")"
 merge_files="$(read_config "merge_files" "options" "no")"
 create_frame="$(read_config "create_frame" "options" "no")"
+contact_sheet="$(read_config "contact_sheet" "options" "0")"
 copy_codecs="$(read_config "copy_codecs" "options" "no")"
 extract_audio_copy="$(read_config "extract_audio_copy" "options" "no")"
 overwrite_existing="$(read_config "overwrite_existing" "options" "no")"
@@ -226,6 +227,7 @@ asr_pinned_pubkey="$(read_config "pinned_pubkey" "asr" "")"
 asr_language="$(read_config "language" "asr" "ru")"
 asr_diarize="$(read_config "diarize" "asr" "yes")"
 asr_num_speakers="$(read_config "num_speakers" "asr" "")"
+asr_audio_track="$(read_config "audio_track" "asr" "1")"
 # Нормализация адреса живёт в ОДНОМ месте на платформу — remote_normalize_endpoint
 # в remote_client.sh, вызывается из remote_preflight. Здесь её нет намеренно:
 # раньше `${x%/}` снимал один хвостовой слэш, TrimEnd в PS1 — все, а Trim пробелов
@@ -263,11 +265,13 @@ ffconv_doctor() {
 	echo "  -------------- -------- -------------------------------------------"
 
 	local rc=0 p v
+	local doctor_remote="$remote_enabled"
+	[ "$asr_enabled" != "yes" ] || doctor_remote=no
 	if p="$(command -v "$ffmpeg" 2>/dev/null)" || { [ -f "$ffmpeg" ] && p="$ffmpeg"; }; then
 		v="$("$ffmpeg" -version 2>/dev/null | head -1)"
 		printf '  %-14s %-8s %s\n' "ffmpeg" "есть" "${v:-$p}"
 	else
-		if [ "$remote_enabled" = "yes" ]; then
+		if [ "$doctor_remote" = "yes" ]; then
 			printf '  %-14s %-8s %s\n' "ffmpeg" "НЕТ" "тонкий клиент: считает служба; локально недоступны проверка результата и длительность"
 		else
 			printf '  %-14s %-8s %s\n' "ffmpeg" "НЕТ" "КОНВЕРТАЦИЯ НЕВОЗМОЖНА — это основной инструмент"
@@ -275,7 +279,18 @@ ffconv_doctor() {
 		fi
 	fi
 
-	if [ "$remote_enabled" = "yes" ]; then
+	if [ "$asr_enabled" = "yes" ]; then
+		if p="$(command -v "${CURL_BIN:-curl}" 2>/dev/null)"; then
+			printf '  %-14s %-8s %s\n' curl есть "$p"
+		else
+			printf '  %-14s %-8s %s\n' curl НЕТ "распознавание речи требует curl"
+			rc=1
+		fi
+		if [ -z "$asr_endpoint" ]; then
+			echo "  ASR: задайте [asr] endpoint"
+			rc=1
+		fi
+	elif [ "$doctor_remote" = "yes" ]; then
 		if p="$(command -v "${CURL_BIN:-curl}" 2>/dev/null)"; then
 			printf '  %-14s %-8s %s\n' "curl" "есть" "$p"
 		else
@@ -294,6 +309,10 @@ ffconv_doctor() {
 	echo "Настройки, влияющие на раскладку файлов и на то, где идёт счёт:"
 	echo "  Источник:    $folder_sources$([ -d "$folder_sources" ] || printf '   ← каталога НЕТ')"
 	echo "  Назначение:  $folder_destination"
+	if [ -n "$folder_destination" ]; then
+		. "$SCRIPT_DIR/state_paths.sh"
+		if ffconv_state_paths "$folder_destination"; then ffconv_state_report; else rc=1; fi
+	fi
 	echo "  Расширения:  $format_files_in"
 	echo "  Лог:         $([ "$enable_log" = "yes" ] && printf '%s' "$log_file" || printf 'выключен')"
 	echo "  Удалённый:   $remote_enabled$([ "$remote_enabled" = "yes" ] && printf ' → %s' "${remote_endpoint:-<адрес не задан>}")"
@@ -326,6 +345,12 @@ ffconv_doctor() {
 # разойтись с оригиналом: в ней не было подстановки ${ENV_VAR}, то есть тест «парсера
 # конфига» эту ветку не проверял вовсе, а сломать её в production можно было незаметно.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+	if [ "${1:-}" = "--asr-restore" ]; then
+		if [ "$#" -ne 2 ]; then echo "Использование: --asr-restore FILE.asr.json" >&2; exit 1; fi
+		source "$SCRIPT_DIR/asr_client.sh" || exit 1
+		asr_restore_transcript "$2"
+		exit $?
+	fi
 	# Единственный флаг командной строки. Боевая проверка удалённого пути на
 	# пробном ролике: иначе первый настоящий контакт со службой происходит на
 	# пакете из двухсот файлов, и всё, что расходится на стыке, выясняется там же.
@@ -336,6 +361,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 			-h|--help)
 				echo "Использование: $(basename "${BASH_SOURCE[0]}") [--remote-selftest] [--doctor]"
 				echo "  --remote-selftest  прогнать удалённый путь целиком на пробном ролике и выйти"
+				echo "  --asr-restore FILE.asr.json   восстановить TXT из сохранённых данных"
 				echo "  --doctor           отчёт об окружении: что найдено, где и что без него не работает"
 				exit 0 ;;
 			*)

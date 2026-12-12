@@ -186,7 +186,7 @@ suite "PS1 GUI: манифест создаётся и под архив, не �
 src_ps1="$(cat "$PS1_SCRIPT")"
 
 assert_contains "манифест создаётся и при use_archive, а не только при переводе" \
-    '$chkTranslate.Checked -or ($cfg_useArchive -eq "true"' "$src_ps1"
+    'if ($qi -lt 7) {' "$src_ps1"
 assert_contains "PS1 считает пропуски (паритет с COUNT_SKIP)" '$skipCount++' "$src_ps1"
 # Пустота манифеста проверяется по СОДЕРЖИМОМУ, а не по длине файла: `Set-Content
 # -Encoding UTF8` в PS 5.1 пишет 3 байта BOM даже в пустой файл, поэтому условие

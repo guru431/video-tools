@@ -16,7 +16,7 @@ for _c in powershell.exe powershell pwsh; do
 done
 if [ -z "$PS_BIN" ]; then
     suite "ASR PS1"
-    skip "PS1-модуль распознавания" "PowerShell не найден"
+    skip_required "PS1-модуль распознавания" "PowerShell не найден"
     summary
     exit 0
 fi
@@ -275,11 +275,11 @@ assert_eq "«Остановить» при выборе адреса — кон�
 assert_eq "недоступный первый пропущен" "True|https://b.example:30010|1800" "$(get_field SEL)"
 assert_eq "два 503 и успех" "ok|3" "$(get_field TP_RETRY)"
 assert_eq "503 и после повторов — прогон" "stop|3" "$(get_field TP_FULL)"
-assert_eq "200 без segments" "file|сервер ответил 200, но без поля segments" "$(get_field TP_HTML)"
+assert_eq "200 без segments" "file|в ответе сервера нет массива segments" "$(get_field TP_HTML)"
 
 suite "ASR PS1: настоящий запуск curl и отмена"
 if [ "$(get_field REAL)" = "skip" ]; then
-    skip "запуск curl.exe и отмена" "нужен Windows (поддельный curl — .cmd)"
+    skip_required "запуск curl.exe и отмена" "нужен Windows (поддельный curl — .cmd)"
 else
     assert_eq "код и HTTP-код" "0|200" "$(get_field REAL_RC)"
     assert_eq "ключ — заголовком в stdin" 'header = "Authorization: Bearer k-123"' "$(get_field REAL_STDIN)"

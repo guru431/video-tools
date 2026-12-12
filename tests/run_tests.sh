@@ -32,6 +32,7 @@ NC='\033[0m'
 FAST=0
 LIST=0
 FILTER="all"
+FILTER_GIVEN=0
 for _arg in "$@"; do
     case "$_arg" in
         --fast) FAST=1 ;;
@@ -41,7 +42,12 @@ for _arg in "$@"; do
             echo "Использование: bash tests/run_tests.sh [--fast] [--list] [all|ffmpeg|yt-dlp|common]"
             exit 2
             ;;
-        *) FILTER="$_arg" ;;
+        *)
+            if [ "$FILTER_GIVEN" = "1" ]; then
+                echo "Допустим один модуль, получен лишний аргумент: $_arg" >&2
+                exit 2
+            fi
+            FILTER="$_arg"; FILTER_GIVEN=1 ;;
     esac
 done
 
@@ -118,9 +124,9 @@ exec_suite() {
     local test_file="$1" prefix="$2" limit="${TEST_FILE_TIMEOUT:-1800}" t0 rc
     now_ms; t0=$NOW_MS
     if [ -n "${TIMEOUT_BIN:-}" ]; then
-        "$TIMEOUT_BIN" -k 10 "$limit" bash "$test_file" > "$prefix.out" 2>&1 < /dev/null
+        "$TIMEOUT_BIN" -k 10 "$limit" "$BASH" "$test_file" > "$prefix.out" 2>&1 < /dev/null
     else
-        bash "$test_file" > "$prefix.out" 2>&1 < /dev/null
+        "$BASH" "$test_file" > "$prefix.out" 2>&1 < /dev/null
     fi
     rc=$?
     now_ms
@@ -154,12 +160,12 @@ run_suite() {
     # Итог берём из machine-readable маркера framework (TESTS_RESULT pass=N fail=N skip=N),
     # а не из ✓/✗/○-глифов: те зависят от оформления, цветов и локали. Последний
     # маркер в выводе; разбор без grep-конвейеров — те стоили десяток форков на файл.
-    local re='TESTS_RESULT pass=([0-9]+) fail=([0-9]+) skip=([0-9]+)'
-    local line marker="" pass=0 fail=0 skip=0
+    local re='TESTS_RESULT pass=([0-9]+) fail=([0-9]+) skip=([0-9]+)( required_skip=([0-9]+))?'
+    local line marker="" pass=0 fail=0 skip=0 required_skip=0
     while IFS= read -r line || [ -n "$line" ]; do
         if [[ $line =~ $re ]]; then
             marker="${BASH_REMATCH[0]}"
-            pass="${BASH_REMATCH[1]}"; fail="${BASH_REMATCH[2]}"; skip="${BASH_REMATCH[3]}"
+            pass="${BASH_REMATCH[1]}"; fail="${BASH_REMATCH[2]}"; skip="${BASH_REMATCH[3]}"; required_skip="${BASH_REMATCH[5]:-0}"
         fi
     done < "$prefix.out"
     rm -f "$prefix.out" "$prefix.rc" "$prefix.ms"
@@ -188,20 +194,9 @@ run_suite() {
         return
     fi
 
-    # STRICT_SKIP (Windows-CI и release-гейт) падает не только на ЦЕЛИКОМ пропущенном
-    # suite, но и на частичных пропусках «инструмент не найден»: они означают, что
-    # проверка не выполнялась, а не что она не нужна. Причины ищем в тексте вывода —
-    # framework печатает их рядом с ○.
-    if [ "${STRICT_SKIP:-0}" = "1" ] && [ "$skip" -gt 0 ]; then
-        local why
-        why=$(printf '%s' "$output" | grep -oE '○.*(не найден|недоступен|не установлен|не был вызван).*' | head -3)
-        if [ -n "$why" ]; then
-            TOTAL_FAIL=$((TOTAL_FAIL + 1))
-            SUITE_RESULTS+=("${RED}✗${NC} $suite_name (STRICT_SKIP: пропуск из-за отсутствующего инструмента)")
-            TOTAL_PASS=$((TOTAL_PASS + pass))
-            TOTAL_SKIP=$((TOTAL_SKIP + skip))
-            return
-        fi
+    if [ "${STRICT_SKIP:-0}" = "1" ] && [ "$required_skip" -gt 0 ]; then
+        fail=$((fail + required_skip))
+        skip=$((skip - required_skip))
     fi
 
     # Любой ненулевой rc обязан дать провал. Если fail>0 — он уже посчитан (summary
@@ -523,15 +518,6 @@ echo -e "${BOLD}${CYAN}╚══════════════════
 # Итог всего прогона для внешнего свипа. Строки TESTS_RESULT отдельных файлов выше
 # тоже есть в выводе — свип берёт ПОСЛЕДНЮЮ, поэтому эта печатается после них.
 echo "TESTS_RESULT pass=$TOTAL_PASS fail=$TOTAL_FAIL skip=$TOTAL_SKIP"
-
-# STRICT_SKIP=1 (Windows CI): ошибка, только если suite пропущен ЦЕЛИКОМ (cmd/powershell
-# недоступен → теряется SH/CMD/PS1 паритет). Частичные окружения-скипы внутри запущенного
-# suite'а (напр. интеграционный тест без реального ffmpeg) — допустимы. На Linux переменную
-# не выставляют: там CMD/PS1 suite'ы ожидаемо пропускаются целиком.
-if [ "${STRICT_SKIP:-0}" = "1" ] && [ "$SUITES_FULLY_SKIPPED" -gt 0 ]; then
-    echo -e "\n${RED}${BOLD}STRICT_SKIP: $SUITES_FULLY_SKIPPED suite(ов) пропущено целиком (нет cmd/powershell): ${FULLY_SKIPPED_NAMES[*]}${NC}"
-    exit 1
-fi
 
 if [ "$TOTAL_FAIL" -gt 0 ]; then
     echo -e "\n${RED}${BOLD}ПРОВАЛЕНО: $TOTAL_FAIL тест(ов)${NC}"

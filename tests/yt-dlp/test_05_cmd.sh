@@ -13,7 +13,7 @@ source "$TESTS_DIR/lib/framework.sh"
 # Проверяем доступность cmd (Git Bash на Windows)
 if ! cmd //c "exit 0" &>/dev/null; then
     suite "CMD yt-dlp тесты"
-    skip "Все CMD тесты" "cmd.exe не доступен"
+    skip_required "Все CMD тесты" "cmd.exe не доступен"
     summary
     exit 0
 fi

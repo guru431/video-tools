@@ -23,7 +23,7 @@ done
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) PS_BIN="" ;; esac
 if [ -z "$PS_BIN" ]; then
     suite "ASR PS1: сквозной прогон воркера"
-    skip "сквозной прогон воркера .ps1" "нужен Windows PowerShell (мок ffmpeg — .cmd)"
+    skip_required "сквозной прогон воркера .ps1" "нужен Windows PowerShell (мок ffmpeg — .cmd)"
     summary
     exit 0
 fi
@@ -119,7 +119,7 @@ assert_eq "шапка называет исходный файл" "# Расши�
 assert_eq "остальное — как у фикстуры" "$(tail -n +2 "$FIX/basic.txt")" "$(tail -n +2 "$_txt" 2>/dev/null)"
 assert_eq "сырой ответ сохранён" "$(cat "$FIX/basic.json")" "$(cat "$OUT/sub/Встреча 1.asr.json" 2>/dev/null)"
 posts; assert_eq "один запрос" "1" "$POSTS"
-assert_contains "сводка" "Обработано:  1" "$RUN_OUT"
+assert_contains "сводка" "Опубликовано результатов:  1" "$RUN_OUT"
 assert_not_contains "ключ не печатается" "int-secret-key" "$RUN_OUT"
 assert_empty "временных файлов в назначении нет" "$(find "$OUT" -name '.ffconv-partial-*')"
 

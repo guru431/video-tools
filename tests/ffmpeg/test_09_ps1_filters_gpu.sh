@@ -15,7 +15,7 @@ source "$TESTS_DIR/lib/framework.sh"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*|*NT*) : ;; *) _ps_skip=1 ;; esac
 if [ -n "${_ps_skip:-}" ] || { ! command -v powershell &>/dev/null && ! command -v pwsh &>/dev/null; }; then
     suite "PS1 фильтры и GPU"
-    skip "Все PS1 тесты" "PowerShell не найден"
+    skip_required "Все PS1 тесты" "PowerShell не найден"
     summary
     exit 0
 fi
@@ -152,12 +152,12 @@ assert_contains "воркер выбирает GPU-энкодер через Res
     '$hw = Resolve-HwEncoder -HwAccelValue $hw_accel_value -VideoCodec $set_video_codec -EncodersList $encoders_list' "$src_ps1"
 # Выключенный hw_accel (`-nvidia`) до функции не доходит: проверка статуса — у вызова.
 assert_contains "выбор GPU-энкодера только при включённом hw_accel" \
-    'if ($hw_accel_status -eq "+" -and $ffmpeg_available) {' "$src_ps1"
+    'if ($hw_accel_status -eq "+" -and $ffmpeg_available' "$src_ps1"
 
 # ══════════════════════════════════════════════════════════════
 suite "PS1: видео-фильтры (поворот)"
 # ══════════════════════════════════════════════════════════════
-KAR_PAD="scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1280:720:(ow-iw)/2:(oh-ih)/2"
+KAR_PAD="scale=trunc(min(1280\,720*dar)/2)*2:trunc(min(720\,1280/dar)/2)*2,setsar=1,pad=1280:720:(ow-iw)/2:(oh-ih)/2"
 
 chain rot1;   assert_eq "rotation +1 → transpose=1"     "transpose=1"  "$result"
 chain rot2;   assert_eq "rotation +2 → transpose=2"     "transpose=2"  "$result"

@@ -117,9 +117,14 @@ if (Test-Path -LiteralPath $configFile) {
             continue
         }
         if ($curSection -and $line -match '^([^=]+?)\s*=\s*(.*)') {
-            $val = $Matches[2] -replace '\s+#.*', ''
-            $val = Expand-ConfigEnv $val
             $_k = "${curSection}::$($Matches[1].Trim())"
+            $val = $Matches[2]
+            if ($val -match '^("[^"]*"|''[^'']*'')\s*(?:#.*)?$') {
+                $val = $Matches[1]
+            } elseif ($val -notmatch '^["'']') {
+                $val = ($val -replace '\s+#.*', '').TrimEnd()
+            }
+            $val = Expand-ConfigEnv $val
             if (-not $script:_configCache.ContainsKey($_k)) { $script:_configCache[$_k] = (Remove-ConfigQuotes $val) }
         }
     }
@@ -252,8 +257,8 @@ function Build-NetArgs {
 
 $cfg_quality      = Read-Config "default_quality" "download" "720"
 $cfg_baseDir      = Read-Config "base_dir"        "output"   "_video_"
-$cfg_template     = Read-Config "template"         "output"   '%(uploader)s/%(upload_date)s - %(title).100U.%(ext)s'
-$cfg_plTemplate   = Read-Config "playlist_template" "output"  '%(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U.%(ext)s'
+$cfg_template     = Read-Config "template"         "output"   '%(uploader)s/%(upload_date)s - %(title).100U [%(id)s].%(ext)s'
+$cfg_plTemplate   = Read-Config "playlist_template" "output"  '%(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U [%(id)s].%(ext)s'
 $cfg_cookieMethod  = Read-ConfigEnum "method"      "cookies"  "none" @("none", "browser", "file")
 $cfg_cookieBrowser = Read-Config "browser"         "cookies"  "chrome"
 $cfg_cookieFile    = Read-Config "file"            "cookies"  "youtube_cookies.txt"
@@ -264,11 +269,13 @@ $cfg_transMode     = Read-ConfigEnum "mode"        "translation" "mix" @("dual_t
 # Паритет с .sh: архив загрузок и громкости/язык для AI-перевода — из config.
 $cfg_continueOnErr = Read-ConfigBool "continue_on_error" "download" "true"
 $cfg_useArchive    = Read-ConfigBool "use_archive"       "download" "true"
+$cfg_playlistMode  = Read-ConfigEnum "playlist" "download" "auto" @("auto", "single", "full")
 $cfg_archiveFile   = Read-Config "archive_file"       "download"    "download_archive.txt"
 $cfg_transOrigVol  = Read-Config "original_volume"    "translation" "0.3"
 $cfg_transTransVol = Read-Config "translation_volume" "translation" "1.0"
 $cfg_transOrigLang = Read-Config "original_lang"      "translation" "en"
 # Потолок времени на один вызов vot-cli-live; 0 = без ограничения. Паритет с .sh.
+$cfg_keepOriginal  = Read-ConfigBool "keep_original" "translation" "false"
 $cfg_transTimeout  = Read-Config "timeout_sec"        "translation" "900"
 if ($cfg_transTimeout -notmatch '^[0-9]+$') {
     $script:startupWarnings += "[translation] timeout_sec = «$cfg_transTimeout» — ожидается целое число секунд. Использую 900."
@@ -294,7 +301,7 @@ $cfg_trim_start = Parse-TrimFlag (Read-Config "start" "trim" "-00:00:00") "00:00
 $cfg_trim_end   = Parse-TrimFlag (Read-Config "end"   "trim" "-00:01:00") "00:01:00"
 $cfg_forceKf    = Read-ConfigBool "force_keyframes" "trim" "false"
 # Аудио-формат / SponsorBlock / субтитры-с-видео — по умолчанию текущее поведение.
-$cfg_audioFormat   = Read-ConfigEnum "audio_format"        "download"  "best" @("best", "mp3", "m4a", "opus")
+$cfg_audioFormat   = Read-ConfigEnum "audio_format"        "download"  "best" @("best", "mp3", "m4a", "opus", "flac", "wav")
 $cfg_sponsorblock  = Read-ConfigEnum "sponsorblock"        "download"  "off" @("off", "mark", "remove")
 $cfg_subsWithVideo = Read-ConfigEnum "download_with_video" "subtitles" "off" @("off", "sidecar", "embed")
 $cfg_subLang       = Read-Config "lang"                "subtitles" "ru"
@@ -802,11 +809,11 @@ $addUrlToQueue = {
         $textBoxUrl.SelectAll()
         return
     }
-    $exists = $global:urlQueue | Where-Object { $_.Url -eq $url }
+    $exists = $global:urlQueue | Where-Object { $_.Url -ceq $url }
     if ($exists) { $textBoxUrl.SelectAll(); return }
     $platform    = Get-Platform $url
     $displayText = "[$platform]  $url"
-    $global:urlQueue.Add(@{ Url = $url; Platform = $platform; Display = $displayText })
+    $global:urlQueue.Add(@{ Url = $url; Platform = $platform; Display = $displayText; Files = @() })
     $listBoxQueue.Items.Add($displayText) | Out-Null
     $textBoxUrl.Clear()
     $textBoxUrl.Focus()
@@ -829,6 +836,31 @@ $listBoxQueue.Size            = [System.Drawing.Size]::new(666, 80)
 $listBoxQueue.Font            = [System.Drawing.Font]::new("Consolas", 9)
 $listBoxQueue.HorizontalScrollbar = $true
 $_fc.Add($listBoxQueue)
+$queueMenu = [System.Windows.Forms.ContextMenuStrip]::new()
+$listBoxQueue.ContextMenuStrip = $queueMenu
+$listBoxQueue.Add_MouseDown({
+    param($s, $e)
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
+        $listBoxQueue.SelectedIndex = $listBoxQueue.IndexFromPoint($e.Location)
+    }
+})
+$queueMenu.Add_Opening({
+    param($s, $e)
+    $queueMenu.Items.Clear()
+    $idx = $listBoxQueue.SelectedIndex
+    if ($idx -lt 0) { $e.Cancel = $true; return }
+    $files = @($global:urlQueue[$idx].Files | Where-Object { [IO.File]::Exists($_) })
+    if ($files.Count -eq 0) { $e.Cancel = $true; return }
+    foreach ($file in $files) {
+        $label = "Показать в папке: " + [IO.Path]::GetFileName($file)
+        $item = $queueMenu.Items.Add($label)
+        $item.Tag = $file
+        $item.Add_Click({
+            param($sender, $eventArgs)
+            Start-Process explorer.exe -ArgumentList ('/select,"' + $sender.Tag + '"')
+        })
+    }
+})
 
 $xPos += 674
 $btnRemoveUrl = [System.Windows.Forms.Button]::new()
@@ -941,7 +973,7 @@ $comboAudioFormat = [System.Windows.Forms.ComboBox]::new()
 $comboAudioFormat.Location      = [System.Drawing.Point]::new($xPos, $yPos)
 $comboAudioFormat.Size          = [System.Drawing.Size]::new(90, 25)
 $comboAudioFormat.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-$comboAudioFormat.Items.AddRange(@("best", "mp3", "m4a", "opus"))
+$comboAudioFormat.Items.AddRange(@("best", "mp3", "m4a", "opus", "flac", "wav"))
 $afIdx = $comboAudioFormat.Items.IndexOf($cfg_audioFormat)
 $comboAudioFormat.SelectedIndex = if ($afIdx -ge 0) { $afIdx } else { 0 }
 $_fc.Add($comboAudioFormat)
@@ -1463,7 +1495,8 @@ $btnStart.Add_Click({
     # «только аудио» (qi 0). Проверка режима была только ПОСТ-фактум, в цикле обработки
     # очереди: пользователь ждал загрузку всего плейлиста и лишь потом видел, что
     # перевод молча отключён для каждого URL. Здесь он узнаёт заранее и может отменить.
-    if ($chkTranslate.Checked) {
+    $translateRequested = $chkTranslate.Checked
+    if ($translateRequested) {
         $_qiPre = $comboQuality.SelectedIndex
         $_transWhy = $null
         if ($_qiPre -ge 7)     { $_transWhy = "неприменим к режиму «только субтитры»" }
@@ -1475,6 +1508,7 @@ $btnStart.Add_Click({
                 [System.Windows.Forms.MessageBoxButtons]::YesNo,
                 [System.Windows.Forms.MessageBoxIcon]::Warning)
             if ($_ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            $translateRequested = $false
         }
     }
 
@@ -1485,7 +1519,7 @@ $btnStart.Add_Click({
     if (-not (Test-Path -LiteralPath $dlp) -and -not (Get-Command $dlp -ErrorAction SilentlyContinue)) {
         $_pfErrors += "yt-dlp не найден: положите yt-dlp.exe рядом со скриптом или добавьте его в PATH."
     }
-    if ($chkTranslate.Checked) {
+    if ($translateRequested) {
         $_votExe = Join-Path $scriptDir "vot-cli-live.exe"
         if (-not (Test-Path -LiteralPath $_votExe) -and -not (Get-Command "vot-cli-live.exe" -ErrorAction SilentlyContinue)) {
             $_pfErrors += "AI-перевод включён, но vot-cli-live.exe не найден рядом со скриптом и в PATH."
@@ -1574,7 +1608,7 @@ $btnStart.Add_Click({
             # даже для qi 7/8, где archive-skip неприменим.
             $qi          = $comboQuality.SelectedIndex
             $dlManifest = $null
-            if ($chkTranslate.Checked -or ($cfg_useArchive -eq "true" -and $qi -lt 7)) {
+            if ($qi -lt 7) {
                 $dlManifest = Join-Path ([System.IO.Path]::GetTempPath()) ("ytdlp_manifest_{0}.txt" -f [System.Guid]::NewGuid().ToString('N'))
                 [System.IO.File]::WriteAllText($dlManifest, "")
                 $command += "--print-to-file", "after_move:filepath", $dlManifest
@@ -1584,7 +1618,15 @@ $btnStart.Add_Click({
             # субтитров, иначе субтитры молча пропускаются (F3, паритет с CMD).
             $denoExe = Join-Path $scriptDir "deno.exe"
             if (Test-Path -LiteralPath $denoExe) { $command += "--js-runtimes", "deno:$denoExe" }
-            $tpl = if ($currentUrl -match '[?&]list=') { $cfg_plTemplate } else { $cfg_template }
+            $isPlaylist = $currentUrl -match '[?&]list=' -and ($cfg_playlistMode -ne 'single' -or $currentUrl -match '/playlist\?')
+            switch ($cfg_playlistMode) {
+                'single' { $command += "--no-playlist" }
+                'full' { $command += "--yes-playlist" }
+            }
+            $translateThis = $translateRequested -and $qi -ge 1 -and $qi -le 6 -and -not $isPlaylist
+            $translateThis = $translateThis -and -not $chkTrimStart.Checked -and -not $chkTrimEnd.Checked -and $comboSponsorblock.SelectedItem -ne "remove"
+            $stagedArchive = $null
+            $tpl = if ($isPlaylist) { $cfg_plTemplate } else { $cfg_template }
             $tpl = $tpl -replace '/', '\'
             # Лимит MAX_PATH: проставляем принудительно, потому что длина полей
             # %(title)s/%(playlist)s заранее неизвестна, а ini может задать шаблон без лимитов.
@@ -1647,14 +1689,24 @@ $btnStart.Add_Click({
             }
 
             # Аудио-формат: только для «Только аудио» (qi=0) и явного mp3/m4a/opus.
-            if ($qi -eq 0 -and @("mp3", "m4a", "opus") -contains $comboAudioFormat.SelectedItem) {
-                $command += "--extract-audio", "--audio-format", $comboAudioFormat.SelectedItem, "--audio-quality", "0"
+            if ($qi -eq 0) {
+                $command += "--extract-audio", "--audio-quality", "0"
+                if ($comboAudioFormat.SelectedItem -ne "best") {
+                    $command += "--audio-format", $comboAudioFormat.SelectedItem
+                }
             }
             # SponsorBlock и субтитры-с-видео: только для реальных загрузок (qi 0..6),
             # НЕ для режима «только субтитры» (qi 7/8).
             if ($qi -ge 0 -and $qi -le 6) {
                 # Архив загруженного (паритет с .sh/CMD): только для реальных загрузок.
-                if ($cfg_useArchive -eq "true") { $command += "--download-archive", (Join-Path $folder $cfg_archiveFile) }
+                if ($cfg_useArchive -eq "true") {
+                    $archivePath = if ([IO.Path]::IsPathRooted($cfg_archiveFile)) { $cfg_archiveFile } else { Join-Path $folder $cfg_archiveFile }
+                    if ($translateThis) {
+                        $stagedArchive = [IO.Path]::GetTempFileName()
+                        if (Test-Path -LiteralPath $archivePath -PathType Leaf) { [IO.File]::Copy($archivePath, $stagedArchive, $true) }
+                    }
+                    $command += "--download-archive", $(if ($stagedArchive) { $stagedArchive } else { $archivePath })
+                }
                 # Метаданные и главы источника (архивная ценность; без глав — no-op).
                 $command += "--embed-metadata", "--embed-chapters"
                 switch ($comboSponsorblock.SelectedItem) {
@@ -1668,7 +1720,7 @@ $btnStart.Add_Click({
             }
 
             # Плейлист (номера проверяем — нечисловой ввод иначе уронит yt-dlp)
-            if ($currentUrl -match '[?&]list=') {
+            if ($isPlaylist) {
                 if (-not [string]::IsNullOrWhiteSpace($textBoxStart.Text)) {
                     $v = $textBoxStart.Text.Trim()
                     if ($v -match '^\d+$') { $command += "--playlist-start", $v }
@@ -1834,6 +1886,10 @@ $btnStart.Add_Click({
                                          Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -eq 0)
                 }
 
+                if ($dlManifest) {
+                    $reportedFiles = @(Get-ManifestLines $dlManifest | Where-Object { [IO.File]::Exists($_) })
+                    if ($reportedFiles.Count -gt 0) { $queueItem.Files = $reportedFiles }
+                }
                 if ($archiveSkipped) {
                     $skipCount++
                     Append-Output "Пропущено (уже в архиве): [$platform]  $currentUrl" ([System.Drawing.Color]::Yellow)
@@ -1844,21 +1900,18 @@ $btnStart.Add_Click({
                 # F1/F2: явное сообщение, если перевод включён, но неприменим к режиму.
                 # vot переводит по URL: audio нет видео для мержа; плейлист нет URL на
                 # каждое видео; trim/SponsorBlock remove рассинхронизируют дорожку.
-                if ($chkTranslate.Checked) {
+                if ($translateRequested) {
                     $translateSkip = $null
                     if ($qi -eq 0) { $translateSkip = "не поддерживается для загрузки только аудио" }
                     elseif ($qi -ge 7) { $translateSkip = "неприменим к режиму «только субтитры»" }
-                    elseif ($currentUrl -match '[?&]list=') { $translateSkip = "недоступен для плейлистов (vot переводит по одному URL)" }
+                    elseif ($isPlaylist) { $translateSkip = "недоступен для плейлистов (vot переводит по одному URL)" }
                     elseif ($chkTrimStart.Checked -or $chkTrimEnd.Checked) { $translateSkip = "рассинхронизируется с обрезкой ролика (--download-sections)" }
                     elseif ($comboSponsorblock.SelectedItem -eq "remove") { $translateSkip = "рассинхронизируется со SponsorBlock remove" }
                     if ($translateSkip) { Append-Output "AI-перевод отключён: $translateSkip." ([System.Drawing.Color]::Yellow) }
                 }
 
                 # AI-перевод: только видео-качество (qi 1..6) и совместимый режим (см. выше).
-                if ($chkTranslate.Checked -and $qi -ge 1 -and $qi -le 6 `
-                        -and -not ($currentUrl -match '[?&]list=') `
-                        -and -not $chkTrimStart.Checked -and -not $chkTrimEnd.Checked `
-                        -and $comboSponsorblock.SelectedItem -ne "remove") {
+                if ($translateThis) {
                     Set-UiProgress -Status "AI-перевод $itemNum/$totalItems..."
                     Append-Output "Получение AI-перевода..." ([System.Drawing.Color]::Cyan)
 
@@ -2005,77 +2058,92 @@ $btnStart.Add_Click({
                             # файл в дереве»: тот мог принадлежать параллельному процессу.
                             # Манифест может содержать и не-медиа результаты (sidecar-субтитры).
                             $latestVideo = $null
-                            $reported = Get-ManifestMedia $dlManifest
+                            $reported = @(Get-ManifestMedia $dlManifest)
                             if ($reported.Count -gt 0) { $latestVideo = Get-Item -LiteralPath $reported[0] }
                             if ($latestVideo) {
                                 # Сохраняем исходное расширение: -c:v copy VP9/AV1 в mp4 может упасть.
-                                $outputFile = $latestVideo.FullName -replace ([regex]::Escape($latestVideo.Extension) + '$'), ('_translated' + $latestVideo.Extension)
-                                Append-Output "Мерж аудиодорожек ($transMode)..." ([System.Drawing.Color]::Cyan)
-                                # WebM-контейнер не принимает AAC → для .webm кодируем перевод в libopus.
-                                $mergeACodec = if ($latestVideo.Extension -eq ".webm") { "libopus" } else { "aac" }
-                                # `-map 0:a` переносит ВСЕ оригинальные дорожки, поэтому индекс
-                                # перевода равен их числу, а не единице: при двух оригиналах
-                                # metadata для a:1 села бы на второй оригинал, а сам перевод
-                                # (a:2) остался бы без языка и названия.
-                                $origACount = 1
+                                $mergeDir = Join-Path $latestVideo.DirectoryName ('.yt-' + [Guid]::NewGuid().ToString('N').Substring(0, 16))
                                 try {
-                                    $probe = @(& $ffprobeBin -v error -select_streams a `
-                                        -show_entries stream=index -of csv=p=0 $latestVideo.FullName 2>$null |
-                                        Where-Object { $_ -match '\S' })
-                                    if ($LASTEXITCODE -eq 0) { $origACount = $probe.Count }
-                                } catch { $origACount = 1 }
-                                # F4: -map 0:s? -map 0:t? + -c:s copy сохраняют субтитры/вложения
-                                # исходника — иначе встроенные субтитры исчезают после мержа перевода.
-                                $origLang3  = ConvertTo-Iso6392 $cfg_transOrigLang
-                                $transLang3 = ConvertTo-Iso6392 $transLang
-                                $ffArgs = switch ($transMode) {
-                                    "dual_track" { @("-y", "-i", $latestVideo.FullName, "-i", $transFile.FullName,
-                                                     "-map", "0:v", "-map", "0:a?", "-map", "1:a", "-map", "0:s?", "-map", "0:t?",
-                                                     "-c:v", "copy", "-c:a", "copy",
-                                                     "-c:a:$origACount", $mergeACodec, "-b:a:$origACount", "192k", "-c:s", "copy",
-                                                     "-metadata:s:a:0", "language=$origLang3",
-                                                     "-metadata:s:a:0", "title=Original",
-                                                     "-metadata:s:a:0", "handler_name=Original",
-                                                     "-metadata:s:a:$origACount", "language=$transLang3",
-                                                     "-metadata:s:a:$origACount", "title=AI Translation",
-                                                     "-metadata:s:a:$origACount", "handler_name=AI Translation",
-                                                     "-disposition:a:0", "default", $outputFile) }
-                                    "replace"    { @("-y", "-i", $latestVideo.FullName, "-i", $transFile.FullName,
-                                                     "-map", "0:v", "-map", "1:a", "-map", "0:s?", "-map", "0:t?",
-                                                     "-c:v", "copy", "-c:a", $mergeACodec, "-b:a", "192k", "-c:s", "copy",
-                                                     "-metadata:s:a:0", "language=$transLang3",
-                                                     "-metadata:s:a:0", "title=AI Translation",
-                                                     "-metadata:s:a:0", "handler_name=AI Translation", $outputFile) }
-                                    "mix"        { @("-y", "-i", $latestVideo.FullName, "-i", $transFile.FullName,
-                                                     "-filter_complex", "[0:a]volume=$cfg_transOrigVol[a0];[1:a]volume=$cfg_transTransVol[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]",
-                                                     "-map", "0:v", "-map", "[aout]", "-map", "0:s?", "-map", "0:t?",
-                                                     "-c:v", "copy", "-c:a", $mergeACodec, "-b:a", "192k", "-c:s", "copy",
-                                                     "-metadata:s:a:0", "language=$transLang3",
-                                                     "-metadata:s:a:0", "title=AI Translation",
-                                                     "-metadata:s:a:0", "handler_name=AI Translation", $outputFile) }
-                                }
-                                & $ffmpegBin @ffArgs 2>&1 | Out-Null
-                                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $outputFile)) {
-                                    # F4/F12. Rename проверяем и целим по -LiteralPath: имя
-                                    # видео с [ ] ? * (частые в заголовках YouTube) иначе
-                                    # трактуется как wildcard, и «успех» рапортуется без
-                                    # реальной замены оригинала.
-                                    $moved = $false
+                                    $null = [IO.Directory]::CreateDirectory($mergeDir)
+                                    $outputFile = Join-Path $mergeDir ("result" + $latestVideo.Extension)
+                                    Append-Output "Мерж аудиодорожек ($transMode)..." ([System.Drawing.Color]::Cyan)
+                                    # WebM-контейнер не принимает AAC → для .webm кодируем перевод в libopus.
+                                    $mergeACodec = if ($latestVideo.Extension -eq ".webm") { "libopus" } else { "aac" }
+                                    # `-map 0:a` переносит ВСЕ оригинальные дорожки, поэтому индекс
+                                    # перевода равен их числу, а не единице: при двух оригиналах
+                                    # metadata для a:1 села бы на второй оригинал, а сам перевод
+                                    # (a:2) остался бы без языка и названия.
+                                    $origACount = 1
                                     try {
-                                        Move-Item -LiteralPath $outputFile -Destination $latestVideo.FullName -Force -ErrorAction Stop
-                                        $moved = $true
-                                    } catch {
-                                        Append-Output "Не удалось заменить оригинал переведённым файлом: $_" ([System.Drawing.Color]::Red)
+                                        $probe = @(& $ffprobeBin -v error -select_streams a `
+                                            -show_entries stream=index -of csv=p=0 $latestVideo.FullName 2>$null |
+                                            Where-Object { $_ -match '\S' })
+                                        if ($LASTEXITCODE -eq 0) { $origACount = $probe.Count }
+                                    } catch { $origACount = 1 }
+                                    # F4: -map 0:s? -map 0:t? + -c:s copy сохраняют субтитры/вложения
+                                    # исходника — иначе встроенные субтитры исчезают после мержа перевода.
+                                    $origLang3  = ConvertTo-Iso6392 $cfg_transOrigLang
+                                    $transLang3 = ConvertTo-Iso6392 $transLang
+                                    $ffArgs = switch ($transMode) {
+                                        "dual_track" { @("-y", "-i", $latestVideo.FullName, "-i", $transFile.FullName,
+                                                         "-map", "0:v", "-map", "0:a?", "-map", "1:a", "-map", "0:s?", "-map", "0:t?",
+                                                         "-c:v", "copy", "-c:a", "copy",
+                                                         "-c:a:$origACount", $mergeACodec, "-b:a:$origACount", "192k", "-c:s", "copy",
+                                                         "-metadata:s:a:0", "language=$origLang3",
+                                                         "-metadata:s:a:0", "title=Original",
+                                                         "-metadata:s:a:0", "handler_name=Original",
+                                                         "-metadata:s:a:$origACount", "language=$transLang3",
+                                                         "-metadata:s:a:$origACount", "title=AI Translation",
+                                                         "-metadata:s:a:$origACount", "handler_name=AI Translation",
+                                                         "-disposition:a:0", "default", $outputFile) }
+                                        "replace"    { @("-y", "-i", $latestVideo.FullName, "-i", $transFile.FullName,
+                                                         "-map", "0:v", "-map", "1:a", "-map", "0:s?", "-map", "0:t?",
+                                                         "-c:v", "copy", "-c:a", $mergeACodec, "-b:a", "192k", "-c:s", "copy",
+                                                         "-metadata:s:a:0", "language=$transLang3",
+                                                         "-metadata:s:a:0", "title=AI Translation",
+                                                         "-metadata:s:a:0", "handler_name=AI Translation", $outputFile) }
+                                        "mix"        { @("-y", "-i", $latestVideo.FullName, "-i", $transFile.FullName,
+                                                         "-filter_complex", "[0:a]volume=$cfg_transOrigVol[a0];[1:a]volume=$cfg_transTransVol[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]",
+                                                         "-map", "0:v", "-map", "[aout]", "-map", "0:s?", "-map", "0:t?",
+                                                         "-c:v", "copy", "-c:a", $mergeACodec, "-b:a", "192k", "-c:s", "copy",
+                                                         "-metadata:s:a:0", "language=$transLang3",
+                                                         "-metadata:s:a:0", "title=AI Translation",
+                                                         "-metadata:s:a:0", "handler_name=AI Translation", $outputFile) }
                                     }
-                                    if ($moved) {
-                                        Append-Output "Перевод добавлен!" ([System.Drawing.Color]::LightGreen)
-                                        $translateOk = $true
+                                    & $ffmpegBin @ffArgs 2>&1 | Out-Null
+                                    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $outputFile)) {
+                                        # F4/F12. Rename проверяем и целим по -LiteralPath: имя
+                                        # видео с [ ] ? * (частые в заголовках YouTube) иначе
+                                        # трактуется как wildcard, и «успех» рапортуется без
+                                        # реальной замены оригинала.
+                                        $moved = $false
+                                        try {
+                                            if ($cfg_keepOriginal -eq 'true') {
+                                                $kept = Join-Path $latestVideo.DirectoryName ($latestVideo.BaseName + '_translated' + $latestVideo.Extension)
+                                                [IO.File]::Move($outputFile, $kept)
+                                                $queueItem.Files += $kept
+                                                Append-Output "Оригинал: $($latestVideo.FullName)`nПеревод: $kept" ([System.Drawing.Color]::LightGreen)
+                                            } else {
+                                                Move-Item -LiteralPath $outputFile -Destination $latestVideo.FullName -Force -ErrorAction Stop
+                                            }
+                                            $moved = $true
+                                        } catch {
+                                            Append-Output "Не удалось заменить оригинал переведённым файлом: $_" ([System.Drawing.Color]::Red)
+                                        }
+                                        if ($moved) {
+                                            Append-Output "Перевод добавлен!" ([System.Drawing.Color]::LightGreen)
+                                            $translateOk = $true
+                                        } else {
+                                            Remove-Item -LiteralPath $outputFile -Force -ErrorAction SilentlyContinue
+                                        }
                                     } else {
                                         Remove-Item -LiteralPath $outputFile -Force -ErrorAction SilentlyContinue
+                                        Append-Output "Ошибка мержа аудиодорожек — оригинал сохранён" ([System.Drawing.Color]::Red)
                                     }
-                                } else {
-                                    Remove-Item -LiteralPath $outputFile -Force -ErrorAction SilentlyContinue
-                                    Append-Output "Ошибка мержа аудиодорожек — оригинал сохранён" ([System.Drawing.Color]::Red)
+                                } catch {
+                                    Append-Output "AI-перевод: $_" ([System.Drawing.Color]::Red)
+                                } finally {
+                                    Remove-Item -LiteralPath $mergeDir -Recurse -Force -ErrorAction SilentlyContinue
                                 }
                             } else {
                                 # F14. Запрошенный перевод без результата — ошибка, а не заметка:
@@ -2102,6 +2170,22 @@ $btnStart.Add_Click({
                         Append-Output "AI-перевод не выполнен — засчитано как ошибка." ([System.Drawing.Color]::Red)
                     }
                     } # конец ветки «vot запустился»
+                    if ($translateOk -and $stagedArchive) {
+                        try {
+                            $existing = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                            if ([IO.File]::Exists($archivePath)) {
+                                foreach ($entry in [IO.File]::ReadLines($archivePath)) { $null = $existing.Add($entry) }
+                            }
+                            $newEntries = @(Get-ManifestLines $stagedArchive | Where-Object { $_ -and $existing.Add($_) })
+                            if ($newEntries.Count) {
+                                $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $archivePath))
+                                [IO.File]::AppendAllLines($archivePath, [string[]]$newEntries, [Text.UTF8Encoding]::new($false))
+                            }
+                        } catch {
+                            $failCount++
+                            Append-Output "Не удалось обновить архив загрузок: $_" ([System.Drawing.Color]::Red)
+                        }
+                    }
                 }
                 } # конец ветки «реальная загрузка» (не archive-skip)
             } elseif ($global:processRunning) {
@@ -2114,6 +2198,7 @@ $btnStart.Add_Click({
             # ytdlp_manifest_<guid>.txt. Исключение уводит мимо этой строки —
             # его манифест удаляет finally обработчика.
             if ($dlManifest) { Remove-Item -LiteralPath $dlManifest -Force -ErrorAction SilentlyContinue }
+            if ($stagedArchive) { Remove-Item -LiteralPath $stagedArchive -Force -ErrorAction SilentlyContinue }
             $itemIdx++
         } # конец while
 
@@ -2147,6 +2232,7 @@ $btnStart.Add_Click({
         if ($evtErr) { Unregister-Event -SourceIdentifier $evtErr.Name -ErrorAction SilentlyContinue; $evtErr | Remove-Job -Force -ErrorAction SilentlyContinue }
         # Манифест итерации, прерванной исключением (штатный путь его уже удалил).
         if ($dlManifest) { Remove-Item -LiteralPath $dlManifest -Force -ErrorAction SilentlyContinue }
+        if ($stagedArchive) { Remove-Item -LiteralPath $stagedArchive -Force -ErrorAction SilentlyContinue }
         $btnStart.Enabled      = $true
         $btnStop.Enabled       = $false
         $btnRemoveUrl.Enabled  = $true

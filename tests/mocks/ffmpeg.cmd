@@ -99,7 +99,8 @@ rem файл, а воркер справедливо проверяет публ
 rem пишем непустой контент, а не создаём 0-байтовый «успех». Разбор идёт через :find_out —
 rem SHIFT-цикл надёжнее `for %%a in (%ARGS%)`, который глобит токены и терял выход.
 set "OUT="
-call :find_out %*
+goto :find_out
+:output_found
 rem Проверки — на delayed-expansion (enabledelayedexpansion включён выше), БЕЗ пайпа
 rem `echo !OUT! | find`: пайп порождает дочерний cmd без delayed-expansion, там !OUT! не
 rem раскрывается — проверка молча срабатывала «мимо», и выход не создавался. Спецвыходы
@@ -109,6 +110,7 @@ if defined OUT (
     if "!OUT:~0,1!"=="-" set "_skip=1"
     if /i "!OUT!"=="null" set "_skip=1"
     if not "!OUT!"=="!OUT:pipe:=!" set "_skip=1"
+    if /i "!OUT:~-4!"==".png" for %%F in ("!OUT!") do set "OUT=%%~dpFfixture_00001.png"
     if not defined _skip >"!OUT!" echo MOCK-FFMPEG-OUTPUT
 )
 if "%MOCK_FFMPEG_FAIL%"=="1" exit /b 1
@@ -127,7 +129,7 @@ shift
 goto :write_progress
 
 :find_out
-if "%~1"=="" goto :eof
+if "%~1"=="" goto :output_found
 rem Воркер дописывает `-progress <файл>` ПОСЛЕ выходного пути (script.ps1). Значение
 rem после -progress — не выход: пропускаем оба токена, иначе мок писал бы в progress-файл,
 rem а настоящий выход (out_tmp) не создавался бы (тогда rename в воркере не находил цель).
@@ -137,6 +139,6 @@ rem этого информационный вызов `ffmpeg -i <вход>` (�
 rem вход строкой MOCK-FFMPEG-OUTPUT. Сброс OUT на каждом -i — паритет с bash-моком
 rem (там -i в SKIP_OPTS): `-v error -i файл` тоже не делает выходом "error".
 if /i "%~1"=="-i" (set "OUT=" & shift & shift & goto :find_out)
-if /i not "%~1"=="-y" set "OUT=%~1"
+if /i not "%~1"=="-y" if /i not "%~1"=="-n" set "OUT=%~1"
 shift
 goto :find_out

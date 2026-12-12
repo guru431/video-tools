@@ -181,7 +181,7 @@ asr_extract_args() {
 		ASR_FF_ARGS+=(-ss "$2")
 		[ -n "$3" ] && ASR_FF_ARGS+=(-t "$3")
 	fi
-	ASR_FF_ARGS+=(-i "$1" -map 0:a:0 -vn -ac 1 -ar 16000 -c:a flac "$5")
+	ASR_FF_ARGS+=(-i "$1" -map "0:a:$((${asr_audio_track:-1} - 1))" -vn -ac 1 -ar 16000 -c:a flac "$5")
 	return 0
 }
 
@@ -237,6 +237,11 @@ asr_validate_config() {
 	esac
 	# Шаблоном, а не арифметикой: 20 цифр переполняли $(( )) (2^64+5 становилось 5),
 	# а [int64] в .ps1 и GUI бросал исключение. Тот же шаблон — во всех трёх местах.
+	local track_re='^[1-9][0-9]{0,3}$'
+	if ! [[ ${asr_audio_track:-1} =~ $track_re ]]; then
+		echo "[ОШИБКА] [asr] audio_track: укажите номер дорожки от 1 до 9999." >&2
+		bad=1
+	fi
 	if [ -n "${asr_num_speakers:-}" ]; then
 		local re='^0*([1-9]|[1-4][0-9]|50)$'
 		if ! [[ $asr_num_speakers =~ $re ]]; then
@@ -396,6 +401,11 @@ asr_classify() {
 # норма. 503 (очередь полна) — пауза и повтор; остальное классифицирует
 # asr_classify. 200 без поля segments (страница ошибки прокси) — провал файла, а
 # не пустая расшифровка.
+if ! command -v remote_json_field >/dev/null 2>&1; then
+	# Общая проверка грамматики JSON для клиентов FFmpeg.
+	. "${BASH_SOURCE[0]%/*}/remote_client.sh"
+fi
+
 asr_transcribe_part() {
 	local part="$1" resp="$2" bytes="${3:-0}" try=1 tries="${ASR_RETRIES:-5}" wait_s="${ASR_RETRY_WAIT:-60}"
 	while :; do
@@ -411,8 +421,11 @@ asr_transcribe_part() {
 		break
 	done
 	asr_classify "$ASR_CURL_RC" "$ASR_HTTP_CODE" "$ASR_RUN_DIR/$resp"
-	if [ "$ASR_OUTCOME" = "ok" ] && ! grep -q '"segments"' "$ASR_RUN_DIR/$resp" 2>/dev/null; then
-		ASR_OUTCOME="file"; ASR_REASON="сервер ответил 200, но без поля segments"
+	if [ "$ASR_OUTCOME" = "ok" ]; then
+		local kind
+		if ! kind=$(remote_json_field "$(< "$ASR_RUN_DIR/$resp")" segments type) || [ "$kind" != array ]; then
+			ASR_OUTCOME="file"; ASR_REASON="в ответе сервера нет массива segments"
+		fi
 	fi
 	return 0
 }
@@ -677,6 +690,43 @@ asr_render() {
 # --- .asr.json: ответ как есть или обёртка частей без пересборки ---
 # $1 — выход; дальше пары «файл ответа, смещение». Время внутри response — от
 # начала своей части; смещение указано явно (спека §9.1).
+asr_restore_transcript() (
+	local input="$1" out work body chunks chunk response offset first_len=0
+	local -a pairs=()
+	case "$input" in *.asr.json) ;; *) echo "Ожидается файл .asr.json" >&2; exit 1 ;; esac
+	[ -r "$input" ] || exit 1
+	out="${input%.asr.json}.txt"
+	[ ! -e "$out" ] || { echo "Файл уже существует: $out" >&2; exit 1; }
+	work=$(mktemp -d "${out}.restore.XXXXXX") || exit 1
+	trap 'rm -rf -- "$work"' EXIT
+	body=$(< "$input")
+	body="${body//$'\n'/ }"
+	if ! chunks=$(remote_json_field "$body" chunks type); then
+		echo "Некорректный JSON: $input" >&2; exit 1
+	fi
+	if [ "$chunks" = array ]; then
+		while IFS= read -r chunk; do
+			offset=$(remote_json_field "$chunk" offset_seconds)
+			response=$(remote_json_field "$chunk" response raw)
+			case "$offset" in ''|*[!0-9]*) exit 1 ;; esac
+			[ "$(remote_json_field "$response" segments type)" = array ] || exit 1
+			[ "${#pairs[@]}" -ne 2 ] || first_len=$offset
+			local part="$work/${#pairs[@]}.json"
+			printf '%s\n' "$response" > "$part" || exit 1
+			pairs+=("$part" "$offset")
+		done < <(remote_json_field "$body" chunks elements)
+	else
+		[ "$(remote_json_field "$body" segments type)" = array ] || exit 1
+		pairs=("$input" 0)
+	fi
+	[ "${#pairs[@]}" -gt 0 ] || exit 1
+	asr_now
+	local name="${input##*/}"
+	asr_render "${name%.asr.json}" "$ASR_NOW" "$first_len" "$work/result.txt" "${pairs[@]}" || exit 1
+	mv -n -- "$work/result.txt" "$out" && [ ! -e "$work/result.txt" ] || exit 1
+	printf 'Восстановлено: %s\n' "$out"
+)
+
 asr_write_json() {
 	local out="$1" first=1
 	shift
@@ -736,16 +786,26 @@ asr_file() {
 	esac
 	ASR_CLAIMED="$ASR_CLAIMED$COLLISION_KEY"$'\n'
 
-	if [ "$overwrite_existing" != "yes" ] && [ -f "$out_txt" ]; then
+	if [ -d "$out_json" ] || [ -d "$out_txt" ]; then
+		log_msg "FAIL" "$name: путь результата ASR занят каталогом"
+		put_result "fail"
+		return 0
+	fi
+	if [ "$overwrite_existing" != "yes" ] && [ -f "$out_txt" ] && [ -f "$out_json" ]; then
 		log_msg "SKIP" "$name: расшифровка уже есть (${stem}.txt)"
 		put_result "skip"
 		return 0
 	fi
 
 	# Длительность и звук — тот же разбор `ffmpeg -i`, что у конвертера.
-	parse_media_info "$("$ffmpeg" -nostdin -i "$full_path" 2>&1)"
-	if [ -z "$MI_ACODEC" ]; then
-		log_msg "FAIL" "$name: нет звуковой дорожки"
+	local media_info audio_tracks=0
+	media_info=$("$ffmpeg" -nostdin -i "$full_path" 2>&1)
+	parse_media_info "$media_info"
+	while IFS= read -r line; do
+		[[ $line == *"Stream #"*"Audio:"* ]] && audio_tracks=$((audio_tracks + 1))
+	done <<< "$media_info"
+	if [ "$audio_tracks" -lt "${asr_audio_track:-1}" ]; then
+		log_msg "FAIL" "$name: нет звуковой дорожки №${asr_audio_track:-1}"
 		put_result "fail"
 		return 0
 	fi
@@ -756,7 +816,7 @@ asr_file() {
 	fi
 	local h m s
 	IFS=: read -r h m s <<< "$MI_DUR"
-	asr_plan_parts "$(( 10#$h * 3600 + 10#$m * 60 + 10#$s + 1 ))"
+	asr_plan_parts "$(( 10#$h * 3600 + 10#$m * 60 + 10#${s%%.*} + 1 ))"
 	local -a plan pairs=()
 	read -r -a plan <<< "$ASR_PLAN"
 	local n=${#plan[@]} i off len tlen part resp t0 started psz
@@ -832,7 +892,22 @@ asr_file() {
 		asr_file_cleanup; put_result "fail"
 		return 0
 	fi
-	if mv -f "$ASR_TMP_JSON" "$out_json" 2>/dev/null && mv -f "$ASR_TMP_TXT" "$out_txt" 2>/dev/null && [ -f "$out_txt" ]; then
+	local backup_json="$ASR_TMP_JSON.bak" published=no
+	if [ ! -e "$out_json" ] || cp -p -- "$out_json" "$backup_json"; then
+		if [ ! -d "$out_json" ] && mv -f -- "$ASR_TMP_JSON" "$out_json"; then
+			if [ ! -d "$out_txt" ] && mv -f -- "$ASR_TMP_TXT" "$out_txt"; then
+				published=yes
+			elif [ -f "$backup_json" ]; then
+				mv -f -- "$backup_json" "$out_json" || log_msg "FAIL" "Резервная копия JSON: $backup_json"
+			else
+				rm -f -- "$out_json"
+			fi
+		else
+			rm -f -- "$backup_json"
+		fi
+	fi
+	if [ "$published" = yes ] && [ -f "$out_json" ] && [ -f "$out_txt" ]; then
+		rm -f -- "$backup_json"
 		now_s; el=$(( NOW_S - started ))
 		[ -n "$ASR_R_BAD" ] && extra=", этапы с ошибкой: $ASR_R_BAD"
 		log_msg "OK" "$name -> ${stem}.txt (говорящих: $ASR_R_SPEAKERS, сомнительных сегментов: $ASR_R_LOW$extra) ($((el / 60))m $((el % 60))s)"

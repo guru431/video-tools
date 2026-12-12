@@ -329,11 +329,21 @@ if [ "$start_coding_status" = "+" ] && [ "${start_coding_value:-0}" -ne 0 ] 2>/d
 	part_suffix_known=" (part.1)"
 fi
 
+contact_sheet="${contact_sheet:-0}"
+if ! [[ "$contact_sheet" =~ ^(0|[2-9]|[12][0-9]|3[0-6])$ ]]; then
+	echo "[ОШИБКА] contact_sheet: укажите 0 или число кадров от 2 до 36." >&2
+	pause_prompt "Нажмите [Enter], чтобы выйти..."
+	exit 1
+fi
+[ "$contact_sheet" = 0 ] || create_frame=yes
+
 # --- A1. Формат и настройки видео/аудио ---
 if [ "$audio_only" = "yes" ]; then
 	# Контейнер и аудио-кодек выводятся из настроенного [audio] codec, а не жёстко mp3.
 	# Сравнение регистронезависимо (паритет с PS1 switch): AAC/FLAC не падают в дефолт.
-	lower_ascii "$audio_codec_value"
+	local_audio_codec=""
+	[ "$audio_codec_status" != "+" ] || local_audio_codec="$audio_codec_value"
+	lower_ascii "$local_audio_codec"
 	case "$LOWER_ASCII" in
 		libmp3lame|mp3) format_files_out="mp3";  set_audio_codec="-c:a libmp3lame" ;;
 		aac)            format_files_out="m4a";  set_audio_codec="-c:a aac" ;;
@@ -393,7 +403,7 @@ else
 			# force_original_aspect_ratio=decrease даёт нечётную сторону
 			# (1366×768 в рамку 1280×720 → 1280×719), а yuv420p-энкодеры такие
 			# кадры не принимают — «height not divisible by 2», файл падает.
-			vf_chain="${vf_chain:+$vf_chain,}scale=${res_w}:${res_h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${res_w}:${res_h}:(ow-iw)/2:(oh-ih)/2"
+			vf_chain="${vf_chain:+$vf_chain,}scale=trunc(min(${res_w}\\,${res_h}*dar)/2)*2:trunc(min(${res_h}\\,${res_w}/dar)/2)*2,setsar=1,pad=${res_w}:${res_h}:(ow-iw)/2:(oh-ih)/2"
 		else
 			case "$scale_backend" in
 				nvidia) vf_chain="${vf_chain:+$vf_chain,}scale_cuda=${res_w}:${res_h}" ;;
@@ -470,20 +480,20 @@ if [ "$playback_speed_status" = "+" ] && [ "$playback_speed_value" != "1.0" ]; t
 	# 0 остаётся нулём, а отрицательное уходит в минус — цикл не сходится и скрипт
 	# зависает молча, ещё до первого файла. Допустим только конечный 0 < speed <= 100
 	# (верхняя граница — предел одного звена atempo).
-	if ! awk "BEGIN {v=($speed)+0; exit !(v > 0 && v <= 100)}" </dev/null 2>/dev/null; then
+	if ! [[ "$speed" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN {exit !(v > 0 && v <= 100)}' </dev/null; then
 		echo -e "\n[ОШИБКА] playback_speed должен быть числом в диапазоне 0 < speed <= 100 (получено: '$speed')\n"
 		pause_prompt "Нажмите [Enter], чтобы выйти..."
 		exit 1
 	fi
 	# atempo поддерживает 0.5-100.0, для значений >2.0 или <0.5 — каскад
-	speed_float=$(awk "BEGIN {print $speed}")
+	speed_float=$(awk -v v="$speed" 'BEGIN {printf "%.17g", v+0}')
 	if awk "BEGIN {exit !($speed_float > 2.0)}"; then
 		# Каскад atempo: 2.0 * 2.0 * остаток
 		atempo_chain=""
 		remaining="$speed_float"
 		while awk "BEGIN {exit !($remaining > 2.0)}"; do
 			atempo_chain="${atempo_chain:+$atempo_chain,}atempo=2.0"
-			remaining=$(awk "BEGIN {printf \"%.6f\", $remaining/2.0}")
+			remaining=$(awk "BEGIN {printf \"%.17g\", $remaining/2.0}")
 		done
 		atempo_chain="${atempo_chain:+$atempo_chain,}atempo=$remaining"
 		af_chain="${af_chain:+$af_chain,}$atempo_chain"
@@ -492,7 +502,7 @@ if [ "$playback_speed_status" = "+" ] && [ "$playback_speed_value" != "1.0" ]; t
 		remaining="$speed_float"
 		while awk "BEGIN {exit !($remaining < 0.5)}"; do
 			atempo_chain="${atempo_chain:+$atempo_chain,}atempo=0.5"
-			remaining=$(awk "BEGIN {printf \"%.6f\", $remaining/0.5}")
+			remaining=$(awk "BEGIN {printf \"%.17g\", $remaining/0.5}")
 		done
 		atempo_chain="${atempo_chain:+$atempo_chain,}atempo=$remaining"
 		af_chain="${af_chain:+$af_chain,}$atempo_chain"
@@ -731,7 +741,7 @@ file_size() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1" 2>/dev/null || echo 0
 # сохраниться: без -f ffmpeg выводит muxer из расширения, а режимы copy_codecs и
 # merge как раз идут с `-c copy` без -f. Суффиксное `.movie.mp4.partial` давало
 # "Error initializing the muxer ... Invalid argument" на настоящем ffmpeg.
-partial_path() { path_dir "$1"; path_base "$1"; printf '%s/.ffconv-partial-%s' "$PATH_DIR" "$PATH_BASE"; }
+partial_path() { path_dir "$1"; path_base "$1"; printf '%s/.ffconv-partial-%s-%s-%s' "$PATH_DIR" "$$" "$RANDOM$RANDOM" "$PATH_BASE"; }
 
 # --- Публикация результата: общая для локального и удалённого путей ---
 # Вынесена, чтобы переименование, лог и учёт байтов существовали в ОДНОМ
@@ -839,26 +849,10 @@ remote_fallback_allowed() {
 # --- Manifest готовности: input → outputs → completion state ---
 # Ключ назначения общий с PS1 и CMD, чтобы переключение оболочки не теряло состояние.
 init_manifest_state() {
-	local root key digest
-	manifest_windows_destination=""
-	case "$OSTYPE" in
-		msys*|cygwin*)
-			root=$(cygpath -au "${FFCONV_STATE_DIR:-${LOCALAPPDATA}/FFmpegConverter/state}") || return 1
-			manifest_windows_destination=$(cygpath -alm "$folder_destination") || return 1
-			manifest_windows_destination="${manifest_windows_destination%/}"
-			lower_ascii "$manifest_windows_destination"; key="$LOWER_ASCII"
-			;;
-		*)
-			root=${FFCONV_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ffmpeg-converter}
-			key=${folder_destination%/}
-			;;
-	esac
-	if command -v sha256sum >/dev/null 2>&1; then
-		digest=$(printf '%s' "$key" | sha256sum) || return 1
-	else
-		digest=$(printf '%s' "$key" | shasum -a 256) || return 1
+	if ! command -v ffconv_state_paths >/dev/null 2>&1; then
+		. "${BASH_SOURCE[0]%/*}/state_paths.sh" || return 1
 	fi
-	manifest_root="${root%/}/${digest%% *}"
+	ffconv_state_paths "$folder_destination"
 }
 
 # Копирование во временную запись в новом каталоге работает и между томами.
@@ -1027,13 +1021,15 @@ _fs_case_insensitive="no"
 case "${OSTYPE:-$(uname -s 2>/dev/null)}" in
 	msys*|cygwin*|darwin*|MINGW*|MSYS*|CYGWIN*|Darwin) _fs_case_insensitive="yes" ;;
 esac
-# COLLISION_KEY ← ключ для $1. Регистр опускается только у ASCII — как у прежнего
-# `LC_ALL=C tr '[:upper:]' '[:lower:]'` (см. lower_ascii).
+# COLLISION_KEY ← ключ пути с учётом регистра файловой системы.
 collision_key() {
 	COLLISION_KEY="$1"
 	[ "$_fs_case_insensitive" = "yes" ] || return 0
-	lower_ascii "$1"
-	COLLISION_KEY="$LOWER_ASCII"
+	if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+		COLLISION_KEY="${1,,}"
+	else
+		COLLISION_KEY=$(perl -CSDA -e 'print lc shift' "$1") || return 1
+	fi
 }
 
 # --- Канонизация пути для сравнения input/output ---
@@ -1128,7 +1124,7 @@ show_progress_bar() {
 #   MI_SUBS   — число строк «Stream #…Subtitle:» (дорожки субтитров источника).
 parse_media_info() {
 	local line rest ncm="no" vline="" cline="" aline="" n=0
-	local re_v='([0-9]+) kb/s' re_c='bitrate: ([0-9]*)' re_d='[0-9]+:[0-9]+:[0-9]+' re_a='^[a-z0-9_]*'
+	local re_v='([0-9]+) kb/s' re_c='bitrate: ([0-9]*)' re_d='[0-9]+:[0-9]+:[0-9]+([.][0-9]+)?' re_a='^[a-z0-9_]*'
 	local re_audio_stream='^[[:space:]]*Stream #[^[:space:]]+: Audio: '
 	MI_VBR=""; MI_CBR=""; MI_DUR=""; MI_ACODEC=""; MI_SUBS=0
 	shopt -q nocasematch && ncm="yes"
@@ -1163,6 +1159,57 @@ parse_media_info() {
 }
 
 # --- Функция кодирования одного файла ---
+audio_copy_extension() {
+	local codec
+	parse_media_info "$("$ffmpeg" -i "$1" 2>&1)"
+	codec="$MI_ACODEC"
+	case "$codec" in
+		aac)    AUDIO_COPY_EXT="m4a"  ;;
+		mp3)    AUDIO_COPY_EXT="mp3"  ;;
+		opus)   AUDIO_COPY_EXT="opus" ;;
+		vorbis) AUDIO_COPY_EXT="ogg"  ;;
+		flac)   AUDIO_COPY_EXT="flac" ;;
+		pcm_*)  AUDIO_COPY_EXT="wav"  ;;
+		*)      AUDIO_COPY_EXT="mka"  ;;
+	esac
+}
+
+window_subtitles() {
+	local input="$1" out="$2" start="$3" length="$4" speed="$5"
+	LC_ALL=C awk -v start="$start" -v clip_len="$length" -v speed="$speed" -v vtt="${input##*.}" '
+	function ms(t, a,n) {
+		gsub(/,/, ".", t)
+		n = split(t, a, ":")
+		return (a[n] + 60*a[n-1] + (n == 3 ? 3600*a[1] : 0)) * 1000
+	}
+	function stamp(t) {
+		t = int(t/speed + 0.5)
+		return sprintf("%02d:%02d:%02d%s%03d", int(t/3600000), int(t/60000)%60, int(t/1000)%60, vtt=="vtt" ? "." : ",", t%1000)
+	}
+	function flush( i,j,a,b,extra) {
+		for (i=1; i<=n; i++) if (line[i] ~ /^[0-9][0-9:. ,]* --> [0-9]/) break
+		if (i <= n) {
+			split(line[i], t, " --> ")
+			a = ms(t[1]); b = ms(t[2])
+			extra = t[2]; sub(/^[^ ]+/, "", extra)
+			if (a < hi && b > lo) {
+				if (i > 1) print line[i-1]
+				print stamp((a > lo ? a : lo) - lo) " --> " stamp((b < hi ? b : hi) - lo) extra
+				for (j=i+1; j<=n; j++) print line[j]
+				print ""
+			}
+		} else if (vtt=="vtt") {
+			for (j=1; j<=n; j++) print line[j]
+			if (n > 0) print ""
+		}
+		n=0
+	}
+	BEGIN { lo = start*1000; hi = clip_len>0 ? lo+clip_len*1000 : 1e15 }
+	{ sub(/\r$/, ""); if ($0 == "") flush(); else line[++n]=$0 }
+	END { flush() }
+	' "$input" > "$out"
+}
+
 encode_file() {
 	local full_path="$1"
 	# F-collision. Файл внутри каталога назначения — это наш собственный выход
@@ -1199,56 +1246,51 @@ encode_file() {
 
 	# --- I. Извлечение аудио без перекодирования ---
 	if [ "$extract_audio_copy" = "yes" ]; then
-		local codec ext out_audio
-		parse_media_info "$("$ffmpeg" -i "$full_path" 2>&1)"
-		codec="$MI_ACODEC"
-		case "$codec" in
-			aac)    ext="m4a"  ;;
-			mp3)    ext="mp3"  ;;
-			opus)   ext="opus" ;;
-			vorbis) ext="ogg"  ;;
-			flac)   ext="flac" ;;
-			pcm_*)  ext="wav"  ;;
-			*)      ext="mka"  ;;
-		esac
+		local ext out_audio
+		audio_copy_extension "$full_path"
+		ext="$AUDIO_COPY_EXT"
 		out_audio="${folder_destination}${file_path}${file_name}.${ext}"
-		# F12 для extract. Расширение выхода выбирается по кодеку ИСХОДНИКА, поэтому при
-		# in-place (destination == source) вход вида song.m4a/song.mp3/song.ogg/song.flac
-		# даёт выход, равный входу. Дальше overwrite_existing=yes удалял этот файл ДО
-		# запуска ffmpeg — и ffmpeg падал на несуществующем входе, а исходник был потерян
-		# безвозвратно. Проверка стоит ДО overwrite-блока и до любой мутации.
-		local canon_audio
-		canon_path "$out_audio"; canon_audio="$CANON_PATH"
-		canon_path "$full_path"
-		if [ "$canon_audio" = "$CANON_PATH" ]; then
-			log_msg "FAIL" "${full_path##*/}: выход совпадает с входом (извлечение аудио в тот же файл)"
-			put_result "fail"
-			return
+		if [ -n "$collisions_file" ] && [ -s "$collisions_file" ]; then
+			canon_path "$out_audio"
+			collision_key "$CANON_PATH"
+			if LC_ALL=C grep -qxF -- "$COLLISION_KEY" "$collisions_file"; then
+				log_msg FAIL "Конфликт выходов для извлечения аудио: $out_audio"
+				put_result fail
+				return
+			fi
 		fi
-		# Единый overwrite-контракт: как и обычный режим, extract при overwrite_existing=yes
-		# перезаписывает готовый файл, а не пропускает его молча (раньше пропуск был
-		# безусловным — overwrite_existing=yes для этого режима не работал).
-		# D7. Удаление готового файла — мутация; при dry_run её делать нельзя, иначе режим,
-		# обещающий лишь показать команду, реально уничтожает данные (ffmpeg -y ниже и так
-		# перезапишет выход при настоящем прогоне).
-		if [ -f "$out_audio" ]; then
-			if [ "$overwrite_existing" = "yes" ]; then
-				[ "$dry_run" = "yes" ] || rm -f "$out_audio"
-			else
+		local source tmp_dir tmp_audio
+		if [ -e "$out_audio" ]; then
+			for source in "${extract_sources[@]}"; do
+				if [ "$out_audio" -ef "$source" ]; then
+					log_msg "FAIL" "${full_path##*/}: выход совпадает с входом: $source"
+					put_result "fail"
+					return
+				fi
+			done
+			if [ ! -f "$out_audio" ]; then
+				log_msg "FAIL" "Цель извлечения не является файлом: $out_audio"
+				put_result "fail"
+				return
+			fi
+			if [ "$overwrite_existing" != "yes" ]; then
 				put_result "skip"
 				return
 			fi
 		fi
-		# D7. Dry-run: спецрежим тоже только печатает команду, не создаёт файл.
 		if [ "$dry_run" = "yes" ]; then
-			echo "[DRY-RUN] $ffmpeg -nostdin -hide_banner -strict -2 -i \"$full_path\" -vn -c:a copy \"$out_audio\" -y"
+			echo "[DRY-RUN] $ffmpeg -nostdin -hide_banner -strict -2 -i \"$full_path\" -map 0:a:0 -vn -c:a copy \"$out_audio\" -y"
 			return
 		fi
+		if ! tmp_dir=$(mktemp -d "${out_audio%/*}/.ffconv-partial-XXXXXX"); then
+			put_result "fail"
+			return
+		fi
+		tmp_audio="$tmp_dir/result.$ext"
 		log_msg "INFO" "Извлечение аудио: ${full_path##*/}"
-		"$ffmpeg" -nostdin -hide_banner -strict -2 -i "$full_path" -vn -c:a copy "$out_audio" -y
-		if [ $? -ne 0 ]; then
+		if ! "$ffmpeg" -nostdin -hide_banner -strict -2 -i "$full_path" -map 0:a:0 -vn -c:a copy "$tmp_audio" -y ||
+		   [ ! -s "$tmp_audio" ] || [ -d "$out_audio" ] || ! mv -f -- "$tmp_audio" "$out_audio"; then
 			log_msg "FAIL" "${full_path##*/}"
-			rm -f "$out_audio"
 			put_result "fail"
 		else
 			local out_sz in_sz
@@ -1256,6 +1298,49 @@ encode_file() {
 			in_sz=$(stat -c%s "$full_path" 2>/dev/null || stat -f%z "$full_path" 2>/dev/null || echo 0)
 			log_msg "OK" "${full_path##*/} -> ${out_audio##*/}"
 			put_result "ok:${out_sz}:${in_sz}"
+		fi
+		rm -f -- "$tmp_audio"
+		rmdir -- "$tmp_dir"
+		return
+	fi
+
+	if [ "$create_frame" = "yes" ] && [ "$contact_sheet" != 0 ]; then
+		local sheet="${folder_destination}${file_path}${file_name}_sheet.png" tmp_sheet filter cols=1 rows
+		if [ -f "$sheet" ] && [ "$overwrite_existing" != yes ]; then put_result "skip"; return; fi
+		parse_media_info "$("$ffmpeg" -nostdin -i "$full_path" 2>&1)"
+		if [ -z "$MI_DUR" ]; then
+			log_msg FAIL "Для обзорного листа нужна длительность: ${full_path##*/}"
+			put_result fail
+			return
+		fi
+		while [ $((cols*cols)) -lt "$contact_sheet" ]; do cols=$((cols+1)); done
+		rows=$(((contact_sheet + cols - 1) / cols))
+		local sheet_fps
+		sheet_fps=$(awk -v d="$MI_DUR" -v n="$contact_sheet" 'BEGIN {split(d,t,":"); sec=t[1]*3600+t[2]*60+t[3]; if(sec>0) printf "%.9f", n/sec}')
+		local sheet_font="" native_font
+		case "$OSTYPE" in
+			msys*|cygwin*)
+				native_font=$(cygpath -am "${WINDIR:-C:/Windows}/Fonts/arial.ttf")
+				sheet_font="fontfile='${native_font%%:*}\\:${native_font#*:}':" ;;
+			darwin*)
+				if [ -f "/System/Library/Fonts/Supplemental/Arial.ttf" ]; then
+					sheet_font="fontfile='/System/Library/Fonts/Supplemental/Arial.ttf':"
+				fi ;;
+		esac
+		filter="fps=$sheet_fps,scale=256:144:force_original_aspect_ratio=decrease,pad=256:144:(ow-iw)/2:(oh-ih)/2,drawtext=${sheet_font}text='%{pts\:hms}':x=8:y=h-th-8:fontsize=16:fontcolor=white:box=1:boxcolor=black@0.7,tile=${cols}x${rows}:nb_frames=$contact_sheet"
+		if [ "$dry_run" = yes ]; then
+			printf '[DRY-RUN] Обзорный лист: %s (%s кадров)\n' "$sheet" "$contact_sheet"
+			return
+		fi
+		tmp_sheet=$(partial_path "$sheet")
+		_register_tmp "$tmp_sheet"
+		if "$ffmpeg" -nostdin -hide_banner -loglevel error -i "$full_path" -vf "$filter" -frames:v 1 -update 1 "$tmp_sheet" -n &&
+		   [ -s "$tmp_sheet" ] && [ ! -d "$sheet" ] && mv -f -- "$tmp_sheet" "$sheet"; then
+			log_msg OK "Обзорный лист: $sheet"
+			put_result "ok:0:0"
+		else
+			log_msg FAIL "Не удалось создать обзорный лист: $sheet"
+			put_result fail
 		fi
 		return
 	fi
@@ -1279,35 +1364,44 @@ encode_file() {
 			echo "[DRY-RUN] $ffmpeg -nostdin -hide_banner -strict -2 -i \"$full_path\" -r 1/1 \"$frame_out\""
 			return
 		fi
-		# Частичный каталог с прошлого прогона удаляем, чтобы кадры не смешивались — но
-		# ТОЛЬКО если каталог наш. Рекурсивное удаление раньше применялось к ЛЮБОМУ
-		# существующему каталогу с именем стема: при in-place `clip.mp4` рядом с
-		# пользовательским каталогом `clip/` тот вычищался без единого сообщения.
-		# Признак «наш» — маркер начала или завершения внутри; пустой каталог безопасен.
-		local frame_partial="${frame_dir}/.frames_partial"
-		if [ -d "$frame_dir" ]; then
-			if [ -f "$frame_partial" ] || [ -f "$frame_done" ]; then
-				rm -rf "$frame_dir"
-			elif [ -n "$(ls -A "$frame_dir" 2>/dev/null)" ]; then
-				log_msg "FAIL" "${full_path##*/}: каталог кадров занят посторонними файлами: $frame_dir"
-				put_result "fail"
-				return
-			fi
-		fi
-		mkdir -p "$frame_dir"
-		: > "$frame_partial"
-		log_msg "INFO" "Извлечение кадров: $full_path"
-		"$ffmpeg" -nostdin -hide_banner -strict -2 -i "$full_path" -r 1/1 "$frame_out"
-		if [ $? -ne 0 ]; then
-			log_msg "FAIL" "${full_path##*/}"
-			rm -rf "$frame_dir"
+		if [ -d "$frame_dir" ] && [ ! -f "$frame_done" ] &&
+		   [ ! -f "$frame_dir/.frames_partial" ] && [ -n "$(ls -A "$frame_dir" 2>/dev/null)" ]; then
+			log_msg "FAIL" "${full_path##*/}: каталог кадров занят посторонними файлами: $frame_dir"
 			put_result "fail"
-		else
-			rm -f "$frame_partial"
-			: > "$frame_done"
+			return
+		fi
+		local stage old frame
+		if ! stage=$(mktemp -d "${frame_dir%/*}/.ffconv-partial-XXXXXX"); then
+			put_result "fail"
+			return
+		fi
+		frame_out="${stage//%/%%}/${file_name//%/%%}_%05d.png"
+		log_msg "INFO" "Извлечение кадров: $full_path"
+		if "$ffmpeg" -nostdin -hide_banner -strict -2 -i "$full_path" -r 1/1 "$frame_out" &&
+		   mkdir -p -- "$frame_dir" && (
+			set -- "$stage"/"$file_name"_*.png
+			[ -f "$1" ] || exit 1
+			for frame do
+				[ -f "$frame" ] && [ ! -d "$frame_dir/${frame##*/}" ] || exit 1
+			done
+			for frame do mv -f -- "$frame" "$frame_dir/${frame##*/}" || exit 1; done
+			for old in "$frame_dir"/"$file_name"_[0-9][0-9][0-9][0-9][0-9]*.png; do
+				[ -f "$old" ] || continue
+				frame=${old##*/}; frame=${frame#"$file_name"_}; frame=${frame%.png}
+				case "$frame" in *[!0-9]*) continue ;; esac
+				# Элементы исходного набора аргументов перечисляют свежие кадры.
+				for frame do [ "${old##*/}" = "${frame##*/}" ] && continue 2; done
+				rm -f -- "$old" || exit 1
+			done
+			rm -f -- "$frame_dir/.frames_partial" && : > "$frame_done"
+		   ); then
 			log_msg "OK" "Кадры: ${full_path##*/}"
 			put_result "ok:0:0"
+		else
+			log_msg "FAIL" "${full_path##*/}"
+			put_result "fail"
 		fi
+		rm -rf -- "$stage"
 		return
 	fi
 
@@ -1344,6 +1438,10 @@ encode_file() {
 	local output_dir="${folder_destination}${file_path}"
 	local legacy_manifest="${output_dir}.${file_name}.ffconv"
 	local manifest="${manifest_root}/${file_path#/}.${file_name}.ffconv"
+	if [ ! -f "$manifest" ] && [ -n "${manifest_legacy_root:-}" ] &&
+	   [ -f "$manifest_legacy_root/${file_path#/}.$file_name.ffconv" ]; then
+		legacy_manifest="$manifest_legacy_root/${file_path#/}.$file_name.ffconv"
+	fi
 	local previous_manifest="$manifest" legacy_header
 	if [ -f "$legacy_manifest" ]; then
 		IFS= read -r legacy_header < "$legacy_manifest" || :
@@ -1351,6 +1449,18 @@ encode_file() {
 	fi
 	if [ ! -f "$manifest" ] && [ -f "$legacy_manifest" ]; then previous_manifest="$legacy_manifest"; fi
 	local file_sig="${settings_sig}|fmt=${current_format_out}|copy=${copy_codecs}"
+	if [ "$video_subtitles_status" = "+" ] && [ "$copy_codecs" != "yes" ] && [ "$audio_only" != "yes" ]; then
+		local sub_ext sub_path sub_hash
+		for sub_ext in srt vtt; do
+			sub_path="${folder_sources}${file_path}${input_stem}.$sub_ext"
+			if [ -f "$sub_path" ]; then
+				if command -v sha256sum >/dev/null 2>&1; then sub_hash=$(sha256sum < "$sub_path")
+				else sub_hash=$(shasum -a 256 < "$sub_path"); fi
+				file_sig="$file_sig|sub=$sub_ext:${sub_hash%% *}"
+				break
+			fi
+		done
+	fi
 	if [ "$overwrite_existing" != "yes" ] && manifest_is_complete "$previous_manifest" "$full_path" "$file_sig"; then
 		if [ "$dry_run" != "yes" ] && [ "$previous_manifest" != "$manifest" ]; then
 			if ! mkdir -p -- "${manifest%/*}" || ! migrate_manifest_file "$previous_manifest" "$manifest"; then
@@ -1482,7 +1592,8 @@ encode_file() {
 		IFS=':' read -r x y z <<< "$dur_str"
 		# 10#, а не ${x#0}: на однозначном поле срез ведущего нуля даёт пустую
 		# строку и «arithmetic syntax error» (см. check_hms выше).
-		file_duration=$((10#$x*3600 + 10#$y*60 + 10#$z))
+		file_duration=$((10#$x*3600 + 10#$y*60 + 10#${z%%.*}))
+		[[ $z == *.* && ${z#*.} == *[1-9]* ]] && file_duration=$((file_duration + 1))
 	fi
 
 	# Запасной источник длительности — ответ службы на POST /uploads/{id}/complete.
@@ -1501,7 +1612,10 @@ encode_file() {
 		if remote_upload "$full_path"; then
 			remote_upload_id="$REMOTE_UPLOAD_ID"
 			printf "\n"
-			[ -n "${REMOTE_UPLOAD_DURATION:-}" ] && file_duration="${REMOTE_UPLOAD_DURATION%%.*}"
+			if [ -n "${REMOTE_UPLOAD_DURATION:-}" ]; then
+				file_duration="${REMOTE_UPLOAD_DURATION%%.*}"
+				[[ $REMOTE_UPLOAD_DURATION == *.* && ${REMOTE_UPLOAD_DURATION#*.} == *[1-9]* ]] && file_duration=$((file_duration + 1))
+			fi
 		else
 			printf "\n"
 			REMOTE_UPLOAD_SIDECAR=""
@@ -1534,6 +1648,11 @@ encode_file() {
 	local vf_chain_base="$current_vf_chain"
 	local af_chain_base="$current_af_chain"
 
+	if [ "$start_coding_status" = "+" ] && (( file_duration > 0 && start_coding_value >= file_duration )); then
+		log_msg "FAIL" "Начало фрагмента за концом файла: ${full_path##*/}"
+		put_result "fail"
+		return
+	fi
 	if [ "$length_coding_status" = "+" ]; then
 		local duration="$file_duration"
 
@@ -1631,7 +1750,7 @@ encode_file() {
 	local length_disabled="no"
 	if [ ${#num[@]} -eq 0 ]; then
 		num=(0)
-		if [ -n "$set_length_coding" ]; then
+		if [ -n "$set_length_coding" ] && [ "$start_coding_status" != "+" ]; then
 			log_msg "WARN" "Длительность неизвестна: разбиение пропущено И ограничение длительности снято, файл обрабатывается целиком: ${full_path##*/}"
 			length_disabled="yes"
 		else
@@ -1780,6 +1899,15 @@ encode_file() {
 		fi
 		# F11. Прогресс — против эффективной длины сегмента, а не полной длительности:
 		# с -t L (или split-частями) out_time доходит лишь до L; иначе бар ползёт до крох %.
+		local output_length="$current_set_length"
+		if [ -n "${speed_float:-}" ] && [ "$copy_codecs" != "yes" ]; then
+			if [ -n "$output_length" ]; then
+				output_length="-t $(awk -v t="${output_length#-t }" -v speed="$speed_float" 'BEGIN {printf "%.9f", t/speed}')"
+			fi
+			if [ -n "$out_seek" ]; then
+				out_seek="-ss $(awk -v t="$b" -v speed="$speed_float" 'BEGIN {printf "%.9f", t/speed}')"
+			fi
+		fi
 		local progress_dur="$file_duration"
 		if [[ "$current_set_length" == "-t "* ]]; then
 			progress_dur="${current_set_length#-t }"
@@ -1953,8 +2081,24 @@ encode_file() {
 			:
 		# D7. Dry-run
 		elif [ "$dry_run" = "yes" ]; then
-			echo "[DRY-RUN] $ffmpeg -nostdin -hide_banner -strict -2 $hw_decode_args $in_seek -i \"$full_path\" ${subtitles_params[*]} $convert_settings $thread_args ${vf_args[*]} ${af_args[*]} $current_set_length $out_seek \"$out_file\""
+			echo "[DRY-RUN] $ffmpeg -nostdin -hide_banner -strict -2 $hw_decode_args $in_seek -i \"$full_path\" ${subtitles_params[*]} $convert_settings $thread_args ${vf_args[*]} ${af_args[*]} $output_length $out_seek \"$out_file\""
 		else
+			if [ "${#subtitles_params[@]}" -gt 0 ] && { [ "$b" -gt 0 ] || [ -n "$current_set_length" ] || [ -n "${speed_float:-}" ]; }; then
+				local clipped_sub
+				new_run_file subtitle ".${sub_file##*.}"; clipped_sub="$NEW_FILE"
+				if ! window_subtitles "$sub_file" "$clipped_sub" "$b" "${current_set_length#-t }" "${speed_float:-1}"; then
+					log_msg "FAIL" "Не удалось обрезать субтитры: $sub_file"
+					put_result "fail"; any_fail=yes
+					break
+				fi
+				_register_tmp "$clipped_sub"
+				if [ ! -s "$clipped_sub" ]; then
+					subtitles_params=()
+					convert_settings="$convert_settings_base"
+				else
+					subtitles_params[1]="$clipped_sub"
+				fi
+			fi
 			log_msg "INFO" "Кодирование: ${full_path##*/} -> ${out_file##*/}"
 			now_s; local encode_start=$NOW_S
 
@@ -1973,8 +2117,6 @@ encode_file() {
 			# атомарно, поэтому имя цели появляется только у полностью записанного файла.
 			local out_tmp
 			out_tmp="$(partial_path "$out_file")"
-			# Остаток прерванного прогона бывает редко — rm только когда есть что удалять.
-			{ [ -e "$out_tmp" ] || [ -L "$out_tmp" ]; } && rm -f "$out_tmp"
 			# Регистрируем temp для trap'а: при INT/TERM он удаляет недобитый файл,
 			# иначе .ffconv-partial-* остаётся в destination после прерванного прогона.
 			_current_out_tmp="$out_tmp"
@@ -1982,7 +2124,7 @@ encode_file() {
 			"$ffmpeg" -nostdin -hide_banner -strict -2 $hw_decode_args \
 				$in_seek -i "$full_path" "${subtitles_params[@]}" \
 				$convert_settings $thread_args "${vf_args[@]}" "${af_args[@]}" \
-				$current_set_length $out_seek \
+				$output_length $out_seek -abort_on empty_output \
 				-progress "$progress_file" -nostats \
 				"$out_tmp" -y 2>"$err_file" &
 			local ffmpeg_pid=$!
@@ -2153,8 +2295,18 @@ fi
 # Режимы merge (один выход), extract (расширение известно только после ffprobe каждого
 # файла) и frame (выход — каталог) сюда не попадают: там формула выхода другая.
 collisions_file=""
+extract_sources=()
+if [ "$extract_audio_copy" = "yes" ] && [ "$merge_files" != "yes" ]; then
+	while IFS= read -r -d '' _extract_source; do
+		if [ "$dest_inside_source" = "yes" ]; then
+			canon_path "$_extract_source"
+			case "$CANON_PATH" in "$canon_destination"/*) continue ;; esac
+		fi
+		extract_sources+=("$_extract_source")
+	done < <(find_inputs)
+fi
 # У распознавания своя проверка коллизий (ASR_CLAIMED в asr_client.sh): выход — .txt.
-if [ "$merge_files" != "yes" ] && [ "$extract_audio_copy" != "yes" ] && [ "$create_frame" != "yes" ] && [ "$asr_active" != "yes" ]; then
+if [ "$merge_files" != "yes" ] && { [ "$create_frame" != "yes" ] || [ "$extract_audio_copy" = "yes" ]; } && [ "$asr_active" != "yes" ]; then
 	# Оба файла — в своём каталоге прогона (results_dir), а не через mktemp: тот
 	# стоил процессов каждому запуску, а каталог и так удаляется в конце.
 	new_run_file map ""; _cmap="$NEW_FILE"
@@ -2176,7 +2328,13 @@ if [ "$merge_files" != "yes" ] && [ "$extract_audio_copy" != "yes" ] && [ "$crea
 		[ "$save_old_extension" = "yes" ] && _pf_name="${_pf_path##*/}"
 		_pf_fmt="$format_files_out"
 		[ "$copy_codecs" = "yes" ] && _pf_fmt="${_pf_path##*.}"
-		canon_path "${folder_destination}${_pf_dir}${_pf_name}${part_suffix_known}.${_pf_fmt}"
+		_map_pref="$part_suffix_known"
+		if [ "$extract_audio_copy" = "yes" ]; then
+			audio_copy_extension "$_pf_path"
+			_pf_fmt="$AUDIO_COPY_EXT"
+			_map_pref=""
+		fi
+		canon_path "${folder_destination}${_pf_dir}${_pf_name}${_map_pref}.${_pf_fmt}"
 		_pf_out="$CANON_PATH"
 		# TAB-разделитель: в путях он практически не встречается, а перевод строки
 		# ломал бы группировку — такие имена отсеиваем явно.
@@ -2481,7 +2639,7 @@ echo "════════════════════════�
 if [ "${_any_input:-no}" != "yes" ]; then
 	echo "  Входных файлов не найдено: в «${folder_sources}» нет файлов с расширениями из [files] format_files_in (${format_files_in})."
 fi
-echo "  Обработано:  ${total_ok} файлов"
+echo "  Опубликовано результатов: ${total_ok}"
 echo "  Пропущено:   ${total_skip} (уже существуют)"
 echo "  Ошибки:      ${total_fail}"
 if [ -n "${ASR_STOP_REASON:-}" ]; then

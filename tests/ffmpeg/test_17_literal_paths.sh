@@ -35,7 +35,7 @@ fi
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*|*NT*) : ;; *) _ps_skip=1 ;; esac
 if [ -n "${_ps_skip:-}" ] || { ! command -v powershell &>/dev/null && ! command -v pwsh &>/dev/null; }; then
     suite "F1: литеральные пути"
-    skip "Все PS1 literal-path тесты" "PowerShell не найден"
+    skip_required "Все PS1 literal-path тесты" "PowerShell не найден"
     summary
     exit 0
 fi

@@ -221,7 +221,7 @@ _doctor_out=$(
     ffmpeg="$_doctor_file"
     # shellcheck disable=SC2034
     remote_enabled=no
-    command() { return 1; }
+    command() { if [ "${2:-}" = "$ffmpeg" ]; then return 1; fi; builtin command "$@"; }
     ffconv_doctor
 ); _doctor_rc=$?
 assert_eq "локальный файл — код 0" "0" "$_doctor_rc"

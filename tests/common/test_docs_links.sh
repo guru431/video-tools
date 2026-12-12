@@ -62,6 +62,10 @@ suite "markdown-ссылки ведут на существующие файлы
 broken_links=""
 for d in "${docs[@]}"; do
     [ -f "$d" ] || continue
+    if ! { : < "$d"; } 2>/dev/null; then
+        fail "документ читается: ${d#$PROJECT_DIR/}" "доступен" "отказ чтения"
+        continue
+    fi
     dir="$(dirname "$d")"
     while IFS= read -r target; do
         [ -n "$target" ] || continue
@@ -85,7 +89,7 @@ suite "пути в inline-коде документации существуют
 # с известным расширением. Иначе в выборку попадут команды, ключи и regexp'ы.
 broken_paths=""
 for d in "${docs[@]}"; do
-    [ -f "$d" ] || continue
+    [ -f "$d" ] && { : < "$d"; } 2>/dev/null || continue
     while IFS= read -r p; do
         [ -n "$p" ] || continue
         is_excluded "$p" && continue

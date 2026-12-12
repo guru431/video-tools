@@ -166,6 +166,11 @@ fail() {
     return 0
 }
 
+skip_required() {
+    _tally R
+    echo -e "  ${YELLOW}○${NC} $1 (обязательная проверка пропущена: ${2:-})"
+}
+
 skip() {
     _tally S
     echo -e "  ${YELLOW}○${NC} $1 (пропущен: ${2:-})"
@@ -276,11 +281,13 @@ summary() {
     # процессов на каждый тест-файл.
     local _t
     TESTS_PASS=0; TESTS_FAIL=0; TESTS_SKIP=0
+    local required_skips=0
     while IFS= read -r _t; do
         case "$_t" in
             P) TESTS_PASS=$((TESTS_PASS + 1)) ;;
             F) TESTS_FAIL=$((TESTS_FAIL + 1)) ;;
             S) TESTS_SKIP=$((TESTS_SKIP + 1)) ;;
+            R) TESTS_SKIP=$((TESTS_SKIP + 1)); required_skips=$((required_skips + 1)) ;;
         esac
     done 2>/dev/null < "$TESTS_RESULT_FILE"
     local total=$((TESTS_PASS + TESTS_FAIL + TESTS_SKIP))
@@ -290,7 +297,7 @@ summary() {
     # Machine-readable итог для run_tests.sh: раньше runner вытаскивал числа из
     # ✓/✗/○-глифов человеческой строки выше — это ломается от смены оформления,
     # цветов и локали. Строка ниже — контракт между framework и runner.
-    echo "TESTS_RESULT pass=$TESTS_PASS fail=$TESTS_FAIL skip=$TESTS_SKIP"
+    echo "TESTS_RESULT pass=$TESTS_PASS fail=$TESTS_FAIL skip=$TESTS_SKIP required_skip=$required_skips"
     if [ "$TESTS_FAIL" -gt 0 ]; then
         return 1
     fi

@@ -313,7 +313,7 @@ if "%quality%"=="92" (
 :: %save_settings%-расширении — используем плейсхолдеры (LE для <=, Q для ")
 :: и подменяем через string substitution после блока IF.
 if %fmt%==0 (
-    if %quality%==0 set "save_settings=-f bestaudio[ext=m4a]/bestaudio"
+    if %quality%==0 set "save_settings=-f bestaudio[ext=m4a]/bestaudio/best"
     if %quality%==1 set "save_settings=-f Qbestaudio[ext=m4a]+bestvideo[heightLE360][vcodec^=avc1]/bestaudio+bestvideo[heightLE360]Q"
     if %quality%==2 set "save_settings=-f Qbestaudio[ext=m4a]+bestvideo[heightLE480][vcodec^=avc1]/bestaudio+bestvideo[heightLE480]Q"
     if %quality%==3 set "save_settings=-f Qbestaudio[ext=m4a]+bestvideo[heightLE720][vcodec^=avc1]/bestaudio+bestvideo[heightLE720]Q"
@@ -409,7 +409,8 @@ set "embed_arg="
 if "%quality%"=="91" goto :extra_done
 if "%quality%"=="92" goto :extra_done
 :: Архив + встраивание метаданных/глав — только для реальной загрузки (не субтитры 91/92).
-set "archive_arg=--download-archive "!folder!\download_archive.txt""
+set "archive_path=!folder!\download_archive.txt"
+set "archive_arg=--download-archive "!archive_path!""
 set "embed_arg=--embed-metadata --embed-chapters"
 
 :: ── Аудио-формат (актуально только для качества 0) ───────────────────────
@@ -429,6 +430,7 @@ for %%v in (0 1 2 3) do if "!audiofmt_choice!"=="%%v" set "_ok=1"
 if not defined _ok set "audiofmt_choice=0"
 
 if "%quality%"=="0" (
+    set "audiofmt_arg=--extract-audio --audio-quality 0"
     if "%audiofmt_choice%"=="1" set "audiofmt_arg=--extract-audio --audio-format mp3 --audio-quality 0"
     if "%audiofmt_choice%"=="2" set "audiofmt_arg=--extract-audio --audio-format m4a --audio-quality 0"
     if "%audiofmt_choice%"=="3" set "audiofmt_arg=--extract-audio --audio-format opus --audio-quality 0"
@@ -552,6 +554,11 @@ if not "%translate_lang%"=="" (
     for /f "delims=" %%g in ('powershell -NoProfile -Command "[guid]::NewGuid().ToString('N')" ^<nul 2^>nul') do set "_dl_manifest=%TEMP%\ytdlp_manifest_%%g.txt"
     break>"!_dl_manifest!"
     set "manifest_arg=--print-to-file "after_move:filepath" "!_dl_manifest!""
+    set "staged_archive=!_dl_manifest!.archive"
+    set "keep_original=0"
+    set /p "keep_original=Сохранить оригинал рядом с переводом? [1 - да, 0 - нет]: "
+    if exist "!archive_path!" (copy /y "!archive_path!" "!staged_archive!" >nul || exit /b 1)
+    set "archive_arg=--download-archive "!staged_archive!""
 )
 
 "!dlp!" !cookie_arg! !deno_arg! !manifest_arg! !audiofmt_arg! !sb_arg! !subsvid_arg! !archive_arg! !embed_arg! --retries 10 --fragment-retries 10 --file-access-retries 5 --socket-timeout 30 --concurrent-fragments 4 -c -i -w --windows-filenames --compat-options filename-sanitization -o "!folder!\%file_tpl%" !save_settings!!sections_arg! "!url!"
@@ -717,15 +724,21 @@ if not "%translate_lang%"=="" (
             echo Объединение аудиодорожек ^(режим: %translate_mode%^)...
             rem %%~xE сохраняет исходное расширение (.mp4/.mkv/.webm) — иначе -c:v copy
             rem VP9/AV1 в mp4-контейнер может упасть; move ниже целит в оригинальное имя.
-            rem Имя выхода собираем ПОДСТРОКАМИ: %%~dpnE прошло бы ту же подстановку
-            rem и снова потеряло "!" в названии ролика.
             set "a_codec=aac"
-            if /i "!_vf_ext!"==".webm" (
-                set "a_codec=libopus"
-                set "output_file=!video_file:~0,-5!_translated.webm"
-            ) else (
-                set "output_file=!video_file:~0,-4!_translated!_vf_ext!"
+            if /i "!_vf_ext!"==".webm" set "a_codec=libopus"
+            set "merge_dir="
+            set "YTDLP_VIDEO_FILE=!video_file!"
+            set "merge_dir_file=!temp_dir!\merge-dir.txt"
+            set "YTDLP_MERGE_DIR_FILE=!merge_dir_file!"
+            powershell -NoProfile -Command "try { $dir = Join-Path ([IO.Path]::GetDirectoryName($env:YTDLP_VIDEO_FILE)) ('.yt-' + [Guid]::NewGuid().ToString('N').Substring(0,16)); $null=[IO.Directory]::CreateDirectory($dir); [IO.File]::WriteAllText($env:YTDLP_MERGE_DIR_FILE,$dir + [Environment]::NewLine,[Text.UTF8Encoding]::new($false)) } catch {exit 1}" <nul
+            set "merge_dir="
+            if exist "!merge_dir_file!" <"!merge_dir_file!" set /p "merge_dir="
+            if not defined merge_dir (
+                echo ОШИБКА: не удалось создать каталог мержа
+                rmdir /s /q "!temp_dir!" 2>nul
+                goto :skip_translate
             )
+            set "output_file=!merge_dir!\result!_vf_ext!"
 
             rem `-map 0:a` переносит ВСЕ оригинальные дорожки, поэтому индекс перевода равен
             rem их числу, а не единице: при двух оригиналах metadata для a:1 села бы на второй
@@ -757,13 +770,24 @@ if not "%translate_lang%"=="" (
             set "ff_rc=!errorlevel!"
             if "!ff_rc!"=="0" (
                 if exist "!output_file!" (
-                    move /y "!output_file!" "!video_file!" >nul
+                    set "translation_target=!video_file!"
+                    if "!keep_original!"=="1" (
+                        if /i "!_vf_ext!"==".webm" (set "translation_target=!video_file:~0,-5!_translated.webm") else set "translation_target=!video_file:~0,-4!_translated!_vf_ext!"
+                    )
+                    if "!keep_original!"=="1" if exist "!translation_target!" (
+                        echo ОШИБКА: отдельный перевод уже существует: !translation_target!
+                        rmdir /s /q "!merge_dir!" 2>nul
+                        rmdir /s /q "!temp_dir!" 2>nul
+                        goto :skip_translate
+                    )
+                    move /y "!output_file!" "!translation_target!" >nul
                     rem F4: rename не считаем успехом вслепую — проверяем errorlevel move.
                     rem При отказе (файл занят/нет прав) оригинал остаётся, перевод не
                     rem выдаётся за успешный (translate_ok не выставляется).
                     set "mv_rc=!errorlevel!"
                     if "!mv_rc!"=="0" (
-                        echo Перевод добавлен успешно^^!
+                        echo Перевод добавлен: !translation_target!
+                        if "!keep_original!"=="1" echo Оригинал: !video_file!
                         set "translate_ok=1"
                     ) else (
                         echo ОШИБКА: не удалось заменить оригинал переведённым файлом
@@ -783,10 +807,23 @@ if not "%translate_lang%"=="" (
         if not defined video_file echo ОШИБКА: yt-dlp не сообщил ни одного медиафайла — переводить нечего
 
         rem Очистка
+        if defined merge_dir rmdir "!merge_dir!" 2>nul
         rmdir /s /q "!temp_dir!" 2>nul
     )
 )
 :skip_translate
+if defined translate_ok if exist "!staged_archive!" (
+    set "archive_has_entries="
+    for %%Z in ("!archive_path!") do if %%~zZ GTR 0 set "archive_has_entries=1"
+    if defined archive_has_entries (
+        findstr /v /l /x /g:"!archive_path!" "!staged_archive!" > "!staged_archive!.delta"
+        type "!staged_archive!.delta" >> "!archive_path!" || set "translate_ok="
+        del "!staged_archive!.delta" 2>nul
+    ) else (
+        type "!staged_archive!" >> "!archive_path!" || set "translate_ok="
+    )
+)
+if defined staged_archive del "!staged_archive!" 2>nul
 if defined _dl_manifest del "!_dl_manifest!" 2>nul
 
 :: F14: перевод был запрошен, загрузка удалась, но переведённого файла нет → это НЕ
@@ -876,11 +913,11 @@ rem как имя переменной. Локальные имена с пре�
 call :strlen folder _lt_flen
 set /a _lt_budget=259 - _lt_flen - 1 - 32
 rem Плейлист: литералы 6 + %(playlist_index)03d 4 + %(ext)s 5 = 15
-call :limit_calc 15 1
-set "playlist_tpl=%%(uploader).!_lt_u!s\%%(playlist).!_lt_p!s\%%(playlist_index)03d - %%(title).!_lt_t!U.%%(ext)s"
+call :limit_calc 29 1
+set "playlist_tpl=%%(uploader).!_lt_u!s\%%(playlist).!_lt_p!s\%%(playlist_index)03d - %%(title).!_lt_t!U [%%(id)s].%%(ext)s"
 rem Одиночное видео: литералы 5 + %(upload_date)s 8 + %(ext)s 5 = 18, плейлиста нет
-call :limit_calc 18 0
-set "output_tpl=%%(uploader).!_lt_u!s\%%(upload_date)s - %%(title).!_lt_t!U.%%(ext)s"
+call :limit_calc 32 0
+set "output_tpl=%%(uploader).!_lt_u!s\%%(upload_date)s - %%(title).!_lt_t!U [%%(id)s].%%(ext)s"
 exit /b 0
 
 rem %1 = размер фиксированной части шаблона, %2 = 1 если в шаблоне есть %(playlist)s.

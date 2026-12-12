@@ -14,7 +14,7 @@ for _c in powershell.exe powershell pwsh; do
 done
 if [ -z "$PS_BIN" ]; then
     suite "remote PS1"
-    skip "PS1-модуль клиента" "PowerShell не найден"
+    skip_required "PS1-модуль клиента" "PowerShell не найден"
     summary
     exit 0
 fi

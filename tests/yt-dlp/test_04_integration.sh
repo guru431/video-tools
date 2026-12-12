@@ -205,6 +205,55 @@ else
     fail "dry-run печатает [DRY-RUN]" "метка [DRY-RUN] в выводе" "её нет — скрипт упал до печати команды"
 fi
 
+suite "Нативный yt-dlp: CRLF, повтор и два ID с одним заголовком"
+case "$OSTYPE" in
+msys*|cygwin*)
+    if command -v yt-dlp.exe >/dev/null 2>&1 && command -v ffmpeg.exe >/dev/null 2>&1; then
+        native=$(mktemp -d "${TMPDIR:-/tmp}/yt_native_XXXXXX")
+        native_win=$(cygpath -am "$native")
+        manifest="$native/media.txt"
+        native_archive="$native/archive.txt"
+        native_template='%(title)s [%(id)s].%(ext)s'
+        for id in first second; do
+            color=red
+            [ "$id" != second ] || color=blue
+            if ! ffmpeg.exe -hide_banner -loglevel error -f lavfi -i "color=$color:s=32x32:d=0.25" -c:v libx264 -y "$native/$id.mp4"; then
+                fail "создан MP4 для $id" "успех FFmpeg" "ошибка"
+                continue
+            fi
+            printf '{"id":"%s","title":"fixture","ext":"mp4","protocol":"file","extractor":"generic","extractor_key":"Generic","url":"file:///%s/%s.mp4","webpage_url":"https://example.invalid/fixture"}\n' \
+                "$id" "$native_win" "$id" > "$native/$id.json"
+            yt-dlp.exe --ignore-config --enable-file-urls --no-warnings --no-overwrites \
+                --load-info-json "$native/$id.json" -o "$native/$native_template" \
+                --download-archive "$native_archive" --print-to-file after_move:filepath "$manifest" >/dev/null
+            assert_eq "скачан $id" 0 "$?"
+            assert_eq "штатное имя различает ID $id" 1 "$(grep -icE "fixture .*${id}.*\\.mp4" "$manifest")"
+        done
+        production_paths=$(source "$YTDLP_SCRIPT"; manifest_video_paths "$manifest")
+        assert_eq "Bash прочитал два пути из нативного манифеста" 2 "$(printf '%s\n' "$production_paths" | grep -c 'fixture .*\.mp4$')"
+        test_ps="$native/read-manifest.ps1"
+        cat > "$test_ps" <<'PS1'
+param($Script, $Manifest)
+$env:YTDLP_TEST = '1'
+. $Script
+$actual = @(Get-ManifestMedia $Manifest)
+if ($actual.Count -ne 2) { exit 1 }
+PS1
+        powershell.exe -NoProfile -File "$(cygpath -am "$test_ps")" -Script "$(cygpath -am "$PROJECT_DIR/yt-dlp/Downloading_from_YouTube_v21.ps1")" -Manifest "$(cygpath -am "$manifest")"
+        assert_eq "PowerShell прочитал оба абсолютных пути" 0 "$?"
+        before=$(wc -c < "$manifest")
+        yt-dlp.exe --ignore-config --enable-file-urls --no-warnings --no-overwrites \
+            --load-info-json "$native/first.json" -o "$native/$native_template" \
+            --download-archive "$native_archive" --print-to-file after_move:filepath "$manifest" >/dev/null
+        assert_eq "архив не выдал повторный after_move" "$before" "$(wc -c < "$manifest")"
+        assert_eq "в архиве два ID" 2 "$(wc -l < "$native_archive" | tr -d ' ')"
+        rm -rf -- "$native"
+    else
+        skip_required "стык с нативным yt-dlp" "нужны yt-dlp.exe и ffmpeg.exe"
+    fi ;;
+*) skip "стык с нативным yt-dlp" "проверка Windows CRLF" ;;
+esac
+
 # ── Cleanup (боевой yt-dlp/config.ini не трогали) ─────────────
 rm -f "$TEST_CONFIG"
 rm -f "$YTDLP_LOG"

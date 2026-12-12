@@ -189,7 +189,7 @@ assert_contains     "F4: отказ rename даёт явную ошибку"    
 assert_eq           "F4: отказ rename → rc=1"                          "1" "$RC"
 rm -rf "$W4"
 # Source-scan: mv/Move-Item/move проверяются на всех платформах.
-assert_contains "F4 (SH): mv в условии (проверка exit code)"  "if mv \"\$output_file\" \"\$video_file\"" "$SH_SRC"
+assert_contains "F4 (SH): mv в условии (проверка exit code)"  'elif mv -- "$output_file" "$video_file"' "$SH_SRC"
 assert_contains "F4 (PS1): Move-Item -ErrorAction Stop"       'Move-Item -LiteralPath $outputFile -Destination $latestVideo.FullName -Force -ErrorAction Stop' "$PS1_SRC"
 assert_contains "F4 (CMD): errorlevel move проверяется"       'set "mv_rc=!errorlevel!"' "$CMD_SRC"
 
@@ -279,7 +279,7 @@ https://www.youtube.com#frag"
     assert_contains "CMD F13: регистр хоста не важен"        "P[https://WWW.YOUTUBE.COM/watch]=youtube" "$f13_out"
     assert_contains "CMD F13: fragment отрезается"           "P[https://www.youtube.com#frag]=youtube" "$f13_out"
 else
-    skip "CMD F13 behavioral: cmd.exe недоступен"
+    skip_required "CMD F13 behavioral: cmd.exe недоступен"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -327,7 +327,7 @@ if cmd //c "exit 0" &>/dev/null; then
         assert_contains "CMD: «$v» отвергнут (начало и конец)" "T[$v]=[][]" "$tt_out"
     done
 else
-    skip "CMD: грамматика времени обрезки — cmd.exe недоступен"
+    skip_required "CMD: грамматика времени обрезки — cmd.exe недоступен"
 fi
 
 suite "SH: SIGTERM останавливает vot до удаления временного каталога"

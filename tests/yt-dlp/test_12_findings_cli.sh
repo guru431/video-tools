@@ -26,7 +26,7 @@ suite "Y1: \$qi присвоен до создания манифеста заг
 # режим «только субтитры» (qi 7/8) — но $qi присваивался НИЖЕ, в блоке «Формат».
 # На первой итерации он был $null, `$null -lt 7` истинно, и манифест создавался всегда.
 qi_assign=$(grep -n '^\s*\$qi\s*=\s*\$comboQuality\.SelectedIndex' "$YT_PS1" | head -1 | cut -d: -f1)
-qi_use=$(grep -n 'cfg_useArchive -eq "true" -and \$qi -lt 7)) {' "$YT_PS1" | head -1 | cut -d: -f1)
+qi_use=$(grep -nF 'if ($qi -lt 7) {' "$YT_PS1" | head -1 | cut -d: -f1)
 if [ -n "$qi_assign" ] && [ -n "$qi_use" ] && [ "$qi_assign" -lt "$qi_use" ]; then
     pass "\$qi присваивается выше условия манифеста"
 else
@@ -96,7 +96,7 @@ EOF
     assert_contains "регистр схемы игнорируется"  '"HTTPS://YOUTU.BE/X" OK'     "$out"
     rm -rf "$T"
 else
-    skip "Поведенческая проверка среза схемы URL" "cmd недоступен"
+    skip_required "Поведенческая проверка среза схемы URL" "cmd недоступен"
 fi
 
 # ══════════════════════════════════════════════════════════════
@@ -148,7 +148,7 @@ CMDEOF
     assert_contains "отрицательное отвергается" '-1 -- 9.9'    "$out"
     rm -rf "$T"
 else
-    skip "Поведенческая проверка :read_vol" "cmd недоступен"
+    skip_required "Поведенческая проверка :read_vol" "cmd недоступен"
 fi
 
 # ══════════════════════════════════════════════════════════════

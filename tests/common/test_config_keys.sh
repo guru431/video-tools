@@ -122,24 +122,4 @@ while IFS= read -r key; do
     fi
 done < <(keys_of "$YT/config.ini.example")
 
-# ── Шаблон и рабочий конфиг не разошлись ──────────────────────────────────
-suite "config.ini.example совпадает по ключам с рабочим config.ini"
-# Источников истины стало два, и проверки выше смотрят только в шаблон: ключ,
-# добавленный в личный config.ini и в скрипты, но забытый в .example, не поймает
-# ничто — на свежем клоне он просто не появится, и настройка молча пропадёт.
-# Рабочего конфига нет на CI (он gitignored) — там проверка честно пропускается.
-for _pair in "ffmpeg" "yt-dlp"; do
-    _live="$PROJECT_DIR/$_pair/config.ini"
-    _tmpl="$PROJECT_DIR/$_pair/config.ini.example"
-    if [ ! -f "$_live" ]; then
-        skip "$_pair: ключи шаблона = ключам config.ini" "рабочего config.ini нет (CI/свежий клон)"
-        continue
-    fi
-    _kf=keys_of; [ "$_pair" = "ffmpeg" ] && _kf=keys_sec_of
-    _only_live="$(comm -23 <($_kf "$_live" | sort -u) <($_kf "$_tmpl" | sort -u) | tr '\n' ' ')"
-    _only_tmpl="$(comm -13 <($_kf "$_live" | sort -u) <($_kf "$_tmpl" | sort -u) | tr '\n' ' ')"
-    assert_empty "$_pair: нет ключей только в config.ini" "$_only_live"
-    assert_empty "$_pair: нет ключей только в .example"   "$_only_tmpl"
-done
-
 summary

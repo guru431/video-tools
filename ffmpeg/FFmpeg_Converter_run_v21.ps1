@@ -137,6 +137,7 @@ if (-not [System.IO.Path]::IsPathRooted($folder_destination)) { $folder_destinat
 $audio_only          = Read-Config "audio_only"          "options" "no"
 $merge_files         = Read-Config "merge_files"         "options" "no"
 $create_frame        = Read-Config "create_frame"        "options" "no"
+$contact_sheet       = Read-Config "contact_sheet"       "options" "0"
 $copy_codecs         = Read-Config "copy_codecs"         "options" "no"
 $extract_audio_copy  = Read-Config "extract_audio_copy"  "options" "no"
 $overwrite_existing  = Read-Config "overwrite_existing"  "options" "no"
@@ -195,6 +196,7 @@ $asr_pinned_pubkey   = Read-Config "pinned_pubkey" "asr" ""
 $asr_language        = Read-Config "language" "asr" "ru"
 $asr_diarize         = Read-Config "diarize" "asr" "yes"
 $asr_num_speakers    = Read-Config "num_speakers" "asr" ""
+$asr_audio_track     = Read-Config "audio_track" "asr" "1"
 
 $save_old_extension = Read-Config "save_old_extension" "other" "no"
 $format_files_in    = Read-Config "format_files_in"    "other" "3gp,avi,flv,mp4,mpg,mpeg,wmv,mov,asf,mkv,m4v,webm,mts,vob,m4b,mp3,wma,ogg,m4a,aac"
@@ -234,17 +236,34 @@ function Invoke-FfconvDoctor {
 		$v = ''
 		try { $v = "$(& $p -version 2>$null | Select-Object -First 1)" } catch {}
 		Write-Host ('  {0,-14} {1,-8} {2}' -f 'ffmpeg', 'есть', $(if ($v) { $v } else { $p }))
-	} elseif ($remote_enabled -eq 'yes') {
+	} elseif ($remote_enabled -eq 'yes' -and $asr_enabled -ne 'yes') {
 		Write-Host ('  {0,-14} {1,-8} {2}' -f 'ffmpeg', 'НЕТ', 'тонкий клиент: считает служба; локально недоступны проверка результата и длительность')
 	} else {
 		Write-Host ('  {0,-14} {1,-8} {2}' -f 'ffmpeg', 'НЕТ', 'КОНВЕРТАЦИЯ НЕВОЗМОЖНА — это основной инструмент')
 		$rc = 1
+	}
+	if ($asr_enabled -eq 'yes') {
+		$curlPath = if ($env:CURL_BIN) { $env:CURL_BIN } else { 'curl.exe' }
+		if ((Test-Path -LiteralPath $curlPath -PathType Leaf) -or (Get-Command $curlPath -CommandType Application -ErrorAction SilentlyContinue)) {
+			Write-Host "  curl           есть     $curlPath"
+		} else {
+			Write-Host "  curl           НЕТ      распознавание речи требует curl"
+			$rc = 1
+		}
+		if (-not $asr_endpoint) {
+			Write-Host "  ASR: задайте [asr] endpoint"
+			$rc = 1
+		}
 	}
 	Write-Host ""
 	Write-Host "Настройки, влияющие на раскладку файлов и на то, где идёт счёт:"
 	$srcNote = if (Test-Path -LiteralPath $folder_sources -PathType Container) { '' } else { '   ← каталога НЕТ' }
 	Write-Host "  Источник:    $folder_sources$srcNote"
 	Write-Host "  Назначение:  $folder_destination"
+	if ($folder_destination) {
+		. (Join-Path $PSScriptRoot 'state_paths.ps1')
+		Get-FFconvStateReport $folder_destination | ForEach-Object { Write-Host $_ }
+	}
 	Write-Host "  Расширения:  $format_files_in"
 	Write-Host "  Лог:         $(if ($enable_log -eq 'yes') { $log_file } else { 'выключен' })"
 	$remNote = ''
@@ -269,6 +288,14 @@ function Invoke-FfconvDoctor {
 # (BASH_SOURCE == $0) и с $env:YTDLP_TEST в yt-dlp GUI. Копия успела разойтись с
 # оригиналом, а тест паритета SH↔PS1 и вовсе сравнивал копию с копией.
 if ($env:FFCONV_TEST -ne '1') {
+	if ($args.Count -gt 0 -and $args[0] -ceq '--asr-restore') {
+		if ($args.Count -ne 2) { Write-Host "Использование: --asr-restore FILE.asr.json"; exit 1 }
+		try {
+			. (Join-Path $PSScriptRoot 'asr_client.ps1')
+			Restore-AsrTranscript $args[1]
+			exit 0
+		} catch { Write-Host "Ошибка ASR: $_"; exit 1 }
+	}
 	# Флаги — те же, что у run_v21.sh. --remote-selftest — боевая проверка удалённого
 	# пути на пробном ролике: иначе первый настоящий контакт со службой происходит на
 	# пакете из двухсот файлов, и всё, что расходится на стыке, выясняется там же.
@@ -281,6 +308,7 @@ if ($env:FFCONV_TEST -ne '1') {
 			{ $_ -ceq '-h' -or $_ -ceq '--help' } {
 				Write-Host "Использование: $(Split-Path -Leaf $PSCommandPath) [--remote-selftest] [--doctor]"
 				Write-Host "  --remote-selftest  прогнать удалённый путь целиком на пробном ролике и выйти"
+				Write-Host "  --asr-restore FILE.asr.json   восстановить TXT из сохранённых данных"
 				Write-Host "  --doctor           отчёт об окружении: что найдено, где и что без него не работает"
 				exit 0
 			}

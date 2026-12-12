@@ -28,13 +28,13 @@ CMD_SCRIPT="$REPO_DIR/yt-dlp/Downloading_from_YouTube_v21.cmd"
 
 if ! cmd //c "exit 0" &>/dev/null; then
     suite "CMD yt-dlp: сквозной прогон"
-    skip "Сквозной прогон CMD" "cmd.exe не доступен"
+    skip_required "Сквозной прогон CMD" "cmd.exe не доступен"
     summary
     exit 0
 fi
 if ! command -v powershell >/dev/null 2>&1; then
     suite "CMD yt-dlp: сквозной прогон"
-    skip "Сквозной прогон CMD" "powershell не доступен (нужен для сборки мок-EXE)"
+    skip_required "Сквозной прогон CMD" "powershell не доступен (нужен для сборки мок-EXE)"
     summary
     exit 0
 fi
@@ -143,7 +143,7 @@ PSEOF
 if ! powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$TMP_DIR/build_mock.ps1" 2>/dev/null || printf '%s' "$TMP_DIR/build_mock.ps1")" >/dev/null 2>&1 \
    || [ ! -f "$TMP_DIR/yt-dlp.exe" ]; then
     suite "CMD yt-dlp: сквозной прогон"
-    skip "Сквозной прогон CMD" "не удалось собрать мок-EXE (нет csc от .NET Framework)"
+    skip_required "Сквозной прогон CMD" "не удалось собрать мок-EXE (нет csc от .NET Framework)"
     summary
     exit 0
 fi
@@ -299,7 +299,7 @@ assert_contains "громкость перевода из ввода" "volume=0.
 # безымянной и без языкового тега (replace и dual_track их ставили всегда).
 assert_contains "смешанная дорожка помечена языком перевода" "language=rus" "$SMOKE_LOG"
 assert_contains "смешанная дорожка названа через handler_name" "handler_name" "$SMOKE_LOG"
-assert_contains "перевод объявлен успешным" "Перевод добавлен успешно!" "$SMOKE_OUT"
+assert_contains "перевод объявлен успешным" "Перевод добавлен:" "$SMOKE_OUT"
 
 # ══════════════════════════════════════════════════════════════
 suite "CMD yt-dlp: несколько mp3 от vot — явный отказ до мержа"

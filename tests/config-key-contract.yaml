@@ -42,6 +42,7 @@ ffmpeg:
       - language
       - diarize
       - num_speakers
+      - audio_track
 
 yt-dlp:
   # Нет мёртвых ключей: каждый читается хотя бы в .sh ИЛИ .ps1.

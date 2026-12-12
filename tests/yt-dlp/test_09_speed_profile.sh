@@ -93,7 +93,7 @@ suite "Паритет SH ↔ PS1: одинаковый argv для каждог�
 # платформах: разойтись двум спискам литералов было бы нечем помешать.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*|*NT*) : ;; *) _ps_skip=1 ;; esac
 if [ -n "${_ps_skip:-}" ] || { ! command -v powershell &>/dev/null && ! command -v pwsh &>/dev/null; }; then
-    skip "Паритет SH ↔ PS1" "PowerShell не найден"
+    skip_required "Паритет SH ↔ PS1" "PowerShell не найден"
 else
     PS_CMD="powershell"; command -v pwsh &>/dev/null && PS_CMD="pwsh"
     PS1_WIN=$(cygpath -w "$PS1_SCRIPT" 2>/dev/null || echo "$PS1_SCRIPT")

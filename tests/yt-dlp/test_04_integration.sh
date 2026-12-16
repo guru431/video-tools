@@ -230,6 +230,8 @@ msys*|cygwin*)
             assert_eq "скачан $id" 0 "$?"
             assert_eq "штатное имя различает ID $id" 1 "$(grep -cE "fixture .*${encoded_id}.*\\.mp4" "$manifest")"
         done
+        # Путь к проверяемому скрипту вычислен от корня репозитория.
+        # shellcheck disable=SC1090
         production_paths=$(source "$YTDLP_SCRIPT"; manifest_video_paths "$manifest")
         assert_eq "Bash прочитал два пути из нативного манифеста" 2 "$(printf '%s\n' "$production_paths" | grep -c 'fixture .*\.mp4$')"
         test_ps="$native/read-manifest.ps1"

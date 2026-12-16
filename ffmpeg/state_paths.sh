@@ -22,6 +22,8 @@ ffconv_state_paths() {
 	manifest_root="${state%/}/${digest%% *}"
 	if [ "$legacy" != "$key" ]; then
 		digest=$(printf '%s' "$legacy" | "${hash_cmd[@]}") || return 1
+		# Старый путь читает FFmpeg_Converter_script.sh после вызова этой функции.
+		# shellcheck disable=SC2034
 		manifest_legacy_root="${state%/}/${digest%% *}"
 	fi
 }

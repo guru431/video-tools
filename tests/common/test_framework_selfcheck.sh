@@ -135,10 +135,14 @@ assert_contains "недоступный TMPDIR — явный провал ра�
 suite "STRICT_SKIP: учитывается машинная причина пропуска"
 _strict_block=$(sed -n '/^    if .*STRICT_SKIP.*required_skip.*-gt 0/,/^    fi/p' "$TESTS_DIR/run_tests.sh")
 exercise_strict_skip() {
+    # required_skip читает проверяемое условие из run_tests.sh через eval.
+    # shellcheck disable=SC2034
     local required_skip="$1" skip=2 fail=0
     eval "$_strict_block"
     printf "%s/%s" "$fail" "$skip"
 }
+# STRICT_SKIP читает то же условие при вызове exercise_strict_skip.
+# shellcheck disable=SC2034
 STRICT_SKIP=1
 assert_eq "обязательный пропуск становится провалом" "1/1" "$(exercise_strict_skip 1)"
 assert_eq "допустимые пропуски остаются пропусками" "0/2" "$(exercise_strict_skip 0)"

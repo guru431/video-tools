@@ -64,8 +64,9 @@ assert_contains "таймаут vot из config"    '$_votTimeoutMs = [long]$cfg
 # 0 = «без ограничения» — тот же контракт, что в .sh. Без этой проверки нулевой
 # таймаут означал бы «прервать немедленно», то есть перевод не работал бы вовсе.
 assert_contains "таймаут 0 = без ограничения" '$_votTimeoutMs -gt 0 -and'  "$src"
-# Дочерний yt-dlp пишет UTF-8; без явной кодировки .NET читает его в ANSI-кодировке
-# консоли, и кириллица в именах файлов приходит крякозябрами.
+# У standalone yt-dlp кодировка перенаправленного вывода может остаться ANSI
+# даже с PYTHONIOENCODING. Обе стороны канала должны явно выбрать UTF-8.
+assert_contains "yt-dlp пишет в журнал в UTF-8" '"--encoding", "utf-8"' "$src"
 assert_contains "stdout дочернего yt-dlp — UTF-8"  '$psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8'  "$src"
 assert_contains "PYTHONIOENCODING дочернему yt-dlp" '$psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8"'  "$src"
 # Валидаторы значений config.ini — один вход, а не проверка на каждом месте чтения.

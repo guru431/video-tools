@@ -817,16 +817,16 @@ $_fc.Add($lbl)
 $xPos += 110
 $textBoxUrl = [System.Windows.Forms.TextBox]::new()
 $textBoxUrl.Location = [System.Drawing.Point]::new($xPos, $yPos)
-$textBoxUrl.Size     = [System.Drawing.Size]::new(438, 25)
+$textBoxUrl.Size     = [System.Drawing.Size]::new(406, 25)
 $_fc.Add($textBoxUrl)
 
-$xPos += 446
+$xPos = $textBoxUrl.Right + 8
 $btnPaste = [System.Windows.Forms.Button]::new()
 $btnPaste.Location = [Drawing.Point]::new($xPos,$yPos)
-$btnPaste.Size = [Drawing.Size]::new(112,25)
+$btnPaste.Size = [Drawing.Size]::new(144,25)
 $btnPaste.Text = 'Вставить список'
 $_fc.Add($btnPaste)
-$xPos += 118
+$xPos = $btnPaste.Right + 6
 $btnAddUrl = [System.Windows.Forms.Button]::new()
 $btnAddUrl.Location = [System.Drawing.Point]::new($xPos, $yPos)
 $btnAddUrl.Size     = [System.Drawing.Size]::new(106, 25)
@@ -1784,7 +1784,9 @@ $btnStart.Add_Click({
 
             # continue_on_error: true → -i (пропускать ошибки), false → --abort-on-error.
             $errFlag = if ($cfg_continueOnErr -eq "false") { "--abort-on-error" } else { "--no-abort-on-error" }
-            $command = @("-c", $errFlag, "-w", "--windows-filenames", "--compat-options", "filename-sanitization") + (Build-NetArgs)
+            # У yt-dlp.exe перенаправленный вывод может остаться в ANSI даже с PYTHONIOENCODING.
+            $command = @("-c", $errFlag, "-w", "--windows-filenames", "--compat-options", "filename-sanitization",
+                         "--encoding", "utf-8") + (Build-NetArgs)
             # F13. Точный handshake вместо поиска по mtime: yt-dlp сам сообщает финальный
             # путь каждого готового файла (after_move — уже после post-processor'ов и move).
             # --print-to-file пишет в наш per-process файл, не смешиваясь с прогрессом.

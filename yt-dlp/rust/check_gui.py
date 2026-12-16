@@ -22,6 +22,7 @@ import win32process
 
 APP = Path(__file__).resolve().parents[1]
 NAME = "_VideoDownloaderR_v22.exe"
+WINFORMS = "_VideoDownloader_v22.exe"
 USER = ctypes.windll.user32
 
 
@@ -79,9 +80,30 @@ def media(root, ffmpeg):
 
 
 def control_text(hwnd, field):
+    return window_text(gui.GetDlgItem(hwnd, field))
+
+
+def window_text(hwnd):
     buf = ctypes.create_unicode_buffer(65536)
-    USER.SendMessageW(gui.GetDlgItem(hwnd, field), wc.WM_GETTEXT, len(buf), buf)
+    USER.SendMessageW(hwnd, wc.WM_GETTEXT, len(buf), buf)
     return buf.value
+
+
+def check_url_row(edit, paste, add):
+    label = window_text(paste)
+    assert label == "Вставить список"
+    # WinForms paints its button itself. The URL edit uses the same form font.
+    font = gui.SendMessage(paste, wc.WM_GETFONT) or gui.SendMessage(edit, wc.WM_GETFONT)
+    dc = gui.GetDC(paste)
+    try:
+        old = gui.SelectObject(dc, font)
+        width, _ = gui.GetTextExtentPoint32(dc, label)
+        gui.SelectObject(dc, old)
+    finally:
+        gui.ReleaseDC(paste, dc)
+    left, _, right, _ = gui.GetWindowRect(paste)
+    assert right - left >= width + 16, (label, width, right - left)
+    assert gui.GetWindowRect(edit)[2] < left and right < gui.GetWindowRect(add)[0]
 
 
 def exercise(hwnd, url, dest, ffprobe, downloader):
@@ -125,6 +147,7 @@ def exercise(hwnd, url, dest, ffprobe, downloader):
 
     assert text(101).startswith("yt-dlp: ") and "н/д" not in text(101)
     assert text(113) == "720p" and text(114) == "auto"
+    check_url_row(child(105), child(106), child(107))
     submit("clip.mp4")
     assert (dest / "clip.mp4").stat().st_size
     assert str(downloader) in text(142)
@@ -155,6 +178,26 @@ def exercise(hwnd, url, dest, ffprobe, downloader):
     assert abs(float(info["streams"][0]["duration"]) - 3) < 0.2
 
 
+def exercise_winforms(hwnd, url, dest):
+    # WinForms assigns native control IDs at runtime.
+    controls = []
+    gui.EnumChildWindows(hwnd, lambda h, _: controls.append(h), None)
+    buttons = {window_text(h): h for h in controls if "button" in gui.GetClassName(h).lower()}
+    paste = buttons["Вставить список"]
+    add = next(h for name, h in buttons.items() if name.startswith("Добавить"))
+    edit = min((h for h in controls if ".edit." in gui.GetClassName(h).lower()),
+               key=lambda h: gui.GetWindowRect(h)[1])
+    log = next(h for h in controls if "rich" in gui.GetClassName(h).lower())
+    check_url_row(edit, paste, add)
+    USER.SendMessageW(edit, wc.WM_SETTEXT, 0, url + "/clip1.mp4")
+    gui.SendMessage(add, wc.BM_CLICK, 0, 0)
+    gui.PostMessage(buttons["Начать загрузку"], wc.BM_CLICK, 0, 0)
+    wait(lambda: "Успешно: 1/1" in window_text(log), "WinForms download")
+    assert (dest / "clip1.mp4").stat().st_size
+    assert any(dest.name in line for line in window_text(log).splitlines()
+               if line.startswith("[download] Destination:")), window_text(log)[-1200:]
+
+
 @contextmanager
 def launch(exe, env, startup):
     process, _, pid, _ = win32process.CreateProcess(
@@ -162,14 +205,15 @@ def launch(exe, env, startup):
         env, str(exe.parent.parent), startup)
 
     def form():
-        h = gui.FindWindow("VideoDownloaderR22", None)
+        h = gui.FindWindow(None, "Video Downloader (yt-dlp) v22")
         if h and gui.IsWindowVisible(h) and win32process.GetWindowThreadProcessId(h)[1] == pid:
             return h
         return None
 
     try:
         hwnd = wait(form, "no application window")
-        wait(lambda: gui.IsWindowEnabled(gui.GetDlgItem(hwnd, 102)), "version check")
+        if exe.name == NAME:
+            wait(lambda: gui.IsWindowEnabled(gui.GetDlgItem(hwnd, 102)), "version check")
         yield hwnd
         gui.PostMessage(hwnd, wc.WM_CLOSE, 0, 0)
         assert win32event.WaitForSingleObject(process, 5000) == 0
@@ -232,16 +276,21 @@ def check(root):
     shutil.copyfile(downloader, local)
     for name in ("ffmpeg.exe", "ffprobe.exe"):
         shutil.copyfile(external_tool(name), base / name)
+    winforms = base / WINFORMS
+    shutil.copyfile(APP / WINFORMS, winforms)
     hashes = {p: checksum(p) for p in base.glob("*.exe")}
     media(source, base / "ffmpeg.exe")
-    with launch(exe, env, startup) as hwnd:
-        handler = functools.partial(Fixture, directory=source)
-        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            try:
-                exercise(hwnd, f"http://127.0.0.1:{server.server_port}", dest, base / "ffprobe.exe", local)
-            finally:
-                server.shutdown()
+    handler = functools.partial(Fixture, directory=source)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        try:
+            with launch(winforms, env, startup) as hwnd:
+                exercise_winforms(hwnd, url, dest)
+            with launch(exe, env, startup) as hwnd:
+                exercise(hwnd, url, dest, base / "ffprobe.exe", local)
+        finally:
+            server.shutdown()
     assert not (cache / "VideoDownloaderR").exists()
     assert {p: checksum(p) for p in base.glob("*.exe")} == hashes
 

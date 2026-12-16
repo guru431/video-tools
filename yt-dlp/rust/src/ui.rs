@@ -87,8 +87,8 @@ fn layout(w: &mut Window, s: &Settings) -> Result<()> {
     w.button(DOCTOR, "Проверить окружение", [426, 15, 182, 25]);
     w.button(CHECK, "Проверить обновления", [618, 15, 182, 25]);
     w.child(0, "STATIC", "URL видео:", [22, 50, 108, 20], 0, BOLD);
-    w.edit(URL, "", 130, 50, 438);
-    w.button(PASTE, "Вставить список", [576, 50, 112, 25]);
+    w.edit(URL, "", 130, 50, 406);
+    w.button(PASTE, "Вставить список", [544, 50, 144, 25]);
     w.button(ADD, "Добавить  ↵", [694, 50, 106, 25]);
     w.child(
         QUEUE,

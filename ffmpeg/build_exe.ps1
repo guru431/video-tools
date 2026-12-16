@@ -1,6 +1,6 @@
-﻿$src       = Join-Path $PSScriptRoot 'FFmpeg_Converter_run_win_v21.ps1'
+﻿$src       = Join-Path $PSScriptRoot 'FFmpeg_Converter_run_win_v22.ps1'
 $scriptPs1 = Join-Path $PSScriptRoot 'FFmpeg_Converter_script.ps1'
-$out       = Join-Path $PSScriptRoot '_VideoConverter_v21.exe'
+$out       = Join-Path $PSScriptRoot '_VideoConverter_v22.exe'
 $ps2exePs  = Join-Path $PSScriptRoot '..\tools\ps2exe.ps1'
 $icon      = Join-Path $PSScriptRoot 'converter.ico'
 
@@ -82,7 +82,7 @@ Write-Host "Running Invoke-ps2exe..."
         -noConsole `
         -STA `
         -x64 `
-        -title   "Video Converter (ffmpeg) v21" `
+        -title   "Video Converter (ffmpeg) v22" `
         -version $script:BuildVersion
     Publish-BuiltExe $tmpExe $out
     Write-Host "SUCCESS: $out"

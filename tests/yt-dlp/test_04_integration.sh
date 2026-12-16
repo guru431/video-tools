@@ -11,7 +11,7 @@ MOCKS_DIR="$TESTS_DIR/mocks"
 
 source "$TESTS_DIR/lib/framework.sh"
 
-YTDLP_SCRIPT="$PROJECT_DIR/yt-dlp/Downloading_from_YouTube_v21.sh"
+YTDLP_SCRIPT="$PROJECT_DIR/yt-dlp/Downloading_from_YouTube_v22.sh"
 YTDLP_LOG="/tmp/mock_ytdlp_int_$$.txt"
 OUTPUT_DIR="/tmp/test_ytdlp_out_$$"
 FAKE_URL="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
@@ -240,7 +240,7 @@ $env:YTDLP_TEST = '1'
 $actual = @(Get-ManifestMedia $Manifest)
 if ($actual.Count -ne 2) { exit 1 }
 PS1
-        powershell.exe -NoProfile -File "$(cygpath -am "$test_ps")" -Script "$(cygpath -am "$PROJECT_DIR/yt-dlp/Downloading_from_YouTube_v21.ps1")" -Manifest "$(cygpath -am "$manifest")"
+        powershell.exe -NoProfile -File "$(cygpath -am "$test_ps")" -Script "$(cygpath -am "$PROJECT_DIR/yt-dlp/Downloading_from_YouTube_v22.ps1")" -Manifest "$(cygpath -am "$manifest")"
         assert_eq "PowerShell прочитал оба абсолютных пути" 0 "$?"
         before=$(wc -c < "$manifest")
         yt-dlp.exe --ignore-config --enable-file-urls --no-warnings --no-overwrites \

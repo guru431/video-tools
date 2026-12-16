@@ -14,8 +14,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
 $exes = @(
-    @{ Path = 'ffmpeg/_VideoConverter_v21.exe';  Source = 'ffmpeg/FFmpeg_Converter_run_win_v21.ps1' },
-    @{ Path = 'yt-dlp/_VideoDownloader_v21.exe'; Source = 'yt-dlp/Downloading_from_YouTube_v21.ps1' }
+    @{ Path = 'ffmpeg/_VideoConverter_v22.exe';  Source = 'ffmpeg/FFmpeg_Converter_run_win_v22.ps1' },
+    @{ Path = 'yt-dlp/_VideoDownloader_v22.exe'; Source = 'yt-dlp/Downloading_from_YouTube_v22.ps1' }
 )
 function Get-Sha256([string]$p) { (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash }
 
@@ -27,16 +27,16 @@ function Get-Sha256([string]$p) { (Get-FileHash -Algorithm SHA256 -LiteralPath $
 # коммит сборки обязан быть НЕ СТАРШЕ последнего коммита, тронувшего исходник.
 $commonDeps = @("tools/_build_common.ps1", "tools/ps2exe.ps1")
 $exeDeps = @{
-    'ffmpeg/_VideoConverter_v21.exe'  = @(
-        'ffmpeg/FFmpeg_Converter_run_win_v21.ps1',
+    'ffmpeg/_VideoConverter_v22.exe'  = @(
+        'ffmpeg/FFmpeg_Converter_run_win_v22.ps1',
         'ffmpeg/FFmpeg_Converter_script.ps1',
         'ffmpeg/remote_client.ps1',
         'ffmpeg/asr_client.ps1',
         'ffmpeg/state_paths.ps1',
         'ffmpeg/subtitle_window.ps1',
         'ffmpeg/converter.ico', 'ffmpeg/build_exe.ps1')
-    'yt-dlp/_VideoDownloader_v21.exe' = @(
-        'yt-dlp/Downloading_from_YouTube_v21.ps1',
+    'yt-dlp/_VideoDownloader_v22.exe' = @(
+        'yt-dlp/Downloading_from_YouTube_v22.ps1',
         'yt-dlp/downloader.ico', 'yt-dlp/build_exe.ps1')
 }
 
@@ -122,7 +122,7 @@ try {
             throw 'Изменились версия или компилятор EXE. Требуется пересборка.'
         }
         $stale = Get-StaleExeSources $builtAt
-        $sourcePaths = @($commonDeps + $exeDeps['ffmpeg/_VideoConverter_v21.exe'] + $exeDeps['yt-dlp/_VideoDownloader_v21.exe'])
+        $sourcePaths = @($commonDeps + $exeDeps['ffmpeg/_VideoConverter_v22.exe'] + $exeDeps['yt-dlp/_VideoDownloader_v22.exe'])
         $changes = & git -C $root status --porcelain -- @sourcePaths
         if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Изменились незакоммиченные входы сборки EXE.' }
         if ($stale.Count -gt 0) { throw ("EXE устарели: " + ($stale -join "; ")) }

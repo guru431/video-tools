@@ -62,7 +62,7 @@ load_ffconv_config() {
 	local _psr_on=false
 	if shopt -q patsub_replacement 2>/dev/null; then _psr_on=true; shopt -u patsub_replacement; fi
 	while IFS= read -r line || [ -n "$line" ]; do
-		# Trim через bash parameter expansion (см. yt-dlp/Downloading_from_YouTube_v21.sh
+		# Trim через bash parameter expansion (см. yt-dlp/Downloading_from_YouTube_v22.sh
 		# — sed-fork на Windows Git Bash слишком медленный из-за cygwin overhead).
 		line="${line#"${line%%[![:space:]]*}"}"
 		line="${line%"${line##*[![:space:]]}"}"

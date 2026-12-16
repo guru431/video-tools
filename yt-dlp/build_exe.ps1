@@ -1,5 +1,5 @@
-﻿$src      = Join-Path $PSScriptRoot 'Downloading_from_YouTube_v21.ps1'
-$out      = Join-Path $PSScriptRoot '_VideoDownloader_v21.exe'
+﻿$src      = Join-Path $PSScriptRoot 'Downloading_from_YouTube_v22.ps1'
+$out      = Join-Path $PSScriptRoot '_VideoDownloader_v22.exe'
 $ps2exePs = Join-Path $PSScriptRoot '..\tools\ps2exe.ps1'
 $icon     = Join-Path $PSScriptRoot 'downloader.ico'
 
@@ -34,7 +34,7 @@ Write-Host "Running Invoke-ps2exe..."
         -noConsole `
         -STA `
         -x64 `
-        -title   "Video Downloader (yt-dlp) v21" `
+        -title   "Video Downloader (yt-dlp) v22" `
         -version $script:BuildVersion
     Publish-BuiltExe $tmpExe $out
     Write-Host "SUCCESS: $out"

@@ -9,7 +9,7 @@
 # одна из них не давала сигнала.
 #
 # Проверяем три вещи:
-#   1. markdown-ссылки [текст](относительный/путь) указывают на существующее;
+#   1. ссылки Markdown и пути из HTML-шапок README указывают на существующее;
 #   2. inline-`код`, похожий на путь внутри репозитория, существует;
 #   3. имена EXE в .github/workflows/ci.yml и release-manifest.json совпадают
 #      с файлами на диске (там путь живёт вне markdown и потому мимо пунктов 1-2).
@@ -57,7 +57,7 @@ while IFS= read -r f; do docs+=("$f"); done < <(
 )
 
 # ══════════════════════════════════════════════════════════════
-suite "markdown-ссылки ведут на существующие файлы"
+suite "Ссылки Markdown и HTML ведут на существующие файлы"
 # ══════════════════════════════════════════════════════════════
 broken_links=""
 for d in "${docs[@]}"; do
@@ -78,7 +78,8 @@ for d in "${docs[@]}"; do
         if [ ! -e "$dir/$target" ]; then
             broken_links="$broken_links ${d#$PROJECT_DIR/}→$target"
         fi
-    done < <(grep -oE '\]\([^)]+\)' "$d" | sed -e 's/^](//' -e 's/)$//')
+    done < <(grep -oE '\]\([^)]+\)|(href|src)="[^"]+"' "$d" |
+        sed -e 's/^](//' -e 's/)$//' -e 's/^href="//' -e 's/^src="//' -e 's/"$//')
 done
 assert_empty "нет markdown-ссылок в никуда" "$broken_links"
 

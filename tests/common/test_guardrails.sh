@@ -387,48 +387,39 @@ n_yt=$(grep -c 'TESTS_DIR/yt-dlp/' "$RUNNER_F")
 n_cm=$(grep -c 'TESTS_DIR/common/' "$RUNNER_F")
 
 README_F="$PROJECT_DIR/README.md"
+README_RU_F="$PROJECT_DIR/README.ru.md"
 TESTING_F="$TESTS_DIR/TESTING.md"
 
-# Числа ИЗВЛЕКАЕМ и сравниваем численно. Прежняя версия этой проверки искала
-# подстроку ("$n файлов") и была фиктивной: "6 файлов" находится внутри
-# "16 файлов", поэтому она не могла упасть и давала ложную уверенность.
-# Дерево структуры (строки вида "# N тест-файлов" / "# N файлов (").
-# Окончание зависит от самого числа (19 файлов, 23 файла, 21 файл), поэтому
-# шаблон принимает все три формы: иначе он вынуждал бы писать в README неграмотно.
-readme_ff=$(grep -oE '# [0-9]+ тест-файл(ов|а)?' "$README_F" | sed -n 1p | grep -oE '[0-9]+')
-readme_yt=$(grep -oE '# [0-9]+ тест-файл(ов|а)?' "$README_F" | sed -n 2p | grep -oE '[0-9]+')
-readme_cm=$(grep -oE '# [0-9]+ файл(ов|а)?' "$README_F" | sed -n 1p | grep -oE '[0-9]+')
-assert_eq "README (дерево): ffmpeg-файлов = runner" "$n_ff" "${readme_ff:-НЕ_НАЙДЕНО}"
-assert_eq "README (дерево): yt-dlp-файлов = runner" "$n_yt" "${readme_yt:-НЕ_НАЙДЕНО}"
-assert_eq "README (дерево): common-файлов = runner" "$n_cm" "${readme_cm:-НЕ_НАЙДЕНО}"
+# Обе версии README называют число файлов в дереве, команде и заголовке таблицы.
+# Сравниваем целое поле (6 не должно совпадать с 16), без зависимости от склонения.
+check_readme_counts() {
+    local doc="$1" dir="$2" title="$3" expected="$4" line tree="" usage="" heading=""
+    while IFS= read -r line; do
+        case "$line" in
+            *" $dir/"*" # "*) tree=${line#*# } ;;
+            "bash tests/run_tests.sh $dir "*"# "*) usage=${line#*# } ;;
+            "### $title tests ("*|"### Тест-модули $title ("*) heading=${line#*\(} ;;
+        esac
+    done < "$doc"
+    assert_eq "${doc##*/} (дерево): $dir = runner" "$expected" "${tree%% *}"
+    assert_eq "${doc##*/} (примеры): $dir = runner" "$expected" "${usage%% *}"
+    assert_eq "${doc##*/} (заголовок): $dir = runner" "$expected" "${heading%% *}"
+}
 
-# Блок примеров запуска (строки "bash tests/run_tests.sh <модуль> ... N файлов").
-# Запятая перед числом НЕ обязательна: раньше числа файлов стояли после числа тестов
-# ("(617 тестов, 18 файлов)"), теперь тестов в документах нет — см. проверку ниже.
-usage_ff=$(grep -oE 'run_tests\.sh ffmpeg[^#]*#[^)]*[0-9]+ файл(ов|а)?' "$README_F" | grep -oE '[0-9]+ файл(ов|а)?' | grep -oE '[0-9]+')
-usage_yt=$(grep -oE 'run_tests\.sh yt-dlp[^#]*#[^)]*[0-9]+ файл(ов|а)?' "$README_F" | grep -oE '[0-9]+ файл(ов|а)?' | grep -oE '[0-9]+')
-usage_cm=$(grep -oE 'run_tests\.sh common[^#]*#[^)]*[0-9]+ файл(ов|а)?' "$README_F" | grep -oE '[0-9]+ файл(ов|а)?' | grep -oE '[0-9]+')
-assert_eq "README (примеры): ffmpeg-файлов = runner" "$n_ff" "${usage_ff:-НЕ_НАЙДЕНО}"
-assert_eq "README (примеры): yt-dlp-файлов = runner" "$n_yt" "${usage_yt:-НЕ_НАЙДЕНО}"
-assert_eq "README (примеры): common-файлов = runner" "$n_cm" "${usage_cm:-НЕ_НАЙДЕНО}"
+_registered=$(grep -oE '\$TESTS_DIR/(ffmpeg|yt-dlp|common)/test_[a-z0-9_]+\.sh' "$RUNNER_F" | sed 's#.*/##; s#\.sh$##' | sort -u)
+for _doc in "$README_F" "$README_RU_F"; do
+    check_readme_counts "$_doc" ffmpeg FFmpeg "$n_ff"
+    check_readme_counts "$_doc" yt-dlp yt-dlp "$n_yt"
+    check_readme_counts "$_doc" common Common "$n_cm"
 
-# Заголовки таблиц («### Тест-модули Common (N файлов)») тоже несут числа, и они
-# расходились при зелёном guardrail'е: сверялись только дерево и usage-строки.
-hdr_ff=$(grep -oE '### Тест-модули FFmpeg \([0-9]+ файл(ов|а)?\)' "$README_F" | grep -oE '[0-9]+')
-hdr_yt=$(grep -oE '### Тест-модули YT-DLP \([0-9]+ файл(ов|а)?\)' "$README_F" | grep -oE '[0-9]+')
-hdr_cm=$(grep -oE '### Тест-модули Common \([0-9]+ файл(ов|а)?\)' "$README_F" | grep -oE '[0-9]+')
-assert_eq "README (заголовок): ffmpeg-файлов = runner" "$n_ff" "${hdr_ff:-НЕ_НАЙДЕНО}"
-assert_eq "README (заголовок): yt-dlp-файлов = runner" "$n_yt" "${hdr_yt:-НЕ_НАЙДЕНО}"
-assert_eq "README (заголовок): common-файлов = runner" "$n_cm" "${hdr_cm:-НЕ_НАЙДЕНО}"
-
-# Обратная проверка: КАЖДЫЙ зарегистрированный в раннере файл упомянут в таблице
-# README. Числовой сверки для этого мало — именно она была зелёной, когда из
-# таблицы Common пропал test_docs_links: количество совпадало, строки не было.
-_missing_rows=""
-for _reg in $(grep -oE '\$TESTS_DIR/(ffmpeg|yt-dlp|common)/test_[a-z0-9_]+\.sh' "$TESTS_DIR/run_tests.sh" | sed 's#.*/##; s#\.sh$##' | sort -u); do
-    grep -qF -- "\`$_reg\`" "$README_F" || _missing_rows="$_missing_rows $_reg"
+    # Одних чисел мало: так из таблицы Common однажды пропал test_docs_links.
+    _table=$(<"$_doc")
+    _missing_rows=""
+    for _reg in $_registered; do
+        [[ "$_table" == *"| \`$_reg\` |"* ]] || _missing_rows="$_missing_rows $_reg"
+    done
+    assert_empty "каждый зарегистрированный тест упомянут в таблице ${_doc##*/}" "$_missing_rows"
 done
-assert_empty "каждый зарегистрированный тест упомянут в таблице README" "$_missing_rows"
 
 # Числа ТЕСТОВ (в отличие от числа файлов) не сверяет никто и сверить статически нечем:
 # итог зависит от платформы — без CMD/PowerShell suite'ы пропускаются целиком, и один
@@ -437,7 +428,7 @@ assert_empty "каждый зарегистрированный тест упо�
 # и CLAUDE.md повторяли «1479/617/454/408», и эти числа устаревали при каждом новом
 # assert — ровно тот дефект, ради которого писалась проверка числа файлов выше.
 _stale_counts=""
-for _d in "$README_F" "$TESTING_F" "$PROJECT_DIR/CLAUDE.md" "$PROJECT_DIR/AGENTS.md"; do
+for _d in "$README_F" "$README_RU_F" "$TESTING_F" "$PROJECT_DIR/CLAUDE.md" "$PROJECT_DIR/AGENTS.md"; do
     [ -f "$_d" ] || continue
     if ! { : < "$_d"; } 2>/dev/null; then
         fail "документ читается: ${_d#$PROJECT_DIR/}" "доступен" "отказ чтения"
@@ -465,7 +456,7 @@ readme_txt="$(cat "$README_F")"
 
 # Устаревшие версии скриптов в документации: ссылка на v11 «объясняла» файл,
 # которого нет начиная с v12.
-for _d in "$README_F" "$TESTING_F"; do
+for _d in "$README_F" "$README_RU_F" "$TESTING_F"; do
     if grep -qE '_v(1[0-9]|2[01])\.(sh|ps1|cmd)' "$_d" 2>/dev/null; then
         fail "$(basename "$_d"): нет ссылок на версии v10..v21" "нет" "$(grep -oE '[A-Za-z_]+_v(1[0-9]|2[01])\.(sh|ps1|cmd)' "$_d" | head -1)"
     else

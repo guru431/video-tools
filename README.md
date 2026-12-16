@@ -1,443 +1,357 @@
-# Video Tools
+<p align="center">
+  <img src="docs/converter.png" alt="Video Converter" width="80" height="80">
+  &nbsp;
+  <img src="docs/downloader.png" alt="Video Downloader" width="80" height="80">
+</p>
 
-ffmpeg/yt-dlp скрипты для загрузки и конвертации видео. Каждый инструмент реализован на 3 платформах (.sh, .cmd, .ps1), включая GUI (WinForms) и сборку PS1 в EXE через ps2exe. Автоматические тесты на чистом Bash — актуальное число печатает раннер `bash tests/run_tests.sh` (на платформах без CMD/PowerShell часть suite'ов пропускается, поэтому итог зависит от платформы).
+<h1 align="center">Video Tools</h1>
 
----
+<p align="center">
+  <strong>Batch video conversion and downloads with FFmpeg and yt-dlp.</strong><br>
+  Trim a batch of recordings, keep multiple audio tracks or save a playlist with subtitles.
+</p>
 
-## Структура проекта
+<p align="center">
+  <a href="README.md"><strong>English</strong></a> · <a href="README.ru.md">Русский</a><br>
+  <a href="#features">Features</a> · <a href="#screenshots">Screenshots</a> ·
+  <a href="#getting-started">Getting started</a> · <a href="#documentation">Documentation</a>
+</p>
 
-```
-video/
-├── ffmpeg/                              # Конвертер видео/аудио
-│   ├── config.ini.example               # Шаблон настроек (скопировать в config.ini)
-│   ├── FFmpeg_Converter_run_v22.sh      # Загрузчик конфига (Bash)
-│   ├── FFmpeg_Converter_run_v22.cmd     # Загрузчик конфига (CMD)
-│   ├── FFmpeg_Converter_run_v22.ps1     # Загрузчик конфига (PowerShell)
-│   ├── FFmpeg_Converter_run_win_v22.ps1 # GUI (WinForms)
-│   ├── FFmpeg_Converter_script.*        # Основная логика (.sh/.cmd/.ps1)
-│   ├── build_exe.ps1                    # Сборка -> _VideoConverter_v22.exe
-│   ├── converter.ico                    # Значок EXE и окна (рисует tools/make_icons.ps1)
-│   ├── ffmpeg.exe                       # Портативный ffmpeg (нужно скачать, см. ниже)
-│   ├── remote_client.*                  # Клиент удалённого бэкенда (.sh/.ps1)
-│   ├── asr_client.*                     # Клиент сервера распознавания речи (.sh/.ps1)
-│   ├── state_paths.*                    # Каталог состояния назначения (.sh/.ps1)
-│   ├── subtitle_window.ps1              # Границы внешних титров в PowerShell и CMD
-│   └── _VideoConverter_v22.exe          # Скомпилированный GUI
-│
-├── yt-dlp/                              # Загрузчик видео с YouTube и 1000+ сайтов
-│   ├── config.ini.example               # Шаблон настроек (скопировать в config.ini)
-│   ├── Downloading_from_YouTube_v22.sh  # CLI (Bash)
-│   ├── Downloading_from_YouTube_v22.cmd # CLI (Windows)
-│   ├── Downloading_from_YouTube_v22.ps1 # GUI (WinForms)
-│   ├── build_exe.ps1                    # Сборка -> _VideoDownloader_v22.exe
-│   ├── rust/                            # Win32 GUI и сборка _VideoDownloaderR_v22.exe
-│   ├── downloader.ico                   # Значок EXE и окна (рисует tools/make_icons.ps1)
-│   ├── yt-dlp.exe                       # Загрузчик видео (нужно скачать, см. ниже)
-│   ├── ffmpeg.exe / ffprobe.exe         # Нужны для мержа дорожек и AI-перевода
-│   ├── deno.exe                         # JS-рантайм ДЛЯ yt-dlp (YouTube), не для vot
-│   ├── vot-cli-live.exe                 # AI-перевод аудио через Яндекс (опционально)
-│   └── _VideoDownloader_v22.exe         # Скомпилированный GUI
-│
-├── tests/                               # Автоматические тесты
-│   ├── run_tests.sh                     # Точка входа
-│   ├── lib/framework.sh                 # Assert-функции, форматированный вывод
-│   ├── mocks/                           # ffmpeg, ffmpeg.cmd, ffprobe, yt-dlp, curl, vot-cli-live
-│   ├── fixtures/asr/                    # Ответы сервера распознавания и ожидаемые расшифровки (.sh и .ps1)
-│   ├── ffmpeg/test_01..29*.sh           # 29 тест-файлов
-│   ├── yt-dlp/test_01..16*.sh           # 16 тест-файлов
-│   └── common/test_*.sh                 # 11 файлов: кодировки, паритет, guardrail'ы, ссылки в документации, pre-commit, privacy-scan, вырезание комментариев при сборке
-│
-└── README.md
-```
+<p align="center">
+  <img alt="Video Tools v22" src="https://img.shields.io/badge/Video_Tools-v22-6249e8">
+  <img alt="Windows desktop apps" src="https://img.shields.io/badge/desktop-Windows-2878ce">
+  <img alt="Bash for Linux, macOS and Windows" src="https://img.shields.io/badge/Bash-Linux_·_macOS_·_Windows-098577">
+  <img alt="PowerShell and CMD" src="https://img.shields.io/badge/Windows_CLI-PowerShell_·_CMD-555">
+</p>
 
-### Бинарники (не входят в репо)
+[![Twelve timestamped frames from a zoom into the Mandelbrot set, exported by Video Converter](docs/screenshots/contact-sheet.png)](docs/screenshots/contact-sheet.png)
 
-Каждая сторона ищет инструменты **рядом со своим скриптом**, затем в `PATH`. Поэтому
-раскладка разная, и «положить всё в одну папку» не работает:
+<p align="center">
+  <em>One 24-second clip, 12 frames, one PNG.</em> <a href="#make-a-contact-sheet">Make a contact sheet</a>
+</p>
 
-| Инструмент | Куда класть | Зачем он там | Что без него не работает |
-|---|---|---|---|
-| `ffmpeg.exe` | `ffmpeg/` | конвертация | ffmpeg-сторона не работает вовсе (кроме тонкого клиента с `[remote] enabled = yes`) |
-| `ffmpeg.exe` | `yt-dlp/` | склейка `video+audio` и мерж дорожки перевода | все `+`-пресеты отдают немерженные потоки; AI-перевод невозможен |
-| `ffprobe.exe` | `yt-dlp/` | подсчёт аудиодорожек | режим перевода «2 дорожки» (`dual_track`) |
-| `yt-dlp.exe` | `yt-dlp/` | загрузка | загрузка невозможна |
-| `deno.exe` | `yt-dlp/` | **JS-рантайм для самого yt-dlp** | YouTube с 2025.11 требует внешний JS-рантайм: загрузки деградируют или падают. Нужен всем, а не только тем, кто пользуется переводом |
-| `vot-cli-live.exe` | `yt-dlp/` | AI-перевод | нет AI-перевода. Нужен именно `.exe`: npm-шим (`.cmd`) запустить напрямую нельзя |
+**Video Converter** processes files on your computer. **Video Downloader** saves media from YouTube and other sites supported by yt-dlp. Use either tool on its own, or point the converter at your downloads folder to process an entire playlist in one pass.
 
-В `ffmpeg/` **`ffprobe.exe` не нужен** — эта сторона его не вызывает.
-Проверить раскладку одной командой:
-`bash yt-dlp/Downloading_from_YouTube_v22.sh --doctor` и
-`bash ffmpeg/FFmpeg_Converter_run_v22.sh --doctor` (или
-`powershell -File ffmpeg\FFmpeg_Converter_run_v22.ps1 --doctor`; в GUI — кнопка
-«Проверить окружение»).
+The Windows apps have a **Russian interface**. The steps below include the labels you will see on screen. Bash scripts run on Linux, macOS and Windows with Git Bash.
 
-Ссылки:
+## Features
 
-- **ffmpeg / ffprobe** — https://www.gyan.dev/ffmpeg/builds/ (full build), из архива нужны `bin/ffmpeg.exe` и `bin/ffprobe.exe`
-- **yt-dlp** — https://github.com/yt-dlp/yt-dlp/releases (последний `yt-dlp.exe`)
-- **deno** — https://github.com/denoland/deno/releases (`deno-x86_64-pc-windows-msvc.zip`)
-- **vot-cli-live** — собирается из https://github.com/FOSWLY/vot-cli
+### Video Converter
 
-Перед первым запуском скопировать шаблоны конфигов и отредактировать под себя:
+- **Process a folder or a selection.** Inspect the audio tracks in each recording, check the total size and keep the original subfolder layout. Preview the commands before encoding.
+- **Cut one excerpt or split a long recording.** Enter start and end times from your player, split at regular intervals or move cuts to nearby pauses in speech.
+- **Encode or copy streams.** Use H.264, HEVC, AV1 or VP9, with NVIDIA NVENC or Intel Quick Sync where available. Save encoding profiles in the Windows app. Stream copy skips re-encoding and filters.
+- **Keep the tracks you need.** Preserve both the original and a dub, extract audio, normalize volume, burn subtitles into the picture or add a selectable subtitle track.
+- **Review a recording at a glance.** Export individual PNG frames or a contact sheet with timestamps. You can also join compatible clips in path order.
+- **Use your own server** for optional remote encoding or speaker-labelled transcription. Ordinary local conversion works offline.
 
-```bash
-cp ffmpeg/config.ini.example ffmpeg/config.ini
-cp yt-dlp/config.ini.example yt-dlp/config.ini
-```
+### Video Downloader
 
-Оба `config.ini` в `.gitignore` — в них попадают приватные значения (прокси
-с логином и паролем, адрес и ключ службы конвертации), а репозиторий публичный.
+- **Queue links.** Paste several URLs, pick a single video or a playlist and select a range of entries. A download archive lets you skip items you already have.
+- **Choose what to save.** Select video up to 2160p where available, extract audio in MP3, M4A, Opus, FLAC or WAV, or download subtitles alone. Keep captions next to the video or embed them.
+- **Control the download.** Save a time range, set a speed limit, use a proxy or cookies, and mark or remove SponsorBlock segments. Full recordings, clips and audio have distinct names and archive entries.
+- **Add a translated voice track** using vot-cli-live and an external translation service. Keep two tracks, replace the original or preview a ten-second mix and adjust both volumes in the Windows app.
+- **Follow channels from Bash.** Group channels by category, limit the date range and preview a batch before downloading it.
 
-Конвертер хранит манифесты `.ffconv` в служебной папке пользователя. Они нужны
-для проверки готовности результатов и очистки лишних частей при переконвертации.
+## Screenshots
 
-- Windows (GUI, PowerShell, CMD и Git Bash) — `%LOCALAPPDATA%\FFmpegConverter\state`.
-- Linux и macOS — `$XDG_STATE_HOME/ffmpeg-converter` или `~/.local/state/ffmpeg-converter`.
+The screenshots show the Windows apps running v22 with local demo files. Click an image for the full size or see the [gallery notes](docs/screenshots/README.md) to reproduce the examples.
 
-Можно задать другой абсолютный путь через переменную окружения `FFCONV_STATE_DIR`.
-При обычном повторном запуске конвертер переносит распознанные манифесты готовых
-файлов из прежнего места или обновляет их в служебной папке после переконвертации.
+| Video Converter · Four clips exported | Video Downloader · Three downloads completed |
+| --- | --- |
+| [![Completed H.264 batch with a five-second cut and both audio tracks selected](docs/screenshots/converter.png)](docs/screenshots/converter.png) | [![Three local videos in the completed queue with the yt-dlp log](docs/screenshots/downloader.png)](docs/screenshots/downloader.png) |
+| **Batch selection · English and Russian audio** | **Video Downloader R · MP3 and playlist range** |
+| [![Four of five files selected with both audio streams listed for the highlighted video](docs/screenshots/batch.png)](docs/screenshots/batch.png) | [![Rust app after MP3 extraction with playlist entries 2 through 6 queued](docs/screenshots/downloader-rust.png)](docs/screenshots/downloader-rust.png) |
 
----
+## Getting started
 
-## Технологии
+Download and extract the repository ZIP or clone it with `git clone https://github.com/guru431/video-tools.git`. The repository includes both Windows apps. Install the external programs for the tool you want to use.
 
-- **Bash** (.sh) — основной скриптовый язык, Linux/macOS/Git Bash
-- **CMD** (.cmd) — Windows, `@chcp 65001` для UTF-8
-- **PowerShell** (.ps1) — Windows GUI (WinForms), UTF-8 с BOM
-- **ffmpeg/ffprobe** — конвертация, анализ медиафайлов
-- **yt-dlp** — загрузка видео, 1000+ сайтов
-- **vot-cli-live** — AI-перевод аудио через Яндекс
-- **ps2exe** — компиляция PS1 в EXE
+| Windows app | What to put next to it |
+| --- | --- |
+| [Video Converter](ffmpeg/_VideoConverter_v22.exe) | Put [FFmpeg](https://ffmpeg.org/download.html) (`ffmpeg.exe`) in `ffmpeg/`. |
+| [Video Downloader](yt-dlp/_VideoDownloader_v22.exe) | Put [yt-dlp.exe](https://github.com/yt-dlp/yt-dlp/releases) and `ffmpeg.exe` in `yt-dlp/`. Add [deno.exe](https://github.com/denoland/deno/releases) for YouTube. |
+| Audio translation (optional) | Add [vot-cli-live.exe](https://github.com/FOSWLY/vot-cli) to `yt-dlp/`. Include `ffprobe.exe` for dual audio. |
 
----
+The apps and scripts check their own folder first, then `PATH`. To share one FFmpeg installation, add its `bin` directory to `PATH`. On Windows, [FFmpeg builds](https://www.gyan.dev/ffmpeg/builds/) include both `ffmpeg.exe` and `ffprobe.exe`. On Linux and macOS, install the same tools through your package manager and run the Bash scripts below.
 
-## Возможности
+### Windows desktop
 
-### FFmpeg Converter
+1. Open `_VideoConverter_v22.exe` or `_VideoDownloader_v22.exe`. Click **Проверить окружение** (Check environment) to see which tools the app found.
+2. **To convert**, choose a source and a separate output folder. Use **Состав пакета…** (Batch contents) to inspect files, then **Только отмеченные** (Selected only) to limit the run. Click **Начать перекодирование** (Start conversion).
+3. **To download**, paste a URL and press Enter, or use **Вставить список** (Paste list) for one link per line. Choose a folder and quality, then click **Начать загрузку** (Start download). Right-click a finished item to find the saved files.
 
-- **Кодеки:** libx264, libx265, libsvtav1, libaom-av1, libvpx-vp9, h264_nvenc, hevc_nvenc, av1_nvenc, h264_qsv
-- **GPU-ускорение:** NVIDIA NVENC (пресеты p1-p7, tune, rate control), Intel QSV
-- **Аудио:** aac, libmp3lame, libopus, libvorbis, flac, нормализация (loudnorm, dynaudnorm)
-- **Фильтры:** масштабирование, поворот, субтитры, изменение скорости (каскад atempo)
-- **Режимы:** только аудио, объединение файлов, извлечение кадров, copy без перекодирования
-- **Нарезка:** по времени, по тишине (silencedetect)
-- **Контейнеры:** mp4, mkv, webm, avi, ts
-- **Прогресс-бар**, dry-run, логирование, итоговая сводка (ok/fail/skip)
-- **Распознавание речи:** расшифровка на сервере WhisperX с разметкой говорящих (`[asr]`)
+An optional [native Rust downloader for Windows x64](yt-dlp/rust/README.md) uses the same settings and external tools. Build it locally with `python yt-dlp/rust/build.py` using Python 3.11+ and Rust with Cargo.
 
-#### Выбор и проверка результата
+### Command line
 
-В окне конвертера «Состав пакета» показывает файлы с подпапками, суммарный объём
-отмеченных записей и аудиодорожки. «Только отмеченные» ограничивает запуск
-выбранными путями. «Вся папка» возвращает обычный обход. «Папка результата»
-открывает готовые части в Проводнике или выделяет один файл.
-
-- Для фрагмента включите «Начало», выберите «До» и введите обе метки из плеера.
-  Например, `00:48:35` и `01:02:10` дают длительность `00-13-35`. Без начала
-  длительность задаёт нарезку на части. Предел в 1000 частей проверяется до кодирования.
-- Включите «Кадры» и выберите отдельные PNG или лист. «Сколько?» даёт оценку по
-  длительности. В Bash и PowerShell `[options] frame_interval = 30` при
-  `create_frame = yes` даёт около 240 PNG за два часа. CMD извлекает раз в секунду.
-- При локальной перекодировке в Bash и PowerShell `[audio] tracks` принимает `auto`,
-  `all` или номер с единицы. В окне это поле «Звук видео». Выберите «Все», чтобы
-  сохранить оригинал и перевод. В режиме копирования сохраняются все потоки.
-- В режиме субтитров приоритет имеют `имя.srt` и `имя.vtt`. Без них используется
-  единственный файл с языком, например `имя.ru.vtt`. При неоднозначности или
-  отсутствии файла конвертер выводит предупреждение.
-- «Наборы параметров кодирования» сохраняют кодеки, размер, качество и параметры
-  звука в профиле Windows. Папки, серверы, ключи, перезапись и обрезка сохраняются
-  только в текущем окне. Для WebM подходят, например, `libvpx-vp9` и `libopus`.
-
-При нарезке конвертер готовит весь набор до замены прежнего результата. Для
-временных файлов нужно место на диске назначения. При запрете перезаписи
-посторонняя часть без подтверждающего манифеста останавливает обработку файла.
-
-#### Удалённый счёт на сервере конвертации
-
-При `[remote] enabled = yes` кодирование уезжает на HTTP-службу конвертации, а
-обход папок, имена выходов и учёт готового остаются локальными. Адрес и ключ
-пишутся в `[remote] endpoint` и `api_key` вашего `config.ini` — он не коммитится,
-поэтому значения можно вписать как есть. Подстановка из окружения тоже работает
-(`endpoint = ${TRANSCODE_URL}`), если ключ удобнее держать вне файла.
-
-**Версия API входит в адрес.** Клиент запрашивает `<endpoint>/capabilities`,
-`<endpoint>/uploads`, `<endpoint>/jobs`, а служба слушает `/v1/...` — поэтому
-`endpoint` обязан оканчиваться на `/v1` (`https://transcode.example.com/v1`).
-Адрес без версии даёт HTTP 404 на первом же запросе; клиент предупреждает об
-этом до запроса и объясняет 404, если он всё же пришёл.
-
-Ключ можно вовсе не хранить в файле: `[remote] api_key_command = pass show …`
-берёт его со stdout команды один раз, в предпусковой проверке. Приоритет —
-`api_key_command`, затем `api_key`.
-
-Если начальная проверка службы или конфигурации не прошла, весь запуск
-останавливается до обработки файлов. После успешной проверки при сбое загрузки
-или задачи действует `[remote] on_failure`. При `abort` (по умолчанию) файл получает
-ошибку. При `local` доступный локальный FFmpeg повторяет обработку. Причина
-появляется в журнале, число локально обработанных файлов — в сводке, код
-возврата остаётся ненулевым.
-
-`--remote-selftest` прогоняет удалённый путь целиком на пробном ролике в
-мегабайт (preflight → печать запрашиваемых URL → загрузка → холостой прогон →
-боевая задача → скачивание → проверка) и печатает таблицу «шаг / итог / время».
-Стоит запускать после смены адреса или ключа: иначе первый настоящий контакт со
-службой происходит на пакете из двухсот файлов.
-
-В GUI адрес и ключ — в группе «Сервер конвертации» внутри свёрнутого блока
-«Дополнительные настройки»; ключ на экране замаскирован. Правка в полях действует
-на текущий запуск, конфиг GUI не переписывает. `api_key_command` и `on_failure`
-своих полей не имеют — читаются из `config.ini`.
-
-Локальный `ffmpeg` на удалённом пути перестал быть обязательным: без него
-скрипт продолжает работу и предупреждает, что отключены проверка скачанного
-результата (остаётся проверка на непустой файл) и определение длительности.
-`split_by_silence = yes` без локального ffmpeg отклоняется явно — границы тишины
-читает `silencedetect`, и брать их у службы значило бы завести второй источник
-правды.
-
-Уезжает только то, где выигрывает карта: обычное перекодирование и отрезки.
-Режимы `copy_codecs`, `merge_files`, `create_frame`, `audio_only` и
-`extract_audio_copy` считаются локально — карта в них не участвует.
-
-Доступно в `.sh`, `.ps1` и GUI. В `.cmd` режим не поддерживается: в cmd.exe нет
-нарезки файла по смещениям, sha256 и разбора JSON — там печатается
-предупреждение, и файлы считаются локально.
-
-#### Распознавание речи (ASR)
-
-Отдельный режим: `[asr] enabled = yes` — файлы из `source` не перекодируются, а
-расшифровываются на сервере распознавания речи (WhisperX: слова выравниваются по
-времени, говорящие размечаются). В `destination`, с тем же зеркалом подпапок,
-ложатся `<имя>.txt` — реплики вида `[00:00:03] SPEAKER_00: …` с шапкой (модель,
-длительность, число говорящих, сомнительные сегменты, ошибки этапов) — и
-`<имя>.asr.json` с сырым ответом сервера. При `overwrite_existing = no` готовая
-пара пропускается. Если остался один файл, программа сообщает о конфликте до
-отправки звука. Восстановить текст из JSON можно через `--asr-restore`.
-При `diarize = no` строка «Разметка говорящих отключена» поясняет статус
-`not_requested`. Ошибки разметки по-прежнему выводятся среди ошибок этапов.
-
-Входные расширения задаёт `[other] format_files_in`. В окне можно включить
-WAV, FLAC и Opus на один запуск. В группе ASR номер дорожки отсчитывается
-с единицы. В «Составе пакета» видны языки и номера дорожек выбранной записи.
-
-Звук извлекает локальный ffmpeg (выбранная дорожка → FLAC, моно, 16 кГц). Видео
-целиком по сети не идёт. Запись длиннее, чем сервер успевает обработать за свой
-предел времени, режется на равные части (на процессорном сервере — до 25 минут);
-метки говорящих в разных частях независимы, о чём сказано в шапке.
-
-Адрес, ключ и закреплённый открытый ключ сервера — только в некоммитимом
-`ffmpeg/config.ini` (или `${ASR_URL}` / `${ASR_API_KEY}`, `api_key_command`). В
-`endpoint` можно перечислить несколько адресов через пробел — берётся первый
-ответивший. Для `https` с самоподписанным сертификатом обязателен
-`pinned_pubkey = sha256//…`: проверка имени отключается только вместе с ним.
-
-Режим есть в `.sh`, `.ps1` и GUI (группа «Распознавание речи (ASR)»). CMD-версия
-при `[asr] enabled = yes` предупреждает и завершается с кодом 1, не конвертируя.
-
-### YT-DLP Downloader
-
-Для Windows x64 доступна также [сборка на Rust](yt-dlp/rust/README.md).
-Файл `_VideoDownloaderR_v22.exe` ищет внешние инструменты рядом с собой, затем
-в `PATH`. Чтобы обновить утилиту, замените её EXE. Пересборка загрузчика не нужна.
-Обе версии GUI могут лежать рядом и читать один `config.ini`.
-
-- **Качество:** 360p-4K, 7 пресетов формата: `avc1_best`, `avc1_https`, `avc1_m3u8`, `avc1_https_60fps`, `avc1_m3u8_60fps`, `avc1_https_60fps_hdr`, `old_combo` (актуальный список печатает `--help`)
-- **Cookies:** без / из браузера (Chrome, Firefox, Edge) / из файла
-- **Прокси:** `http`, `https`, `socks4`, `socks4a`, `socks5`, `socks5h`; с авторизацией и без. Формат: `[схема]://[user:pass@]host[:port]`
-- **AI-перевод аудио:** 3 режима — dual_track, replace, mix
-- **Плейлисты:** `[download] playlist = auto|single|full` либо флаги `--no-playlist` / `--yes-playlist`
-- **Диагностика:** `--doctor` — какие инструменты найдены, где и что без каждого не работает
-- **Batch:** загрузка каналов из channels.txt с задержками и архивом скачанного — **только SH** (`Downloading_from_YouTube_v22.sh`, флаг `--batch`); в CMD и GUI (PS1) batch-режима нет
-- **Субтитры:** авторские и автоматические (`--write-subs --write-auto-subs`); формат из `[subtitles] format` — у YouTube нативно доступен `vtt`
-
-**Формат channels.txt:** одна строка на канал, `category|handle|mode` (где `mode` = `videos` либо `playlists`, `handle` — без ведущего `@`). `category` задаёт подпапку для сохранения, строки с `#` игнорируются. Шаблон для копирования — [`yt-dlp/channels.txt.example`](yt-dlp/channels.txt.example) (скопировать в `yt-dlp/channels.txt`).
-
-Дополнительные ключи в `config.ini` (yt-dlp):
-
-| Секция | Ключ | Значения | Описание |
-|--------|------|----------|----------|
-| `[download]` | `audio_format` | `best` \| `mp3` \| `m4a` \| `opus` | Извлечение аудио в нужный формат при качестве «только аудио» |
-| `[download]` | `sponsorblock` | `off` \| `mark` \| `remove` | SponsorBlock: вырезать/отметить рекламные и др. сегменты |
-| `[subtitles]` | `download_with_video` | `off` \| `sidecar` \| `embed` | Скачивать субтитры вместе с видео — отдельным файлом или встроить |
-
----
-
-## Архитектура: config.ini -> run -> script
-
-Оба проекта используют одинаковый паттерн:
-
-1. **`config.ini`** — пользовательские настройки. Формат: `+value` = включено, `-value` = выключено
-2. **`run`** — читает config.ini, конвертирует в внутренний формат (`:+:value` / `:-:value`), запускает script
-3. **`script`** — строит и выполняет команды ffmpeg/yt-dlp
-4. **GUI** (`*_run_win.ps1`) — WinForms, читает config.ini для начальных значений контролов
-
-Бинарники (ffmpeg, yt-dlp) автоматически определяются рядом со скриптом, затем в PATH. Относительные пути в config.ini разрешаются от директории скрипта.
-
-**Исключение (по дизайну):** `yt-dlp/Downloading_from_YouTube_v22.cmd` — интерактивный CLI (спрашивает параметры в консоли) и **не читает `config.ini`**. Это санкционированное отклонение от config-driven паттерна: config-driven режим для yt-dlp даёт SH (`.sh`) и GUI (`.ps1`). Мета-тест `tests/common/test_config_keys.sh` учитывает это исключение (для yt-dlp ключ обязан читаться в `.sh` ИЛИ `.ps1`, CMD не требуется).
-
-Почему многое устроено именно так (ограничения платформ, контракт удалённого бэкенда, правила тестов) — в [`docs/constraints.md`](docs/constraints.md).
-
----
-
-В `[asr]` ключ `audio_track` задаёт номер звуковой дорожки с единицы. В Bash и PowerShell
-`--asr-restore FILE.asr.json` восстанавливает соседний TXT локально и сохраняет существующую
-расшифровку. `--doctor` и окно диагностики показывают каталог состояния назначения и счётчики
-манифестов и незавершённых загрузок. В `[options]` значение `contact_sheet = 2…36` создаёт
-PNG-лист кадров с таймкодами через фильтр `drawtext` в Bash и PowerShell.
-
-В загрузчике `[translation] keep_original = true` сохраняет результат перевода рядом с видео.
-В CMD эту настройку можно выбрать перед загрузкой. В GUI контекстное меню завершённого элемента
-очереди открывает созданные файлы в Проводнике. В режиме «Смешать» после получения
-перевода можно прослушать 10 секунд, изменить громкости и повторить прослушивание.
-
-- «Вставить список» добавляет ссылки по одной на строку. Для ссылки на видео с
-  `list=` выбор ролика или плейлиста действует на эту строку. Для плейлистов
-  доступны границы диапазона, перевод отключён.
-- В Bash `--batch --category tech --dry-run` показывает только каналы категории
-  `tech` и их число. Указывать URL вместе с `--batch` нельзя.
-- Полные записи, фрагменты с разными границами и аудио получают разные имена
-  и архивы. Команда `--redownload URL` и меню строки «в архиве» позволяют один
-  раз загрузить пропущенный ролик с защитой существующего файла.
-- При обрезке загрузчик сохраняет субтитры к **полной записи** отдельно и
-  предупреждает о несовпадении времени. Для синхронного фрагмента скачайте
-  полное видео с отдельными титрами и вырежьте фрагмент конвертером с `+meta`.
-- Диагностика показывает свободное место во временной папке и папке назначения.
-  При нехватке места на Windows задайте `TEMP` и `TMP` для процесса на свободном томе.
-
-## Запуск
+Run the Bash commands for the tool you need from the repository root. The copy commands keep existing settings.
 
 ```bash
-# FFmpeg Converter (из папки ffmpeg/)
-bash FFmpeg_Converter_run_v22.sh
+cp -n ffmpeg/config.ini.example ffmpeg/config.ini
+cp -n yt-dlp/config.ini.example yt-dlp/config.ini
 
-# YT-DLP Downloader (из папки yt-dlp/)
-bash Downloading_from_YouTube_v22.sh
-
-# GUI (Windows PowerShell)
-powershell -File ffmpeg/FFmpeg_Converter_run_win_v22.ps1
-powershell -File yt-dlp/Downloading_from_YouTube_v22.ps1
-
-# Готовые EXE (собираются через build_exe.ps1)
-ffmpeg/_VideoConverter_v22.exe
-yt-dlp/_VideoDownloader_v22.exe
+bash ffmpeg/FFmpeg_Converter_run_v22.sh --doctor
+bash yt-dlp/Downloading_from_YouTube_v22.sh --doctor
 ```
 
----
-
-## Тестирование
-
-Тесты на чистом Bash, без внешних зависимостей. Mock-бинарники для ffmpeg, ffprobe, yt-dlp. Единственный источник числа тестов — сам раннер: конкретные числа в документации не приводятся, потому что устаревают при каждом новом assert и зависят от платформы. На платформах без CMD/PowerShell соответствующие suite'ы пропускаются (в CI это ошибка на Windows-линии, ожидаемо на Linux).
+**Convert a folder.** Set `source` and `destination` under `[folders]` in `ffmpeg/config.ini`. The template reads from `ffmpeg/_video_/0` and writes to `ffmpeg/_video_/1`. Set `dry_run = yes` under `[other]` to preview the commands, then switch it back to `no` to write the files.
 
 ```bash
-bash tests/run_tests.sh --fast    # быстрый уровень (≤60 с): файлы из FAST_LEVEL в раннере
-bash tests/run_tests.sh           # все тесты
-bash tests/run_tests.sh ffmpeg    # ffmpeg (29 файлов)
-bash tests/run_tests.sh yt-dlp    # yt-dlp (16 файлов)
-bash tests/run_tests.sh common    # кросс-платформенные инварианты (11 файлов)
+bash ffmpeg/FFmpeg_Converter_run_v22.sh
 ```
 
-### Тест-модули FFmpeg (29 файлов)
+**Preview a download.** Replace the sample URL with one you can download and remove `--dry-run` to save the video. The default destination is `yt-dlp/_video_/`.
 
-| Файл | Что тестирует |
-|------|---------------|
-| `test_01_config_sh` | Парсинг config.ini (Bash), независимые подстановки `${Var}` / `${VAR}` |
-| `test_02_config_ps1` | Парсинг config.ini (PowerShell) |
-| `test_03_audio_args` | Формирование аудио-аргументов |
-| `test_04_video_args` | Формирование видео-аргументов |
-| `test_05_filters` | Фильтры (scale, rotate, setpts, atempo), разбор времени прогресса |
-| `test_06_gpu` | GPU-ускорение (NVENC, QSV, fallback) |
-| `test_07_integration` | Интеграционный: реальный MP4 + mock |
-| `test_08_ps1_audio_video` | PS1: аудио/видео аргументы |
-| `test_09_ps1_filters_gpu` | PS1: фильтры и GPU |
-| `test_10_cmd` | CMD-скрипт |
-| `test_11_cmd_smoke` | CMD: smoke-тест |
-| `test_12_cmd_run_parser` | CMD: парсер run-конфига; аргументы (`--help`, отказ на недоступные и неизвестные флаги) |
-| `test_13_parser_parity` | Кросс-парсерный паритет SH/PS1 read_config (кавычки, ` #` внутри кавычек, строка без `=`; GUI-ридер) |
-| `test_14_audio_only_codec` | audio_only: контейнер/кодек из `[audio] codec` |
-| `test_15_findings` | Фиксы аудита: dry-run спецрежимов, маркер кадров, overwrite (и очистка прошлых частей по manifest), коллизии, порядок merge и фрагмент по тишине на трёх платформах; GPU-энкодер и источник-корень диска в CMD |
-| `test_16_gui_state` | GUI: воркер сообщает честный исход батча (success/failed/cancelled) |
-| `test_17_literal_paths` | PS1: пути с `[ ]` в именах (литеральные, без wildcard-глоббинга) |
-| `test_18_findings_audit` | Фиксы аудита: dry-run+overwrite не удаляет выход, merge in-place отклоняется, проверка финального rename, silence-настройки в signature |
-| `test_19_findings_paths` | Пути и выборка входов: хвостовой разделитель source, прямые слэши, каталог «season.mp4», dry-run без mkdir, `.ffconv-partial-*`, суффикс `(part.1)` в проверке in==out, диапазон скорости и overwrite в GUI |
-| `test_20_remote_map` | Удалённый бэкенд: отображение config.ini на операции службы (.sh) |
-| `test_21_remote_client` | Удалённый бэкенд: HTTP-слой, preflight, загрузка кусками, проверка upload_id, задача и отмена (мок curl) |
-| `test_22_remote_ps1` | Удалённый бэкенд: PS1-модуль клиента, загрузка через подменённый HTTP-слой, upload_id и отказы генерации пробного ролика |
-| `test_23_remote_parity` | Удалённый бэкенд: SH и PS1 собирают побайтово одинаковый JSON |
-| `test_24_gui_worker_runspace` | Воркер запускается ТАК ЖЕ, как из GUI (AddScript-строка): `$PSScriptRoot` пуст, stderr не оседает в `Streams.Error` |
-| `test_25_asr_client` | Распознавание речи: клиент (.sh) — ключи, адреса, пределы, план частей, curl, исходы, сборка текста |
-| `test_26_asr_ps1` | Распознавание речи: PS1-модуль — те же случаи и фикстуры, запуск curl.exe и отмена |
-| `test_27_asr_parity` | Распознавание речи: .sh и .ps1 дают одинаковые план частей, аргументы curl, исходы, текст и разбор странных ответов сервера |
-| `test_28_asr_integration` | Распознавание речи: сквозной прогон script.sh с моками ffmpeg и curl, Ctrl+C во время публикации |
-| `test_29_asr_ps1_integration` | Распознавание речи: сквозной прогон FFmpeg_Converter_script.ps1 (мок ffmpeg.cmd, подменённая сеть), отмена из GUI, код возврата и флаги CLI .ps1 (`--doctor`, `--help`, неизвестный аргумент) |
+```bash
+bash yt-dlp/Downloading_from_YouTube_v22.sh --quality 1080 --no-playlist --dry-run "https://example.org/clip.mp4"
+```
 
-### Тест-модули YT-DLP (16 файлов)
-
-| Файл | Что тестирует |
-|------|---------------|
-| `test_01_read_config` | Парсинг config.ini |
-| `test_02_format_args` | Пресеты форматов (7 пресетов x 8 качеств) |
-| `test_03_cookie_args` | Cookies (none/browser/file) |
-| `test_04_integration` | Интеграционный: скрипт + mock yt-dlp |
-| `test_05_cmd` | CMD-скрипт |
-| `test_06_ps1` | PS1-скрипт |
-| `test_07_new_features` | audio_format / sponsorblock / субтитры с видео |
-| `test_08_findings` | Фиксы аудита yt-dlp |
-| `test_09_speed_profile` | `[network]`: профили скорости/устойчивости, паритет SH↔PS1 |
-| `test_10_archive_skip_parity` | Archive-skip: batch (SH) и GUI (PS1) не выдают пропуск за загрузку; код 101 (`--break-on-reject`) в режиме каналов — не ошибка |
-| `test_11_findings_f4_f15` | Фиксы аудита F4/F6/F8/F9/F11/F13/F14/F15 (rename, dry-run+translate, vot exit code, ffprobe для dual_track, GUID-манифест, host-детект, схема URL, регистронезависимый config); грамматика времени обрезки SH/CMD |
-| `test_12_findings_cli` | `$qi` до манифеста, preflight AI-перевода, URL-валидация и громкости mix в CMD, `--no-playlist`/`--yes-playlist` и `--cookie-file`/`--cookie-browser` в SH |
-| `test_13_path_limit` | Лимит длины пути (MAX_PATH): бюджет от базовой папки, одинаковый результат в SH/PS1/CMD |
-| `test_14_stop_and_window` | «Остановить» снимает дерево процессов; свёрнутое окно не трогаем |
-| `test_15_cmd_smoke` | Сквозной прогон интерактивного `.cmd` целиком: меню, argv дочерних процессов, коды возврата (моки — настоящие EXE) |
-| `test_16_rust` | Windows с Cargo, конфигурация и очередь Rust GUI, построение команд, архивы, перевод и поиск внешних программ |
-
-### Тест-модули Common (11 файлов)
-
-| Файл | Что тестирует |
-|------|---------------|
-| `test_framework_selfcheck` | Сам фреймворк: ассерты честны при `pipefail` и сравнивают паттерн буквально, без glob (без ложной зелёнки) |
-| `test_encoding` | Кодировки: `.ps1`=BOM, `.sh`=без BOM, entry `.cmd`=chcp, `.cmd`=CRLF, `.sha256`=LF при checkout |
-| `test_config_keys` | Паритет ключей config.ini по платформам |
-| `test_config_contract` | Контракт `config-key-contract.yaml` ↔ реальность (CI-safe) |
-| `test_guardrails` | Статические guardrail'ы против регресса опасных паттернов |
-| `test_path_matrix` | Adversarial имена/пути: Quote-WinArg + CMD `!`-детект |
-| `test_ytdlp_preset_parity` | Паритет таблиц форматов yt-dlp SH ↔ PS1 |
-| `test_build_strip` | Комментарии не попадают в собранный EXE: сборка зовёт вырезание, вырезание не трогает код и строки; `.sha256` — UTF-8 без BOM |
-| `test_pre_commit_hook` | pre-commit на реальном temp-репо: блок секрета, разрешение удаления утечки |
-| `test_privacy_scan` | privacy-scan на реальном temp-репо: RFC1918 IP / e-mail, файлы с пробелами, кириллицей и переводом строки, `*.example`, бинарники; сломанный барьер падает, а не рапортует «чисто» |
-| `test_docs_links` | Ссылки и пути в документации ведут на существующие файлы; имена EXE в CI ↔ файлы на диске |
-
-Подробное описание: [tests/TESTING.md](tests/TESTING.md)
-
----
-
-## Публичный репозиторий: защита от утечек
-
-Репозиторий публичный. Защита от коммита секретов/персональных данных — двухуровневая:
-
-1. **Локальный pre-commit hook** [`.githooks/pre-commit`](.githooks/pre-commit): сканер форматов ключей/токенов, строк из локального denylist [`.sanitize-patterns`](.sanitize-patterns.example) (gitignored) и printable-строк внутри бинарных артефактов (EXE). После клона активировать одной командой:
-
-   ```bash
-   bash scripts/bootstrap-public-repo.sh     # Linux/macOS/Git Bash
-   scripts\bootstrap-public-repo.cmd         # Windows
-   ```
-
-   Скрипт идемпотентен: включает `git config core.hooksPath .githooks` и заводит `.sanitize-patterns` из `.sanitize-patterns.example`.
-
-2. **CI** [`.github/workflows/ci.yml`](.github/workflows/ci.yml): работает для web-commit, PR и форков, где локальный hook не запускается. Линии: Linux (Bash + инварианты), macOS (Bash 3.2/BSD — портируемость SH), secret-scan всей истории (gitleaks) + privacy-scan генерик-PII ([`tools/privacy-scan.sh`](tools/privacy-scan.sh): приватные IPv4 RFC1918 и e-mail — то, что раньше ловил лишь локальный denylist), Windows (полный SH/CMD/PS1 паритет с `STRICT_SKIP=1` — пропуск платформенного suite'а = ошибка; сборка EXE; сверка `.sha256` и треугольника manifest↔EXE↔sidecar).
-
-   Конкретные внутренние значения (домены, хосты, ФИО) остаются в локальном denylist — они приватны и в публичный CI-конфиг не выносятся; generic-паттерны (форматы ключей, RFC1918, e-mail) теперь покрыты всегда-включёнными линиями CI.
-
-## Сборка EXE (опционально)
-
-Скрипты собираются в `.exe` через [ps2exe](https://github.com/MScholtes/PS2EXE):
+<details>
+<summary>PowerShell and CMD entry points</summary>
 
 ```powershell
-powershell -File ffmpeg/build_exe.ps1
-powershell -File yt-dlp/build_exe.ps1
+# PowerShell CLI
+powershell -File ffmpeg\FFmpeg_Converter_run_v22.ps1 --doctor
+powershell -File ffmpeg\FFmpeg_Converter_run_v22.ps1
+
+# Windows forms from source
+powershell -File ffmpeg\FFmpeg_Converter_run_win_v22.ps1
+powershell -File yt-dlp\Downloading_from_YouTube_v22.ps1
+
+# CMD
+.\ffmpeg\FFmpeg_Converter_run_v22.cmd
+.\yt-dlp\Downloading_from_YouTube_v22.cmd
 ```
 
-`ps2exe.ps1` вендорится в `tools/` (закреплённый коммит + проверка SHA256 перед dot-source, без скачивания на лету). См. [tools/README.md](tools/README.md).
+The CMD downloader prompts for settings and ignores `config.ini`. The CMD converter supports basic local jobs. Use Bash or PowerShell for silence detection, audio track selection, contact sheets, remote encoding and transcription. Only Bash supports `parallel_files` and channel batches.
 
-Значки `ffmpeg/converter.ico` и `yt-dlp/downloader.ico` вшиваются в EXE при сборке и лежат рядом с ним — окно берёт значок из файла рядом, а одиночный EXE — из себя. Перерисовать: `powershell -File tools\make_icons.ps1`, затем пересобрать оба EXE.
+</details>
+
+## Examples
+
+Edit existing keys in the relevant `config.ini`. The converter uses the first occurrence of a key. For options such as `codec = +libx264`, the leading `+` enables the setting and `-` disables it.
+
+### Make a contact sheet
+
+In **Video Converter**, select **Кадры** (Frames), choose **Лист из N кадров** (Contact sheet) and enter `12`. In Bash or PowerShell, use these settings in `ffmpeg/config.ini` and run the converter.
+
+```ini
+[options]
+create_frame = yes
+contact_sheet = 12
+```
+
+Each video produces a file such as `Coast_sheet.png`. Choose 2–36 frames and use an FFmpeg build with `drawtext`. For a separate PNG every 30 seconds, set `contact_sheet = 0` and `frame_interval = 30`.
+
+### Cut a clip and keep both audio tracks
+
+This example takes five seconds from each file, starting two seconds in. It matches the converter screenshot. Turn off **Кадры** or set `create_frame = no` and `contact_sheet = 0` if you tried the previous example.
+
+```ini
+[split]
+start = +00-00-02
+length = +00-00-05
+
+[audio]
+tracks = all
+```
+
+With `start` disabled, `length` splits the recording into successive parts. In the Windows app, choose **До** (Until) to enter an end time instead of a duration. For local encoding, `tracks` also accepts `auto` or a track number starting at 1.
+
+### Download a clip with synchronized subtitles
+
+1. Set `download_with_video = sidecar` under `[subtitles]` in `yt-dlp/config.ini` and download the complete video with captions. A direct download of a short clip leaves captions on the original timeline.
+2. Keep the video and captions together, for example `lecture.mp4` and `lecture.vtt`. The converter also accepts SRT and a single language-tagged file such as `lecture.en.vtt`.
+3. In `ffmpeg/config.ini`, set `subtitles = +meta` under `[video]` and choose the clip under `[split]`. Use `+burn` for captions permanently visible in the picture.
+
+### Preview a channel batch
+
+Copy [channels.txt.example](yt-dlp/channels.txt.example) to `yt-dlp/channels.txt`. Each active line is `category|handle|mode`. Omit the leading `@` from the handle. Choose `videos` or `playlists`. For example, `tech|SomeTechHandle|videos` puts the channel in the `tech` subfolder.
+
+```bash
+bash yt-dlp/Downloading_from_YouTube_v22.sh --batch --category tech --dry-run
+```
+
+Remove `--dry-run` to download the matching channels. Use `--batch` without a URL. For a single video already in the archive, `--redownload URL` bypasses the archive once and protects the existing file.
+
+## Documentation
+
+| Topic | Reference |
+| --- | --- |
+| Conversion and transcription | [Converter settings](ffmpeg/config.ini.example) · [Sample transcript](tests/fixtures/asr/basic.txt) |
+| Downloads | [Downloader settings](yt-dlp/config.ini.example) · [Channels](yt-dlp/channels.txt.example) · [Rust edition](yt-dlp/rust/README.md) |
+| How the tools work | [Platform differences and design decisions](docs/constraints.md) · [Build notes](tools/README.md) |
+| Contributing | [Development](#development) · [Testing guide](tests/TESTING.md) · [Release manifest](release-manifest.json) |
+
+The configuration templates and most technical references are in Russian. Expand a topic below for setup details in English.
+
+<details>
+<summary>Settings, output files and repeat runs</summary>
+
+- The apps read defaults from the adjacent `config.ini`. Relative media paths start at the application or script folder. The downloader archive path is relative to the download folder. Keep working configurations, channel lists and credentials out of Git.
+- The converter reads `[other] format_files_in` to select input extensions. In the Windows app, saved encoding profiles cover codecs, size, quality and sound. Folders, server settings, credentials, cuts and overwrite choices stay out of those profiles.
+- For split jobs the converter prepares every part before replacing the previous set. Allow space on the destination drive for temporary files. With `overwrite_existing = no`, a conflicting part without a matching record stops processing for that input. A job can produce at most 1,000 parts per file.
+- The converter uses `.ffconv` records to check completed outputs and clean up obsolete parts after a successful run. Windows stores them in `%LOCALAPPDATA%\FFmpegConverter\state`. Linux and macOS use `$XDG_STATE_HOME/ffmpeg-converter` or `~/.local/state/ffmpeg-converter`. Set `FFCONV_STATE_DIR` to an absolute path to override this. Existing records alongside media are recognized and can migrate on the next run. Check the directory and counters with `--doctor`.
+- For WebM, try `libvpx-vp9` and `libopus`. For MP4, try `libx264` and `aac`. Set `[gpu] hw_accel` to `+nvidia`, `+intel` or `+off`. With `copy_codecs = yes`, filters and encoding options do not apply.
+
+</details>
+
+<details>
+<summary>Download formats, networking and voice translation</summary>
+
+- Use `--help` for all presets. `[download] format_preset = auto` selects a format by site. Choose `playlist = auto`, `single` or `full`, or pass `--no-playlist` or `--yes-playlist`. Use `audio_format` for audio-only downloads and `sponsorblock = off`, `mark` or `remove` for segment handling.
+- Under `[subtitles]` choose `download_with_video = off`, `sidecar` or `embed`. Use `--subs` for subtitles alone. Availability of manual and automatic captions depends on the source.
+- Configure `[network] speed_profile` (`careful`, `normal` or `fast`), `limit_rate`, HTTP or SOCKS proxy and browser or file cookies in the local settings. The downloader's environment check reports free space in the temporary and destination folders.
+- Audio translation requires a single full video and an external service. On Windows use `vot-cli-live.exe`. Choose `dual_track`, `replace` or `mix` in `[translation] mode` and `ru`, `en` or `kk` in `target_lang`. With `keep_original = true` the translated copy sits next to the original. Translation is unavailable for playlists, clips, audio-only downloads and SponsorBlock removal.
+- **Privacy.** The translation tool sends the video URL to an external service. Version 22 disables TLS certificate verification for the translator process. Keep private links out of this mode.
+
+</details>
+
+<details>
+<summary>Remote encoding</summary>
+
+Set `[remote] enabled = yes` in `ffmpeg/config.ini` to use a compatible service for encoding and cuts. File discovery, names and completion records remain local. Stream copy, merging, frame export, audio-only conversion and audio extraction run locally.
+
+Include the API version in `endpoint`, for example `https://transcode.example.com/v1`. Set `api_key` locally or use `${TRANSCODE_URL}` and `${TRANSCODE_API_KEY}` as the values. If set, `api_key_command` takes precedence and supplies the key during startup. The Windows form applies connection changes to the current session.
+
+Run `bash ffmpeg/FFmpeg_Converter_run_v22.sh --remote-selftest` to upload a test clip, run a real job and verify the download on the configured service. A failed initial check stops the run. After that, `on_failure = abort` is the default. Explicit `on_failure = local` allows local retries, reports them in the summary and returns a nonzero exit status.
+
+Without local FFmpeg, the client can use the server for duration and only check that the downloaded file is nonempty. Silence detection requires local FFmpeg.
+
+</details>
+
+<details>
+<summary>Transcription with a WhisperX speech server</summary>
+
+Set `[asr] enabled = yes` in `ffmpeg/config.ini`. This mode replaces conversion. Configure `endpoint`, `api_key` or `api_key_command`, and `pinned_pubkey` for a self-signed HTTPS service. The settings accept `${ASR_URL}` and `${ASR_API_KEY}`. If you list endpoints separated by spaces, the first one to respond is used.
+
+Select a one-based `audio_track` and enable `diarize` for speaker labels. Local FFmpeg extracts mono 16 kHz FLAC and curl sends only the audio. Long recordings are split according to server limits. Speaker labels are independent between parts.
+
+The destination mirrors the input tree with `name.txt` and `name.asr.json`. With overwrite disabled, a complete pair is skipped and an incomplete pair is reported before upload. Restore a missing text file locally with `bash ffmpeg/FFmpeg_Converter_run_v22.sh --asr-restore name.asr.json`. An existing transcript is preserved.
+
+</details>
+
+## Development
+
+Before committing, run `bash scripts/bootstrap-public-repo.sh` or `scripts\bootstrap-public-repo.cmd` on Windows. This enables the [pre-commit hook](.githooks/pre-commit) and initializes the local denylist from [the example](.sanitize-patterns.example). Keep `.sanitize-patterns` private. [CI](.github/workflows/ci.yml) runs platform checks, scans for secrets and verifies the Windows release.
+
+```bash
+bash tests/run_tests.sh --fast
+bash tests/run_tests.sh
+```
+
+<details>
+<summary>Build the Windows apps and verify a release</summary>
+
+```powershell
+powershell -File ffmpeg\build_exe.ps1
+powershell -File yt-dlp\build_exe.ps1
+powershell -File tools\check_release.ps1
+```
+
+The build uses a [pinned copy of ps2exe](tools/README.md). The release check runs the tests with `STRICT_SKIP=1`, builds the two Windows forms and writes the manifest. Run `powershell -File tools\make_icons.ps1` to regenerate the application icons before rebuilding. The optional [Rust build](yt-dlp/rust/README.md) has its own manifest.
+
+</details>
+
+<details>
+<summary>Repository layout and test file index</summary>
+
+```text
+ffmpeg/
+├── config.ini.example                  # Local settings template
+├── FFmpeg_Converter_run_v22.*          # Bash, PowerShell and CMD launchers
+├── FFmpeg_Converter_run_win_v22.ps1    # Windows GUI
+├── FFmpeg_Converter_script.*           # Conversion and file handling
+├── remote_client.* and asr_client.*    # Optional service clients
+└── state_paths.* and subtitle_window.ps1
+yt-dlp/
+├── config.ini.example and channels.txt.example
+├── Downloading_from_YouTube_v22.*      # Bash, CMD and Windows GUI
+└── rust/                               # Optional Windows x64 app
+tests/
+├── ffmpeg/                             # 29 test files
+├── yt-dlp/                             # 16 test files
+└── common/                             # 11 files
+```
+
+The converter launchers read `config.ini` and pass enabled and disabled values to the worker as `:+:value` and `:-:value`. The downloader keeps its command construction in each entry point. The Bash test runner uses mock programs and reports the totals for your platform.
+
+```bash
+bash tests/run_tests.sh ffmpeg   # 29 files
+bash tests/run_tests.sh yt-dlp   # 16 files
+bash tests/run_tests.sh common   # 11 files
+```
+
+### FFmpeg tests (29 files)
+
+| File | Coverage |
+| --- | --- |
+| `test_01_config_sh` | Bash configuration and case-sensitive variable expansion |
+| `test_02_config_ps1` | PowerShell configuration |
+| `test_03_audio_args` | Audio encoder arguments |
+| `test_04_video_args` | Video encoder and container arguments |
+| `test_05_filters` | Scaling, rotation, speed and progress timestamps |
+| `test_06_gpu` | NVENC, Quick Sync and CPU fallback |
+| `test_07_integration` | Bash integration with MP4 input and mock tools |
+| `test_08_ps1_audio_video` | PowerShell audio and video arguments |
+| `test_09_ps1_filters_gpu` | PowerShell filters and GPU options |
+| `test_10_cmd` | CMD converter arguments |
+| `test_11_cmd_smoke` | CMD smoke test |
+| `test_12_cmd_run_parser` | CMD launcher configuration, help and invalid flags |
+| `test_13_parser_parity` | Quotes, comments and incomplete lines across parsers |
+| `test_14_audio_only_codec` | Codec and container for audio-only output |
+| `test_15_findings` | Replacements, old parts, collisions, merge order and silence detection |
+| `test_16_gui_state` | Success, failure and cancellation in the Windows app |
+| `test_17_literal_paths` | Literal PowerShell paths with square brackets |
+| `test_18_findings_audit` | Dry runs, in-place merge protection and final renames |
+| `test_19_findings_paths` | Input discovery, destination paths and split names |
+| `test_20_remote_map` | Mapping settings to server operations |
+| `test_21_remote_client` | HTTP checks, chunked uploads, job tracking and cancellation |
+| `test_22_remote_ps1` | PowerShell uploads and test clip generation |
+| `test_23_remote_parity` | Identical request JSON in Bash and PowerShell |
+| `test_24_gui_worker_runspace` | Worker execution inside the GUI runspace |
+| `test_25_asr_client` | Bash speech client, limits, chunks and transcripts |
+| `test_26_asr_ps1` | PowerShell speech client, curl and cancellation |
+| `test_27_asr_parity` | Identical transcription plans, arguments and text |
+| `test_28_asr_integration` | Bash transcription and interrupted output writes |
+| `test_29_asr_ps1_integration` | PowerShell transcription, GUI cancellation and CLI exit codes |
+
+### yt-dlp tests (16 files)
+
+| File | Coverage |
+| --- | --- |
+| `test_01_read_config` | Downloader configuration |
+| `test_02_format_args` | Format presets and quality choices |
+| `test_03_cookie_args` | Browser and file cookies |
+| `test_04_integration` | Bash downloads with a mock yt-dlp |
+| `test_05_cmd` | Interactive CMD downloader |
+| `test_06_ps1` | PowerShell downloader |
+| `test_07_new_features` | Audio formats, SponsorBlock and captions |
+| `test_08_findings` | Downloader regression cases |
+| `test_09_speed_profile` | Network profiles across Bash and PowerShell |
+| `test_10_archive_skip_parity` | Archive skips, batch input and exit code 101 |
+| `test_11_findings_f4_f15` | Translation failures, naming, URL checks and trim times |
+| `test_12_findings_cli` | Playlist flags, cookie options and translation checks |
+| `test_13_path_limit` | Windows path length limits across launchers |
+| `test_14_stop_and_window` | Stopping child processes and minimizing the window |
+| `test_15_cmd_smoke` | CMD menus, arguments and exit codes |
+| `test_16_rust` | Rust queue, settings, tool discovery, downloads and translation |
+
+### Common tests (11 files)
+
+| File | Coverage |
+| --- | --- |
+| `test_framework_selfcheck` | Assertion handling under `pipefail` and literal matches |
+| `test_encoding` | Encoding, BOM and line endings |
+| `test_config_keys` | Configuration keys across platforms |
+| `test_config_contract` | Configuration key contract |
+| `test_guardrails` | Static regression checks and README test indexes |
+| `test_path_matrix` | Quoting and special characters in Windows paths |
+| `test_ytdlp_preset_parity` | Download preset parity |
+| `test_build_strip` | Build-time comment removal and checksum format |
+| `test_pre_commit_hook` | Pre-commit checks in a temporary repository |
+| `test_privacy_scan` | Privacy checks, filenames and binary exclusions |
+| `test_docs_links` | Documentation links, executable paths and manifests |
+
+</details>

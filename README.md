@@ -30,6 +30,7 @@ video/
 │   ├── Downloading_from_YouTube_v22.cmd # CLI (Windows)
 │   ├── Downloading_from_YouTube_v22.ps1 # GUI (WinForms)
 │   ├── build_exe.ps1                    # Сборка -> _VideoDownloader_v22.exe
+│   ├── rust/                            # Win32 GUI и сборка _VideoDownloaderR_v22.exe
 │   ├── downloader.ico                   # Значок EXE и окна (рисует tools/make_icons.ps1)
 │   ├── yt-dlp.exe                       # Загрузчик видео (нужно скачать, см. ниже)
 │   ├── ffmpeg.exe / ffprobe.exe         # Нужны для мержа дорожек и AI-перевода
@@ -43,7 +44,7 @@ video/
 │   ├── mocks/                           # ffmpeg, ffmpeg.cmd, ffprobe, yt-dlp, curl, vot-cli-live
 │   ├── fixtures/asr/                    # Ответы сервера распознавания и ожидаемые расшифровки (.sh и .ps1)
 │   ├── ffmpeg/test_01..29*.sh           # 29 тест-файлов
-│   ├── yt-dlp/test_01..15*.sh           # 15 тест-файлов
+│   ├── yt-dlp/test_01..16*.sh           # 16 тест-файлов
 │   └── common/test_*.sh                 # 11 файлов: кодировки, паритет, guardrail'ы, ссылки в документации, pre-commit, privacy-scan, вырезание комментариев при сборке
 │
 └── README.md
@@ -236,6 +237,11 @@ WAV, FLAC и Opus на один запуск. В группе ASR номер д�
 
 ### YT-DLP Downloader
 
+Для Windows x64 доступна также [сборка на Rust](yt-dlp/rust/README.md).
+Файл `_VideoDownloaderR_v22.exe` можно запустить из пустой папки. При первом запуске
+он распаковывает инструменты в `%LOCALAPPDATA%\VideoDownloaderR\v22` и читает
+настройки из соседнего `config.ini` при его наличии. Оба EXE могут лежать рядом.
+
 - **Качество:** 360p-4K, 7 пресетов формата: `avc1_best`, `avc1_https`, `avc1_m3u8`, `avc1_https_60fps`, `avc1_m3u8_60fps`, `avc1_https_60fps_hdr`, `old_combo` (актуальный список печатает `--help`)
 - **Cookies:** без / из браузера (Chrome, Firefox, Edge) / из файла
 - **Прокси:** `http`, `https`, `socks4`, `socks4a`, `socks5`, `socks5h`; с авторизацией и без. Формат: `[схема]://[user:pass@]host[:port]`
@@ -327,7 +333,7 @@ yt-dlp/_VideoDownloader_v22.exe
 bash tests/run_tests.sh --fast    # быстрый уровень (≤60 с): файлы из FAST_LEVEL в раннере
 bash tests/run_tests.sh           # все тесты
 bash tests/run_tests.sh ffmpeg    # ffmpeg (29 файлов)
-bash tests/run_tests.sh yt-dlp    # yt-dlp (15 файлов)
+bash tests/run_tests.sh yt-dlp    # yt-dlp (16 файлов)
 bash tests/run_tests.sh common    # кросс-платформенные инварианты (11 файлов)
 ```
 
@@ -365,7 +371,7 @@ bash tests/run_tests.sh common    # кросс-платформенные инв
 | `test_28_asr_integration` | Распознавание речи: сквозной прогон script.sh с моками ffmpeg и curl, Ctrl+C во время публикации |
 | `test_29_asr_ps1_integration` | Распознавание речи: сквозной прогон FFmpeg_Converter_script.ps1 (мок ffmpeg.cmd, подменённая сеть), отмена из GUI, код возврата и флаги CLI .ps1 (`--doctor`, `--help`, неизвестный аргумент) |
 
-### Тест-модули YT-DLP (15 файлов)
+### Тест-модули YT-DLP (16 файлов)
 
 | Файл | Что тестирует |
 |------|---------------|
@@ -384,6 +390,7 @@ bash tests/run_tests.sh common    # кросс-платформенные инв
 | `test_13_path_limit` | Лимит длины пути (MAX_PATH): бюджет от базовой папки, одинаковый результат в SH/PS1/CMD |
 | `test_14_stop_and_window` | «Остановить» снимает дерево процессов; свёрнутое окно не трогаем |
 | `test_15_cmd_smoke` | Сквозной прогон интерактивного `.cmd` целиком: меню, argv дочерних процессов, коды возврата (моки — настоящие EXE) |
+| `test_16_rust` | Windows с Cargo, конфигурация и очередь Rust GUI, построение команд, архивы, перевод и распаковка |
 
 ### Тест-модули Common (11 файлов)
 

@@ -350,6 +350,7 @@ YTDLP_TESTS=(
     "$TESTS_DIR/yt-dlp/test_13_path_limit.sh"
     "$TESTS_DIR/yt-dlp/test_14_stop_and_window.sh"
     "$TESTS_DIR/yt-dlp/test_15_cmd_smoke.sh"
+    "$TESTS_DIR/yt-dlp/test_16_rust.sh"
 )
 
 # Кросс-платформенные инварианты (кодировки, паритет ключей config.ini, guardrail'ы)

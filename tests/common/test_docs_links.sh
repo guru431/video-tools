@@ -124,6 +124,22 @@ assert_empty "все пути EXE/PS1 из CI и manifest существуют" 
 unlisted=""
 while IFS= read -r exe; do
     rel="${exe#$PROJECT_DIR/}"
+    # The optional Rust build packages local tools. Its manifest travels with
+    # the local artifact and must agree with the file and sidecar.
+    if [ "$rel" = "yt-dlp/_VideoDownloaderR_v22.exe" ]; then
+        rust_manifest=$(<"${exe%.exe}.manifest.json")
+        if command -v sha256sum >/dev/null 2>&1; then
+            digest=$(sha256sum < "$exe")
+        else
+            digest=$(shasum -a 256 < "$exe")
+        fi
+        digest=${digest%% *}
+        assert_eq "Rust EXE: длина SHA-256" 64 "${#digest}"
+        assert_contains "Rust EXE: файл в локальном манифесте" "\"file\": \"${exe##*/}\"" "$rust_manifest"
+        assert_contains "Rust EXE: SHA-256 в локальном манифесте" "\"sha256\": \"$digest\"" "$rust_manifest"
+        assert_eq "Rust EXE: контрольная сумма" "$digest  ${exe##*/}" "$(<"$exe.sha256")"
+        continue
+    fi
     grep -qF "$rel" "$MANIFEST" 2>/dev/null || unlisted="$unlisted $rel"
 done < <(find "$PROJECT_DIR/ffmpeg" "$PROJECT_DIR/yt-dlp" -maxdepth 1 -name '_Video*.exe' 2>/dev/null)
 assert_empty "каждый собранный EXE перечислен в release-manifest.json" "$unlisted"

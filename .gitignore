@@ -10,6 +10,13 @@ yt-dlp/yt-dlp.exe
 yt-dlp/deno.exe
 yt-dlp/vot-cli-live.exe
 
+# Local Windows bundle contains third-party binaries.
+/yt-dlp/rust/target/
+/yt-dlp/.build-rust-*/
+/yt-dlp/_VideoDownloaderR_v22.exe
+/yt-dlp/_VideoDownloaderR_v22.exe.sha256
+/yt-dlp/_VideoDownloaderR_v22.manifest.json
+
 # Local config with secrets (proxy credentials, cookies path, etc).
 # Template committed as yt-dlp/config.ini.example
 yt-dlp/config.ini

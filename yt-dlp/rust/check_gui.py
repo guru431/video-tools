@@ -1,5 +1,6 @@
-"""Manual Windows integration test. Requires pywin32 and the packed v22 EXE."""
+"""Manual Windows integration test of the v22 GUI with external tools."""
 import ctypes
+from contextlib import contextmanager
 import functools
 import hashlib
 import json
@@ -39,6 +40,16 @@ def checksum(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def check_resources(exe):
+    module = win32api.LoadLibraryEx(str(exe), 0, 2)  # LOAD_LIBRARY_AS_DATAFILE
+    try:
+        # Icons, icon group, version and application manifest only.
+        types = set(win32api.EnumResourceTypes(module))
+        assert types == {3, 14, 16, 24}, types
+    finally:
+        win32api.FreeLibrary(module)
+
+
 def run_tool(tool, *args):
     return subprocess.check_output([tool, *args], timeout=30,
                                    creationflags=subprocess.CREATE_NO_WINDOW)
@@ -67,14 +78,18 @@ def media(root, ffmpeg):
     (root / "list.html").write_text("<html><title>Playlist</title>" + "".join(videos) + "</html>")
 
 
-def exercise(hwnd, url, dest, ffprobe):
+def control_text(hwnd, field):
+    buf = ctypes.create_unicode_buffer(65536)
+    USER.SendMessageW(gui.GetDlgItem(hwnd, field), wc.WM_GETTEXT, len(buf), buf)
+    return buf.value
+
+
+def exercise(hwnd, url, dest, ffprobe, downloader):
     def child(field):
         return gui.GetDlgItem(hwnd, field)
 
     def text(field):
-        buf = ctypes.create_unicode_buffer(65536)
-        USER.SendMessageW(child(field), wc.WM_GETTEXT, len(buf), buf)
-        return buf.value
+        return control_text(hwnd, field)
 
     def click(field):
         gui.SendMessage(child(field), wc.BM_CLICK, 0, 0)
@@ -112,6 +127,7 @@ def exercise(hwnd, url, dest, ffprobe):
     assert text(113) == "720p" and text(114) == "auto"
     submit("clip.mp4")
     assert (dest / "clip.mp4").stat().st_size
+    assert str(downloader) in text(142)
     destinations = [line for line in text(140).splitlines() if line.startswith("[download] Destination:")]
     assert any(dest.name in line for line in destinations), destinations
     download("Пропущено (в архиве): 1")
@@ -139,37 +155,11 @@ def exercise(hwnd, url, dest, ffprobe):
     assert abs(float(info["streams"][0]["duration"]) - 3) < 0.2
 
 
-def check(root):
-    # The window is never shown on the user's desktop. The test only uses
-    # the standard controls of the child process and a loopback HTTP server.
-    desktop = f"DownloaderR-test-{os.getpid()}"
-    USER.CreateDesktopW.restype = ctypes.c_void_p
-    desk = USER.CreateDesktopW(desktop, None, None, 0, 0x1FF, None)
-    if not desk or not USER.SetThreadDesktop(ctypes.c_void_p(desk)):
-        raise ctypes.WinError()
-    startup = win32process.STARTUPINFO()
-    startup.lpDesktop = desktop
-    base, cache, source = (root / part for part in ("app", "cache", "site"))
-    for directory in (base, cache, source):
-        directory.mkdir()
-    dest = root / "тест [2]"
-    ini = root / "settings.ini"
-    ini.write_text(f"[output]\nbase_dir={dest}\ntemplate=%(id)s.%(ext)s\n"
-                   "playlist_template=%(playlist_index)03d-%(id)s.%(ext)s\n", encoding="utf-8")
-    env = dict(os.environ, LOCALAPPDATA=str(cache), TEMP=str(cache), TMP=str(cache),
-               USERPROFILE=str(cache), APPDATA=str(cache), XDG_CONFIG_HOME=str(cache),
-               YTDLP_CONFIG=str(ini), NO_PROXY="127.0.0.1",
-               PATH=os.pathsep.join([str(Path(os.environ["SystemRoot"]) / "System32"),
-                                     os.environ["SystemRoot"]]))
-    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
-        env.pop(key, None)
-    exe = base / NAME
-    shutil.copyfile(APP / NAME, exe)
-    manifest = json.loads((APP / NAME).with_suffix(".manifest.json").read_text())
-    assert checksum(exe) == manifest["sha256"]
+@contextmanager
+def launch(exe, env, startup):
     process, _, pid, _ = win32process.CreateProcess(
         str(exe), f'"{exe}"', None, None, False, wc.CREATE_UNICODE_ENVIRONMENT,
-        env, str(root), startup)
+        env, str(exe.parent.parent), startup)
 
     def form():
         h = gui.FindWindow("VideoDownloaderR22", None)
@@ -180,32 +170,80 @@ def check(root):
     try:
         hwnd = wait(form, "no application window")
         wait(lambda: gui.IsWindowEnabled(gui.GetDlgItem(hwnd, 102)), "version check")
-        tools = {}
-        for name, digest in manifest["tools"].items():
-            tool = next(cache.rglob(name), None)
-            if not tool:
-                buf = ctypes.create_unicode_buffer(4096)
-                USER.SendMessageW(gui.GetDlgItem(hwnd, 140), wc.WM_GETTEXT, len(buf), buf)
-                raise RuntimeError(f"Missing {name} in cache. {buf.value}")
-            assert checksum(tool) == digest
-            tools[name] = tool
-        assert len(tools) == 5
-        media(source, tools["ffmpeg.exe"])
-        handler = functools.partial(Fixture, directory=source)
-        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            try:
-                exercise(hwnd, f"http://127.0.0.1:{server.server_port}", dest, tools["ffprobe.exe"])
-            finally:
-                server.shutdown()
+        yield hwnd
         gui.PostMessage(hwnd, wc.WM_CLOSE, 0, 0)
         assert win32event.WaitForSingleObject(process, 5000) == 0
         assert win32process.GetExitCodeProcess(process) == 0
-        assert list(base.iterdir()) == [exe]
     finally:
         if win32event.WaitForSingleObject(process, 0) != 0:
             win32api.TerminateProcess(process, 1)
             win32event.WaitForSingleObject(process, 5000)
+
+
+def external_tool(name):
+    local = APP / name
+    if local.is_file():
+        return local
+    found = shutil.which(name)
+    if not found:
+        raise FileNotFoundError(f"Place {name} alongside {NAME} or on PATH")
+    return Path(found)
+
+
+def check(root):
+    # The window is never shown on the user's desktop. The test only uses
+    # the standard controls of the child process and a loopback HTTP server.
+    desktop = f"DownloaderR-test-{os.getpid()}"
+    USER.CreateDesktopW.restype = ctypes.c_void_p
+    desk = USER.CreateDesktopW(desktop, None, None, 0, 0x1FF, None)
+    if not desk or not USER.SetThreadDesktop(ctypes.c_void_p(desk)):
+        raise ctypes.WinError()
+    startup = win32process.STARTUPINFO()
+    startup.lpDesktop = desktop
+    base, cache, source, tools = (root / part for part in ("app", "cache", "site", "tools"))
+    for directory in (base, cache, source, tools):
+        directory.mkdir()
+    dest = root / "тест [2]"
+    ini = root / "settings.ini"
+    ini.write_text(f"[output]\nbase_dir={dest}\ntemplate=%(id)s.%(ext)s\n"
+                   "playlist_template=%(playlist_index)03d-%(id)s.%(ext)s\n", encoding="utf-8")
+    env = dict(os.environ, LOCALAPPDATA=str(cache), TEMP=str(cache), TMP=str(cache),
+               USERPROFILE=str(cache), APPDATA=str(cache), XDG_CONFIG_HOME=str(cache),
+               YTDLP_CONFIG=str(ini), NO_PROXY="127.0.0.1", PATH=str(tools))
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        env.pop(key, None)
+    exe = base / NAME
+    shutil.copyfile(APP / NAME, exe)
+    manifest = json.loads((APP / NAME).with_suffix(".manifest.json").read_text())
+    assert checksum(exe) == manifest["sha256"]
+    assert "tools" not in manifest
+    check_resources(exe)
+    with launch(exe, env, startup) as hwnd:
+        assert control_text(hwnd, 101) == "yt-dlp: н/д"
+    assert list(base.iterdir()) == [exe]
+    assert not list(cache.rglob("*.exe"))
+
+    downloader = tools / "yt-dlp.exe"
+    shutil.copyfile(external_tool(downloader.name), downloader)
+    with launch(exe, env, startup) as hwnd:
+        assert control_text(hwnd, 101) not in ("yt-dlp: н/д", "yt-dlp: ...")
+
+    local = base / downloader.name
+    shutil.copyfile(downloader, local)
+    for name in ("ffmpeg.exe", "ffprobe.exe"):
+        shutil.copyfile(external_tool(name), base / name)
+    hashes = {p: checksum(p) for p in base.glob("*.exe")}
+    media(source, base / "ffmpeg.exe")
+    with launch(exe, env, startup) as hwnd:
+        handler = functools.partial(Fixture, directory=source)
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                exercise(hwnd, f"http://127.0.0.1:{server.server_port}", dest, base / "ffprobe.exe", local)
+            finally:
+                server.shutdown()
+    assert not (cache / "VideoDownloaderR").exists()
+    assert {p: checksum(p) for p in base.glob("*.exe")} == hashes
 
 
 if __name__ == "__main__":
@@ -215,4 +253,4 @@ if __name__ == "__main__":
         raise RuntimeError("Run without -O to enable assertions")
     with tempfile.TemporaryDirectory() as work:
         check(Path(work))
-    print("Portable GUI OK")
+    print("External tools GUI OK")

@@ -10,7 +10,7 @@ yt-dlp/yt-dlp.exe
 yt-dlp/deno.exe
 yt-dlp/vot-cli-live.exe
 
-# Local Windows bundle contains third-party binaries.
+# Local Rust GUI build and its checksums.
 /yt-dlp/rust/target/
 /yt-dlp/.build-rust-*/
 /yt-dlp/_VideoDownloaderR_v22.exe

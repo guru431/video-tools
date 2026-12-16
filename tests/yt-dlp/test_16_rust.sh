@@ -14,9 +14,9 @@ case "$OSTYPE" in
         fi
         if [ "${VIDEO_TEST_PORTABLE:-0}" = "1" ]; then
             if python "$TESTS_DIR/../yt-dlp/rust/check_gui.py"; then
-                pass "Автономный EXE, распаковка и загрузка через локальный HTTP"
+                pass "Rust GUI, поиск внешних программ и загрузка через локальный HTTP"
             else
-                fail "Проверка автономного EXE" "exit 0" "ошибка проверки GUI"
+                fail "Проверка Rust GUI с внешними программами" "exit 0" "ошибка проверки GUI"
             fi
         fi
         ;;

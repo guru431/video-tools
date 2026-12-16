@@ -114,7 +114,7 @@ run_tr_f9() {
     (
         set +u
         source "$SH_SCRIPT"
-        export PATH="$W9/bin:$PATH"
+        FFMPEG="$W9/bin/ffmpeg"
         VOT_BIN="$W9/bin/vot"
         FFPROBE="${TEST_AUDIO_PROBE:-$W9/bin/ffprobe_missing_$$}"
         if [ "${TEST_FAIL_MERGE_TMP:-}" = 1 ]; then
@@ -181,6 +181,7 @@ OUT=$(
     set +u
     source "$SH_SCRIPT"
     export PATH="$W4/bin:$PATH"
+    FFMPEG="$W4/bin/ffmpeg"
     VOT_BIN="$W4/bin/vot"; FFPROBE="$W4/bin/ffprobe"
     translate_audio "$W4/vid/clip.mp4" "http://u" ru live replace en 0.3 1.0 "" 2>&1
 ); RC=$?

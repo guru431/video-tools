@@ -1,4 +1,4 @@
-"""Build the portable Windows release. Only the five named tools enter the PE."""
+"""Build the Windows GUI with its icon, version and application manifest."""
 from pathlib import Path
 from ctypes import WinDLL, WinError, c_void_p, c_wchar_p, c_int, c_uint, c_ushort
 import argparse
@@ -8,12 +8,10 @@ import os
 import struct
 import subprocess
 import tempfile
-import zlib
 
 HERE = Path(__file__).resolve().parent
 APP = HERE.parent
 NAME = "_VideoDownloaderR_v22.exe"
-TOOLS = ("yt-dlp", "deno", "ffmpeg", "ffprobe", "vot-cli-live")
 kernel = WinDLL("kernel32", use_last_error=True)
 begin = kernel.BeginUpdateResourceW
 begin.argtypes, begin.restype = [c_wchar_p, c_int], c_void_p
@@ -51,7 +49,7 @@ def file_version():
                                                    version_block("VarFileInfo", children=[trans])])
 
 
-def resources(path, tools):
+def resources(path):
     handle = begin(str(path), False)
     if not handle:
         raise WinError()
@@ -60,7 +58,6 @@ def resources(path, tools):
         if not update(handle, kind, number, 0, blob, len(blob)):
             raise WinError()
 
-    manifest = {}
     try:
         icon = (APP / "downloader.ico").read_bytes()
         group = icon[:6]
@@ -82,33 +79,17 @@ def resources(path, tools):
 <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
 </requestedPrivileges></security></trustInfo>
 </assembly>''')
-        for index, tool in enumerate(tools, 201):
-            raw = tool.read_bytes()
-            if raw[:2] != b"MZ":
-                raise ValueError(f"{tool.name} is not a Windows binary")
-            digest = hashlib.sha256(raw)
-            print(f"Packing {tool.name} ({len(raw):,} bytes)", flush=True)
-            put(10, index, digest.digest() + zlib.compress(raw, 6))
-            manifest[tool.name] = digest.hexdigest()
     except BaseException:
         end(handle, True)
         raise
     if not end(handle, False):
         raise WinError()
-    return manifest
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tools", type=Path, default=APP, help="directory with the five EXEs")
-    parser.add_argument("--ffmpeg-dir", type=Path, help="optional directory with ffmpeg.exe and ffprobe.exe")
     parser.add_argument("--out", type=Path, default=APP)
     args = parser.parse_args()
-    tools = [(args.ffmpeg_dir if args.ffmpeg_dir and name.startswith("ff") else args.tools)
-             / (name + ".exe") for name in TOOLS]
-    for tool in tools:
-        if not tool.is_file():
-            raise SystemExit(f"Missing dependency: {tool}")
     subprocess.run(["cargo", "build", "--release", "--locked"], cwd=HERE, check=True)
     target = HERE / os.environ.get("CARGO_TARGET_DIR", "target") / "release" / "video-downloader.exe"
     out = args.out.resolve()
@@ -116,10 +97,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix=".build-rust-", dir=out) as stage:
         exe = Path(stage) / NAME
         exe.write_bytes(target.read_bytes())
-        payload = resources(exe, tools)
+        resources(exe)
         with exe.open("rb") as stream:
             sha = hashlib.file_digest(stream, "sha256").hexdigest()
-        manifest = {"file": NAME, "sha256": sha, "version": "22.0.0.0", "tools": payload}
+        manifest = {"file": NAME, "sha256": sha, "version": "22.0.0.0"}
         (Path(stage) / (NAME + ".sha256")).write_text(f"{sha}  {NAME}\n", encoding="ascii", newline="\n")
         exe.with_suffix(".manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         exe.replace(out / NAME)

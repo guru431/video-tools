@@ -153,7 +153,9 @@ run_translate() {
     (
         set +u
         source "$SH_SCRIPT"       # main() под guard BASH_SOURCE — не запустится
-        export PATH="$WORK/bin:$PATH"
+        # Утилиты рядом с рабочим загрузчиком имеют приоритет над PATH.
+        FFMPEG="$WORK/bin/ffmpeg"
+        FFPROBE="$WORK/bin/ffprobe"
         VOT_BIN="$WORK/bin/vot"
         translate_audio "$WORK/vid/clip.mp4" "http://u" ru live "$mode" en 0.3 1.0 "" >/dev/null 2>&1
     )
@@ -226,7 +228,7 @@ touch -d '+1 hour' "$W2/dl/foreign.mp4" 2>/dev/null || touch "$W2/dl/foreign.mp4
 
 rm -f "$FF2_LOG"
 OUT=$(
-    export PATH="$W2/bin:$PATH"
+    export FFMPEG_BIN="$W2/bin/ffmpeg" FFPROBE_BIN="$W2/bin/ffprobe"
     export MOCK_YTDLP_OUTFILE="$W2/dl/mine.mp4"
     export MOCK_YTDLP_LOG="$W2/ytdlp.log"
     YTDLP_BIN="$MOCK_YTDLP" VOT_BIN="$W2/bin/vot-cli-live" \
@@ -240,7 +242,7 @@ if [ -s "$W2/dl/foreign.mp4" ]; then fail "manifest: чужой файл не п
 # F14: запрошенный перевод без единого медиафайла — это провал, а не тихий успех.
 rm -f "$FF2_LOG"
 OUT=$(
-    export PATH="$W2/bin:$PATH"
+    export FFMPEG_BIN="$W2/bin/ffmpeg" FFPROBE_BIN="$W2/bin/ffprobe"
     export MOCK_YTDLP_OUTFILE=""
     YTDLP_BIN="$MOCK_YTDLP" VOT_BIN="$W2/bin/vot-cli-live" \
         bash "$SH_SCRIPT" --config "$CFG" --quality 720 "https://youtube.com/watch?v=abc" 2>&1
@@ -380,13 +382,13 @@ suite "F21 (SH): local-first резолвер ffmpeg/ffprobe"
 W3=$(mktemp -d /tmp/test_ytf21_XXXXXX)
 # Результаты собираем в файл и проверяем в основном шелле: pass/fail внутри ( ... )
 # исполняются в subshell — печатались бы, но в итог не попадали.
-: > "$W3/ffmpeg.exe"
 (
     set +u
     source "$SH_SCRIPT"
+    SCRIPT_DIR="$W3"
     echo "override=$(resolve_bin "/custom/ff" ffmpeg)"
     echo "path=$(resolve_bin "" ffmpeg)"
-    SCRIPT_DIR="$W3"
+    : > "$W3/ffmpeg.exe"
     echo "local=$(resolve_bin "" ffmpeg)"
 ) > "$W3/out.txt" 2>/dev/null
 R3="$(cat "$W3/out.txt")"
@@ -439,7 +441,8 @@ chmod +x "$W4/bin/vot" "$W4/bin/ffmpeg" "$W4/bin/ffprobe"
 (
     set +u
     source "$SH_SCRIPT"
-    export PATH="$W4/bin:$PATH"
+    FFMPEG="$W4/bin/ffmpeg"
+    FFPROBE="$W4/bin/ffprobe"
     VOT_BIN="$W4/bin/vot"
     translate_audio "$W4/vid/clip.mp4" "http://u" ru live dual_track en 0.3 1.0 "" >/dev/null 2>&1
 )

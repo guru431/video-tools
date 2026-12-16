@@ -1,9 +1,9 @@
 use crate::{
-    bundle::*,
     config::*,
     jobs::*,
     plan::Plan,
     process::{command, display_arg, execute},
+    tools::*,
     translate,
 };
 use std::{
@@ -15,11 +15,38 @@ use std::{
 };
 
 fn tools(base: &Path) -> Tools {
-    Tools {
-        base: base.into(),
-        paths: NAMES.map(|n| base.join(n)),
-        warnings: Vec::new(),
+    Tools::resolve(base.into(), std::ffi::OsStr::new(""))
+}
+
+#[test]
+fn each_tool_can_be_replaced_locally_or_supplied_on_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    let bin = tmp.path().join("external tools");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&bin).unwrap();
+    let path = std::env::join_paths([Path::new("."), bin.as_path()]).unwrap();
+    let lookup = || Tools::resolve(app.clone(), &path);
+    assert!(lookup().preflight(false, false).is_err());
+    fs::write(bin.join(NAMES[DLP]), "external").unwrap();
+    assert_eq!(lookup().paths[DLP], bin.join(NAMES[DLP]));
+    assert!(lookup().preflight(false, false).is_ok());
+    assert!(lookup().preflight(true, true).is_err());
+
+    for name in NAMES {
+        fs::write(bin.join(name), "external").unwrap();
+        fs::write(app.join(name), "local").unwrap();
     }
+    let selected = lookup();
+    assert_eq!(selected.paths, NAMES.map(|name| app.join(name)));
+    assert!(selected.preflight(true, true).is_ok());
+    fs::write(app.join(NAMES[DLP]), "new version").unwrap();
+    assert_eq!(
+        fs::read_to_string(&lookup().paths[DLP]).unwrap(),
+        "new version"
+    );
+    fs::remove_file(app.join(NAMES[PROBE])).unwrap();
+    assert_eq!(lookup().paths[PROBE], bin.join(NAMES[PROBE]));
 }
 fn item(url: &str) -> Item {
     Item::parse(url, 0, || true).unwrap()

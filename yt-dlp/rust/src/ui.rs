@@ -1,9 +1,9 @@
 mod native;
 use crate::{
-    bundle::*,
     config::*,
     jobs::*,
     process::{command, execute},
+    tools::*,
     translate::Mix,
     wide,
 };
@@ -215,7 +215,7 @@ fn layout(w: &mut Window, s: &Settings) -> Result<()> {
     w.child(
         STATUS,
         "STATIC",
-        "Подготовка инструментов...",
+        "Поиск внешних программ...",
         [22, 665, 780, 20],
         0,
         REG,
@@ -796,9 +796,6 @@ impl App {
             let Ok(event) = self.rx.try_recv() else { break };
             match event {
                 Event::Ready(tools) => {
-                    for w in &tools.warnings {
-                        self.log(w, YELLOW)
-                    }
                     self.tools = Some(*tools);
                     self.w.enable(DOCTOR, true);
                     self.progress();

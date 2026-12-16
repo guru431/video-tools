@@ -192,6 +192,27 @@ out=$(dry_cmd --cookies none --cookie-file "$CK" "$LIST_URL")
 assert_not_contains "явный --cookies none главнее"           "--cookies" "$out"
 out=$(dry_cmd --cookie-file "$CK" --cookies browser "$LIST_URL")
 assert_contains     "явный --cookies browser главнее файла"  "--cookies-from-browser" "$out"
+suite "Явные аргументы и выборка каналов"
+for args in "--config $CFG.missing $LIST_URL" "--batch $LIST_URL" "$LIST_URL --batch"; do
+    out=$(YTDLP_BIN="$TESTS_DIR/mocks/yt-dlp" bash "$YT_SH" --dry-run $args 2>&1)
+    assert_eq "отказ: $args" 1 "$?"
+    assert_not_contains "нет плана: $args" "[DRY-RUN]" "$out"
+done
+batch_dir=$(mktemp -d)
+cp "$YT_SH" "$batch_dir/load.sh"
+printf '%s\n' 'music|a|videos' 'tech|b|videoss' 'tech|c|' > "$batch_dir/channels.txt"
+out=$(YTDLP_BIN="$TESTS_DIR/mocks/yt-dlp" bash "$batch_dir/load.sh" --config "$CFG" --dry-run --batch --category tech 2>&1)
+assert_eq "ошибка канала отражена в коде" 1 "$?"
+assert_contains "номер неверной строки" "строка 2" "$out"
+assert_contains "правильная строка и режим по умолчанию" "@c/videos" "$out"
+assert_not_contains "чужая категория пропущена" "@a/videos" "$out"
+assert_contains "число выбранных каналов" "Выбрано каналов: 1" "$out"
+rm -rf "$batch_dir"
+out=$(dry_cmd --trim-start 3 --trim-end 5 "https://example.invalid/video")
+assert_contains "метка фрагмента в имени" "-3-5." "$out"
+out=$(dry_cmd --redownload "https://example.invalid/video")
+assert_not_contains "разовый повтор без архива" "--download-archive" "$out"
+assert_contains "существующее видео защищено" " -w " "$out"
 rm -f "$CFG" "$CK"
 
 summary

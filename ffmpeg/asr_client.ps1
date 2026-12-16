@@ -489,6 +489,7 @@ function Write-AsrTranscript {
 	$np = $Parts.Count
 	$aud = 0.0; $audOk = $true; $prc = 0.0; $prcOk = $true; $ver = ''
 	$bad = New-Object System.Collections.Generic.List[string]
+	$diarizationOff = $false
 	$warn = New-Object System.Collections.Generic.List[string]
 	$reps = New-Object System.Collections.Generic.List[string]
 	$spk = New-Object System.Collections.Generic.List[string]
@@ -504,7 +505,8 @@ function Write-AsrTranscript {
 		if ($null -ne $r.stages) {
 			foreach ($pp in $r.stages.PSObject.Properties) {
 				$st = if ($null -ne $pp.Value -and $null -ne $pp.Value.status) { [string]$pp.Value.status } else { '?' }
-				if ($st -cne 'ok') { $bad.Add("$tag$($pp.Name)=$st") }
+				if ($pp.Name -ceq 'diarize' -and $st -ceq 'not_requested') { $diarizationOff = $true }
+				elseif ($st -cne 'ok') { $bad.Add("$tag$($pp.Name)=$st") }
 			}
 		}
 		foreach ($w in @($r.warnings)) { if ($null -ne $w) { $warn.Add($tag + (Get-AsrClean ([string]$w))) } }
@@ -547,6 +549,7 @@ function Write-AsrTranscript {
 	# Порог — из той же константы, что и отбор: литерал в шапке разошёлся бы с ним молча.
 	# Интерполяция числа в PowerShell культуронезависима — «0.6», как у awk в .sh.
 	$lines.Add("# Сомнительных сегментов (confidence < $($script:AsrLowConfidence)): $low$lowTail")
+	if ($diarizationOff) { $lines.Add('# Разметка говорящих отключена') }
 	if ($bad.Count -gt 0) { $lines.Add('# Этапы с ошибкой: ' + ($bad -join ', ')) }
 	foreach ($w in $warn) { $lines.Add("# Предупреждение: $w") }
 	$lines.Add('')
@@ -639,6 +642,10 @@ function Invoke-AsrFile {
 		Write-GUIProgress -CurrentFile $name
 		return
 	}
+	if ($overwrite_existing -ne 'yes' -and ((Test-Path -LiteralPath $outTxt) -or (Test-Path -LiteralPath $outJson))) {
+		Write-AsrFileFail $name "Неполная пара ASR. Существующий файл сохранён. Для восстановления TXT из JSON используйте --asr-restore."
+		return
+	}
 	$info = ((& $ffmpeg -nostdin -i $File.FullName 2>&1 | ForEach-Object { "$_" }) -join "`n")
 	$track = if ($asr_audio_track) { [int]$asr_audio_track } else { 1 }
 	if ([regex]::Matches($info, '(?m)^\s*Stream #[^\r\n]*?Audio:').Count -lt $track) {
@@ -653,6 +660,7 @@ function Invoke-AsrFile {
 	$n = $plan.Parts.Count
 	if ($dry_run -eq 'yes') {
 		Write-Host "[DRY-RUN] ${name}: частей $n (по ≈$(Format-AsrTs $plan.PartLen)) → $outTxt"
+		Write-GUIProgress -Command "ASR: $($File.FullName), дорожка $track, частей $n -> $outTxt, $outJson"
 		for ($i = 0; $i -lt $n; $i++) {
 			$off, $len = $plan.Parts[$i].Split(':')
 			$part = 'part_{0:D3}.flac' -f $i; $resp = 'resp_{0:D3}.json' -f $i
@@ -720,10 +728,10 @@ function Invoke-AsrFile {
 		$jsonBackup = "$tmpJson.bak"
 		$jsonPublished = $false
 		try {
-			if ([IO.File]::Exists($outJson)) { [IO.File]::Replace($tmpJson, $outJson, $jsonBackup) }
+			if ($overwrite_existing -eq 'yes' -and [IO.File]::Exists($outJson)) { [IO.File]::Replace($tmpJson, $outJson, $jsonBackup) }
 			else { [IO.File]::Move($tmpJson, $outJson) }
 			$jsonPublished = $true
-			if ([IO.File]::Exists($outTxt)) { [IO.File]::Replace($tmpTxt, $outTxt, "$tmpTxt.bak") }
+			if ($overwrite_existing -eq 'yes' -and [IO.File]::Exists($outTxt)) { [IO.File]::Replace($tmpTxt, $outTxt, "$tmpTxt.bak") }
 			else { [IO.File]::Move($tmpTxt, $outTxt) }
 			Remove-Item -LiteralPath $jsonBackup, "$tmpTxt.bak" -Force -ErrorAction SilentlyContinue
 		} catch {
@@ -745,6 +753,7 @@ function Invoke-AsrFile {
 	$extra = if ($sum.Bad) { ", этапы с ошибкой: $($sum.Bad)" } else { '' }
 	Log-Msg 'OK' ("{0} -> {1}.txt (говорящих: {2}, сомнительных сегментов: {3}{4}) ({5}m {6}s)" -f $name, $stem, $sum.Speakers, $sum.Low, $extra, [int][math]::Floor($el.TotalMinutes), $el.Seconds)
 	$script:countOk++
+	if ($guiProgressFile) { Add-GUIResult $outTxt; Add-GUIResult $outJson }
 	Write-GUIProgress -FilePercent 100 -CurrentFile $name
 }
 

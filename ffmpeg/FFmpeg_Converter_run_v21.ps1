@@ -6,6 +6,8 @@ $configFile = Join-Path $PSScriptRoot "config.ini"
 
 # --- Авто-определение ffmpeg рядом со скриптом ---
 $ffmpeg = if (Test-Path -LiteralPath "$PSScriptRoot\ffmpeg.exe") { "$PSScriptRoot\ffmpeg.exe" } else { "ffmpeg" }
+$tool = Get-Command $ffmpeg -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($tool) { $ffmpeg = $tool.Source }
 
 # --- Чтение config.ini ---
 # Файл разбирается ОДИН раз в хеш-таблицу «Секция::Ключ». Раньше каждый из ~30
@@ -138,6 +140,8 @@ $audio_only          = Read-Config "audio_only"          "options" "no"
 $merge_files         = Read-Config "merge_files"         "options" "no"
 $create_frame        = Read-Config "create_frame"        "options" "no"
 $contact_sheet       = Read-Config "contact_sheet"       "options" "0"
+$audio_tracks        = Read-Config "tracks" "audio" "auto"
+$frame_interval      = Read-Config "frame_interval"      "options" "1"
 $copy_codecs         = Read-Config "copy_codecs"         "options" "no"
 $extract_audio_copy  = Read-Config "extract_audio_copy"  "options" "no"
 $overwrite_existing  = Read-Config "overwrite_existing"  "options" "no"

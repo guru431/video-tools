@@ -231,6 +231,8 @@ $_cfg_audio_only         = Read-Config "audio_only"         "options" "no"
 $_cfg_merge_files        = Read-Config "merge_files"        "options" "no"
 $_cfg_create_frame       = Read-Config "create_frame"       "options" "no"
 $_cfg_contact_sheet      = Read-Config "contact_sheet"      "options" "0"
+$_cfg_frame_interval     = Read-Config "frame_interval"     "options" "1"
+$_cfg_audio_tracks       = Read-Config "tracks"             "audio" "auto"
 $_cfg_copy_codecs        = Read-Config "copy_codecs"        "options" "no"
 $_cfg_extract_audio_copy = Read-Config "extract_audio_copy" "options" "no"
 $_cfg_overwrite_existing = Read-Config "overwrite_existing" "options" "no"
@@ -438,17 +440,26 @@ $xPos0 = 10
 $yPos = 8
 $labelInputFolder = [System.Windows.Forms.Label]::new()
 $labelInputFolder.Location = [System.Drawing.Point]::new($xPos0, $yPos)
-$labelInputFolder.Size = [System.Drawing.Size]::new(600, 15)
-$labelInputFolder.Text = "Выберите папку с файлами для перекодирования:"
+$labelInputFolder.Size = [System.Drawing.Size]::new(740, 16)
+$labelInputFolder.Text = "Источник — вся папка с подпапками"
 $_mc.Add($labelInputFolder)
 
 $yPos += 18
 $textInputFolder = [System.Windows.Forms.TextBox]::new()
 $textInputFolder.Location = [System.Drawing.Point]::new($xPos0, $yPos)
-$textInputFolder.Size = [System.Drawing.Size]::new(690, 22)
+$textInputFolder.Size = [System.Drawing.Size]::new(544, 22)
 $textInputFolder.Text = $_cfg_source
 $_mc.Add($textInputFolder)
 
+$buttonFiles = [Windows.Forms.Button]::new()
+$buttonFiles.SetBounds(559,$yPos,140,23)
+$buttonFiles.Text = 'Состав пакета…'
+$_mc.Add($buttonFiles)
+$script:selectedInputs = $null
+$textInputFolder.Add_TextChanged({
+    $script:selectedInputs = $null
+    $labelInputFolder.Text = 'Источник — вся папка с подпапками'
+})
 $buttonInputBrowse = [System.Windows.Forms.Button]::new()
 $buttonInputBrowse.Location = [System.Drawing.Point]::new(705, $yPos)
 $buttonInputBrowse.Size = [System.Drawing.Size]::new(75, 23)
@@ -515,10 +526,25 @@ $_go.Add($checkMergeFiles)
 
 $checkCreateFrames = [System.Windows.Forms.CheckBox]::new()
 $checkCreateFrames.Location = [System.Drawing.Point]::new(388, 18)
-$checkCreateFrames.Size = [System.Drawing.Size]::new(185, 20)
-$checkCreateFrames.Text = "Разбить видео на кадры"
+$checkCreateFrames.Size = [System.Drawing.Size]::new(76, 20)
+$checkCreateFrames.Text = "Кадры"
 $checkCreateFrames.Checked = ($_cfg_create_frame -eq "yes" -or $_cfg_contact_sheet -ne "0")
 $_go.Add($checkCreateFrames)
+$frameMode = [Windows.Forms.ComboBox]::new()
+$frameMode.DropDownStyle = 'DropDownList'
+$frameMode.SetBounds(465,16,152,22)
+$frameMode.Items.AddRange(@('PNG каждые N с','Лист из N кадров'))
+$frameMode.SelectedIndex = [int]($_cfg_contact_sheet -ne '0')
+$frameValue = [Windows.Forms.TextBox]::new()
+$frameValue.SetBounds(620,16,49,22)
+$frameValue.Text = if ($frameMode.SelectedIndex) { $_cfg_contact_sheet } else { $_cfg_frame_interval }
+$frameMode.Add_SelectedIndexChanged({
+    $frameValue.Text = if (!$frameMode.SelectedIndex) { $_cfg_frame_interval } elseif ($_cfg_contact_sheet -ne '0') { $_cfg_contact_sheet } else { '12' }
+})
+$estimateFrames = [Windows.Forms.Button]::new()
+$estimateFrames.SetBounds(672,15,88,23)
+$estimateFrames.Text = 'Сколько?'
+$_go.AddRange([Windows.Forms.Control[]]@($frameMode,$frameValue,$estimateFrames))
 
 # Row 2: CopyCodecs | Multithreads + textThreads
 $checkCopyCodecs = [System.Windows.Forms.CheckBox]::new()
@@ -759,7 +785,7 @@ $comboAudioCodec = [System.Windows.Forms.ComboBox]::new()
 $comboAudioCodec.Location = [System.Drawing.Point]::new($_ainp, 18)
 $comboAudioCodec.Size = [System.Drawing.Size]::new($_aw, 21)
 $comboAudioCodec.DropDownStyle = "DropDownList"
-$comboAudioCodec.Items.AddRange(@("aac", "libmp3lame"))
+$comboAudioCodec.Items.AddRange(@("aac", "libmp3lame", "libopus", "libvorbis", "flac"))
 Select-ConfigComboValue $comboAudioCodec $_cfg_audio_codec.value '[audio] codec' '^[A-Za-z0-9_][A-Za-z0-9_.-]*\z' 'aac'
 $_ge.Add($comboAudioCodec)
 
@@ -867,7 +893,7 @@ $comboVideoCodec = [System.Windows.Forms.ComboBox]::new()
 $comboVideoCodec.Location = [System.Drawing.Point]::new($_vinp, 18)
 $comboVideoCodec.Size = [System.Drawing.Size]::new($_vw, 21)
 $comboVideoCodec.DropDownStyle = "DropDownList"
-$comboVideoCodec.Items.AddRange(@("libx264", "libx265", "libsvtav1", "h264_nvenc", "hevc_nvenc", "av1_nvenc", "h264_qsv"))
+$comboVideoCodec.Items.AddRange(@("libx264", "libx265", "libsvtav1", "libaom-av1", "libvpx-vp9", "h264_nvenc", "hevc_nvenc", "av1_nvenc", "h264_qsv"))
 Select-ConfigComboValue $comboVideoCodec $_cfg_video_codec.value '[video] codec' '^[A-Za-z0-9_][A-Za-z0-9_.-]*\z' 'libx264'
 $_ge.Add($comboVideoCodec)
 
@@ -1173,8 +1199,19 @@ $_gsp.Add($textSpeed)
 
 $labelSpeedInfo = [System.Windows.Forms.Label]::new()
 $labelSpeedInfo.Location = [System.Drawing.Point]::new(158, 16)
-$labelSpeedInfo.Size = [System.Drawing.Size]::new(600, 16)
-$labelSpeedInfo.Text = "1.0 = норм, 2.0 = ускорение x2, 0.5 = замедление x2 (диапазон: больше 0 и не больше 100)"
+$labelSpeedInfo.Size = [System.Drawing.Size]::new(166, 16)
+$labelSpeedInfo.Text = "1 = норма, 2 = вдвое быстрее"
+$trackLabel = [Windows.Forms.Label]::new()
+$trackLabel.SetBounds(332,16,84,18)
+$trackLabel.Text = 'Звук видео:'
+$trackChoice = [Windows.Forms.ComboBox]::new()
+$trackChoice.SetBounds(416,13,98,22)
+$trackChoice.Items.AddRange(@('Авто','Все','1','2'))
+$trackChoice.Text = switch ($_cfg_audio_tracks) { 'auto' { 'Авто' } 'all' { 'Все' } default { $_cfg_audio_tracks } }
+$btnProfile = [Windows.Forms.Button]::new()
+$btnProfile.SetBounds(527,11,230,25)
+$btnProfile.Text = 'Наборы параметров кодирования…'
+$_gsp.AddRange([Windows.Forms.Control[]]@($trackLabel,$trackChoice,$btnProfile))
 $labelSpeedInfo.Font = [System.Drawing.Font]::new($labelSpeedInfo.Font.FontFamily, 8, [System.Drawing.FontStyle]::Italic)
 $_gsp.Add($labelSpeedInfo)
 
@@ -1199,7 +1236,7 @@ $_gspl = [System.Collections.Generic.List[System.Windows.Forms.Control]]::new()
 $labelStartTime = [System.Windows.Forms.Label]::new()
 $labelStartTime.Location = [System.Drawing.Point]::new(8, 18)
 $labelStartTime.Size = [System.Drawing.Size]::new(130, 16)
-$labelStartTime.Text = "Начало (чч-мм-сс):"
+$labelStartTime.Text = "Начало (чч:мм:сс):"
 $_gspl.Add($labelStartTime)
 
 $checkStartTime = [System.Windows.Forms.CheckBox]::new()
@@ -1215,11 +1252,12 @@ $textStartTime.Text = $_cfg_start.value
 $_gspl.Add($textStartTime)
 
 # Duration
-$labelDuration = [System.Windows.Forms.Label]::new()
-$labelDuration.Location = [System.Drawing.Point]::new(252, 18)
-$labelDuration.Size = [System.Drawing.Size]::new(165, 16)
-$labelDuration.Text = "Длительность (чч-мм-сс):"
-$_gspl.Add($labelDuration)
+$durationMode = [Windows.Forms.ComboBox]::new()
+$durationMode.DropDownStyle = 'DropDownList'
+$durationMode.SetBounds(253,17,159,22)
+$durationMode.Items.AddRange(@('Длительность','До'))
+$durationMode.SelectedIndex = 0
+$_gspl.Add($durationMode)
 
 $checkDuration = [System.Windows.Forms.CheckBox]::new()
 $checkDuration.Location = [System.Drawing.Point]::new(420, 18)
@@ -1275,6 +1313,33 @@ $labelSplitInfo.Text = "Разрезать на части: включите д�
 $labelSplitInfo.Font = [System.Drawing.Font]::new($labelSplitInfo.Font.FontFamily, 8, [System.Drawing.FontStyle]::Italic)
 $_gspl.Add($labelSplitInfo)
 
+function Get-ClipLength {
+    $from = $textStartTime.Text.Trim().Replace(':','-')
+    $until = $textDuration.Text.Trim().Replace(':','-')
+    if (!$durationMode.SelectedIndex -or !$checkStartTime.Checked) { return $until }
+    foreach ($value in @($from,$until)) { if ($value -notmatch '^\d{1,2}-[0-5]?\d-[0-5]?\d$') { return '' } }
+    $values = foreach ($value in @($from,$until)) {
+        $h,$m,$s = $value.Split('-')
+        3600*[int]$h + 60*[int]$m + [int]$s
+    }
+    $len = $values[1] - $values[0]
+    if ($len -le 0) { return '' }
+    return '{0:00}-{1:00}-{2:00}' -f [Math]::Floor($len/3600),([Math]::Floor($len/60)%60),($len%60)
+}
+$updateClip = {
+    $durationMode.Enabled = $checkStartTime.Checked
+    if (!$checkStartTime.Checked) { $durationMode.SelectedIndex = 0 }
+    if ($checkStartTime.Checked -and $checkDuration.Checked) {
+        $len = Get-ClipLength
+        $labelSplitInfo.Text = if ($len) { "Начало $($textStartTime.Text)    •    Длительность $($len.Replace('-',':'))" } else { 'Укажите конец позже начала в формате чч:мм:сс.' }
+    } else { $labelSplitInfo.Text = 'Для нарезки на части включите только длительность. Для одного фрагмента включите начало и задайте длительность или конец.' }
+}
+$durationMode.Add_SelectedIndexChanged($updateClip)
+$checkDuration.Add_CheckedChanged($updateClip)
+$checkStartTime.Add_CheckedChanged($updateClip)
+$textStartTime.Add_TextChanged($updateClip)
+$textDuration.Add_TextChanged($updateClip)
+& $updateClip
 $groupSplit.Controls.AddRange($_gspl.ToArray())
 $_regFont = $groupSplit.Font
 $groupSplit.Font = [System.Drawing.Font]::new($_regFont, [System.Drawing.FontStyle]::Bold)
@@ -1415,17 +1480,24 @@ $lblAsrEndpoint.Text = "Адрес:"
 
 $txtAsrEndpoint = [System.Windows.Forms.TextBox]::new()
 $txtAsrEndpoint.Location = [System.Drawing.Point]::new(62, 44)
-$txtAsrEndpoint.Size = [System.Drawing.Size]::new(400, 20)
+$txtAsrEndpoint.Size = [System.Drawing.Size]::new(274, 20)
 $txtAsrEndpoint.Text = $_cfg_asr_ep
 
 $lblAsrApiKey = [System.Windows.Forms.Label]::new()
-$lblAsrApiKey.Location = [System.Drawing.Point]::new(470, 47)
+$lblAsrApiKey.Location = [System.Drawing.Point]::new(344, 47)
 $lblAsrApiKey.Size = [System.Drawing.Size]::new(44, 16)
 $lblAsrApiKey.Text = "Ключ:"
 
 $txtAsrApiKey = [System.Windows.Forms.TextBox]::new()
-$txtAsrApiKey.Location = [System.Drawing.Point]::new(518, 44)
-$txtAsrApiKey.Size = [System.Drawing.Size]::new(200, 20)
+$txtAsrApiKey.Location = [System.Drawing.Point]::new(388, 44)
+$txtAsrApiKey.Size = [System.Drawing.Size]::new(194, 20)
+$lblTrack = [Windows.Forms.Label]::new()
+$lblTrack.SetBounds(590,47,105,18)
+$lblTrack.Text = '№ дорожки:'
+$asrTrack = [Windows.Forms.TextBox]::new()
+$asrTrack.SetBounds(695,44,55,22)
+$asrTrack.Text = $_cfg_asr_track
+$grpAsr.Controls.AddRange(@($lblTrack,$asrTrack))
 # Ключ не должен читаться с экрана через плечо и на скриншотах.
 $txtAsrApiKey.UseSystemPasswordChar = $true
 $txtAsrApiKey.Text = $_cfg_asr_key
@@ -1455,7 +1527,7 @@ $groupOther.Add_Click({
     $_delta = if ($_expanding) { $_expanded - $_collapsed } else { $_collapsed - $_expanded }
     $groupOther.Height = $groupOther.Height + $_delta
     $groupOther.Text = if ($_expanding) { "Дополнительные настройки (нажмите, чтобы свернуть)" } else { "Дополнительные настройки (нажмите, чтобы развернуть)" }
-    foreach ($c in @($buttonRun, $buttonStop, $buttonDoctor, $groupProgress)) {
+    foreach ($c in @($buttonRun, $buttonStop, $buttonDoctor, $buttonResult, $groupProgress)) {
         if ($c) { $c.Top = $c.Top + $_delta }
     }
     # Окно растёт вместе с группой, иначе у контейнера появлялись ОБЕ полосы прокрутки:
@@ -1480,7 +1552,11 @@ $_goth = [System.Collections.Generic.List[System.Windows.Forms.Control]]::new()
 
 # ffmpeg path (авто: ./ffmpeg.exe рядом со скриптом, иначе из PATH)
 $_localFfmpeg = Join-Path $script:_appDir "ffmpeg.exe"
-$textFFmpegPath = [PSCustomObject]@{ Text = if (Test-Path -LiteralPath $_localFfmpeg) { $_localFfmpeg } else { "ffmpeg" } }
+$ffPath = if ([IO.File]::Exists($_localFfmpeg)) { $_localFfmpeg } else {
+    $tool = Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($tool) { $tool.Source } else { 'ffmpeg' }
+}
+$textFFmpegPath = [PSCustomObject]@{ Text = $ffPath }
 
 # Save Old Extension
 $checkSaveExtension = [System.Windows.Forms.CheckBox]::new()
@@ -1526,7 +1602,23 @@ $_mc.Add($groupOther)
 # ========== Buttons Row ==========
 # Centered: Run(260) + gap(12) + Stop(170) = 442 total in 770px → left = (770-442)/2 = 164 → absolute x = xPos0+164 = 174
 $yPos = 724
-
+$buttonResult = [Windows.Forms.Button]::new()
+$buttonResult.SetBounds(10,$yPos,154,30)
+$buttonResult.Text = 'Папка результата'
+$buttonResult.Enabled = $false
+$buttonResult.Add_Click({
+    $items = @($script:published | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+    if (!$items.Count) { $buttonResult.Enabled = $false; return }
+    $path = $items[0]
+    if ($items.Count -eq 1 -and [IO.File]::Exists($path)) {
+        Start-Process explorer.exe -ArgumentList ('/select,"' + $path + '"')
+    } else {
+        if (![IO.Directory]::Exists($path)) { $path = Split-Path -Parent $path }
+        if (@($items | Where-Object { (Split-Path -Parent $_) -ne $path }).Count -and $items.Count -gt 1) { $path = $script:folder_destination }
+        Start-Process explorer.exe -ArgumentList ('"' + $path + '"')
+    }
+})
+$_mc.Add($buttonResult)
 $buttonRun = [System.Windows.Forms.Button]::new()
 $buttonRun.Location = [System.Drawing.Point]::new(174, $yPos)
 $buttonRun.Size = [System.Drawing.Size]::new(260, 30)
@@ -1698,6 +1790,168 @@ $groupProgress.Controls.AddRange($_gpr.ToArray())
 $_mc.Add($groupProgress)
 
 # ========== Run Button Click Handler ==========
+function Get-BatchInputs([switch]$All, [switch]$IncludeRecordings) {
+    $source = $textInputFolder.Text.Trim()
+    if (![IO.Directory]::Exists($source)) { throw "Папка источника не найдена: $source" }
+    $extensions = @($textInputFormats.Text.Split(',') | ForEach-Object { $_.Trim().TrimStart('.') })
+    if ($IncludeRecordings) { $extensions += @('wav','flac','opus') }
+    $root = [IO.Path]::GetFullPath($source).TrimEnd('\') + '\'
+    $dest = if ($textOutputFolder.Text) { [IO.Path]::GetFullPath($textOutputFolder.Text).TrimEnd('\') + '\' }
+    $excludeDest = $dest -and $root -ne $dest -and $dest.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
+    Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction Stop | Where-Object {
+        !$_.Name.StartsWith('.ffconv-partial-') -and $extensions -contains $_.Extension.TrimStart('.') -and
+        (!$excludeDest -or !$_.FullName.StartsWith($dest,[StringComparison]::OrdinalIgnoreCase)) -and
+        ($All -or !$script:selectedInputs -or $script:selectedInputs -contains $_.FullName)
+    }
+}
+
+function Get-LocalMediaInfo([string]$Path) {
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $textFFmpegPath.Text
+    $psi.Arguments = '-nostdin -hide_banner -i "' + $Path + '"'
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardError = $true
+    $proc = [Diagnostics.Process]::Start($psi)
+    try {
+        $read = $proc.StandardError.ReadToEndAsync()
+        if (!$proc.WaitForExit(10000)) { $proc.Kill(); throw "Истекло время проверки файла $Path" }
+        return $read.Result
+    } finally { $proc.Dispose() }
+}
+
+function Get-AudioDescription([string]$Path) {
+    $info = Get-LocalMediaInfo $Path
+    $n = 0
+    foreach ($match in [regex]::Matches($info,'(?m)^\s*Stream #[^\r\n]*?Audio: [^\r\n]+')) {
+        $n++
+        "№$n  $($match.Value.Trim())"
+    }
+}
+
+$buttonFiles.Add_Click({
+    try {
+        $files = @(Get-BatchInputs -All -IncludeRecordings:$chkAsr.Checked)
+        if (!$files.Count) { throw 'Нет файлов с расширениями из [other] format_files_in.' }
+        $window = [Windows.Forms.Form]::new()
+        $window.Text = 'Состав пакета'
+        $window.ClientSize = [Drawing.Size]::new(700,452)
+        $window.StartPosition = 'CenterParent'
+        $window.FormBorderStyle = 'FixedDialog'
+        $window.MaximizeBox = $false
+        $list = [Windows.Forms.CheckedListBox]::new()
+        $list.SetBounds(12,12,676,255)
+        $list.CheckOnClick = $true
+        $list.HorizontalScrollbar = $true
+        $root = [IO.Path]::GetFullPath($textInputFolder.Text).TrimEnd('\') + '\'
+        $formats = $textInputFormats.Text.Split(',') | ForEach-Object { $_.Trim().TrimStart('.') }
+        foreach ($file in $files) {
+            $on = if ($script:selectedInputs) { $script:selectedInputs -contains $file.FullName } else { $formats -contains $file.Extension.TrimStart('.') }
+            [void]$list.Items.Add($file.FullName.Substring($root.Length), [bool]$on)
+        }
+        $summary = [Windows.Forms.Label]::new()
+        $summary.SetBounds(12,267,660,22)
+        $details = [Windows.Forms.TextBox]::new()
+        $details.SetBounds(12,292,676,92)
+        $details.Multiline = $details.ReadOnly = $true
+        $details.ScrollBars = 'Vertical'
+        $details.Text = 'Выберите строку, чтобы увидеть номера и языки аудиодорожек.'
+        $list.Add_SelectedIndexChanged({
+            if ($list.SelectedIndex -lt 0) { return }
+            $tracks = @(Get-AudioDescription $files[$list.SelectedIndex].FullName)
+            $details.Text = "Звук видео: $($trackChoice.Text)    •    ASR: №$($asrTrack.Text)`r`n" + ($tracks -join "`r`n")
+        })
+        $updateCount = {
+            $size = 0L
+            foreach ($i in $list.CheckedIndices) { $size += $files[$i].Length }
+            $summary.Text = 'Выбрано {0} из {1}    •    {2:N2} МиБ' -f $list.CheckedItems.Count, $files.Count, ($size / 1MB)
+        }
+        $list.Add_ItemCheck({ [void]$window.BeginInvoke([Action]$updateCount) })
+        & $updateCount
+        $clear = [Windows.Forms.Button]::new()
+        $clear.SetBounds(12,404,138,30); $clear.Text = 'Снять отметки'
+        $clear.Add_Click({ foreach ($i in @($list.CheckedIndices)) { $list.SetItemChecked($i,$false) } })
+        $folder = [Windows.Forms.Button]::new()
+        $folder.SetBounds(160,404,145,30); $folder.Text = 'Вся папка'; $folder.DialogResult = 'Retry'
+        $ok = [Windows.Forms.Button]::new()
+        $ok.SetBounds(500,404,188,30); $ok.Text = 'Только отмеченные'; $ok.DialogResult = 'OK'
+        $window.Controls.AddRange(@($list,$summary,$details,$clear,$folder,$ok))
+        switch ($window.ShowDialog($form)) {
+            'OK' {
+                if (!$list.CheckedItems.Count) { throw 'Нет отмеченных файлов. Предыдущий выбор сохранён.' }
+                $script:selectedInputs = @(foreach ($i in $list.CheckedIndices) { $files[$i].FullName })
+                $labelInputFolder.Text = $summary.Text
+            }
+            'Retry' { $script:selectedInputs = $null; $labelInputFolder.Text = 'Источник — вся папка с подпапками' }
+        }
+    } catch { [void][Windows.Forms.MessageBox]::Show("$_",'Состав пакета') }
+    finally { if ($window) { $window.Dispose() } }
+})
+
+$estimateFrames.Add_Click({
+    try {
+        $files = @(Get-BatchInputs)
+        if ($frameValue.Text -notmatch '^[1-9]\d{0,4}$') { throw 'Укажите целое число от 1 до 99999.' }
+        $count = 0; $unknown = 0
+        foreach ($file in $files) {
+            if ($frameMode.SelectedIndex) { $count++; continue }
+            $data = Get-LocalMediaInfo $file.FullName
+            if ($data -match 'Duration:\s*(\d+):(\d+):([\d.]+)') {
+                $seconds = 3600*[int]$Matches[1] + 60*[int]$Matches[2] + [double]$Matches[3]
+                $count += [Math]::Ceiling($seconds / [int]$frameValue.Text)
+            } else { $unknown++ }
+        }
+        [void][Windows.Forms.MessageBox]::Show("Исходников: $($files.Count). Примерно $count PNG. Неизвестная длительность: $unknown.",'Оценка')
+    } catch { [void][Windows.Forms.MessageBox]::Show("$_",'Оценка') }
+})
+
+# В файл профилей попадают только поля кодирования из явного списка.
+$btnProfile.Add_Click({
+    $store = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'FFmpegConverter\profiles.json'
+    $fields = @('checkAudioCodec','comboAudioCodec','checkAudioChannels','comboAudioChannels','checkAudioBitrate','textAudioBitrate',
+        'checkAudioSampleRate','textAudioSampleRate','checkAudioNorm','comboAudioNorm','checkVideoCodec','comboVideoCodec',
+        'checkVideoResolution','comboVideoResolution','checkVideoBitrate','textVideoBitrate','checkFrameRate','textFrameRate',
+        'checkVideoQuality','textVideoQuality','checkVideoRotation','comboVideoRotation','checkContainer','comboContainer','checkKeepAspect',
+        'comboHWAccel','comboGpuPreset','comboGpuTune','comboGpuRC','trackChoice')
+    try {
+        $profiles = @()
+        if ([IO.File]::Exists($store)) { $profiles = @([IO.File]::ReadAllText($store) | ConvertFrom-Json | ForEach-Object { $_ }) }
+        $popup = [Windows.Forms.Form]::new()
+        $popup.Text = 'Набор параметров кодирования'
+        $popup.StartPosition = 'CenterParent'; $popup.ClientSize = [Drawing.Size]::new(400,105)
+        $names = [Windows.Forms.ComboBox]::new()
+        $names.SetBounds(12,14,376,25)
+        foreach ($profile in $profiles) { [void]$names.Items.Add($profile.Name) }
+        $load = [Windows.Forms.Button]::new()
+        $load.SetBounds(12,58,175,32); $load.Text = 'Применить'; $load.DialogResult = 'OK'
+        $save = [Windows.Forms.Button]::new()
+        $save.SetBounds(211,58,177,32); $save.Text = 'Сохранить как…'; $save.DialogResult = 'Yes'
+        $popup.Controls.AddRange(@($names,$save,$load))
+        $result = $popup.ShowDialog($form)
+        $name = $names.Text.Trim()
+        if ($result -notin 'Yes','OK' -or !$name) { return }
+        $existing = $profiles | Where-Object { $_.Name -eq $name }
+        if ($result -eq 'OK' -and !$existing) { throw 'Выберите сохранённый набор.' }
+        if ($result -eq 'Yes' -and $existing -and [Windows.Forms.MessageBox]::Show("Заменить набор «$name»?",'Наборы','YesNo') -ne 'Yes') { return }
+        $data = @{ Name=$name }
+        foreach ($key in $fields) {
+            $ctrl = Get-Variable $key -ValueOnly -Scope Script
+            $prop = if ($ctrl -is [Windows.Forms.CheckBox]) { 'Checked' } else { 'Text' }
+            if ($result -eq 'Yes') { $data[$key] = $ctrl.$prop }
+            elseif ($null -ne $existing.$key) { $ctrl.$prop = $existing.$key }
+        }
+        if ($result -eq 'Yes') {
+            $profiles = @($profiles | Where-Object { $_.Name -ne $name }) + @($data)
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $store))
+            [IO.File]::WriteAllText("$store.tmp", (ConvertTo-Json -InputObject $profiles))
+            if ([IO.File]::Exists($store)) { [IO.File]::Replace("$store.tmp",$store,"$store.bak") }
+            else { [IO.File]::Move("$store.tmp",$store) }
+        }
+        Update-MutualExclusion
+    } catch { [void][Windows.Forms.MessageBox]::Show("$_",'Наборы') }
+    finally { if ($popup) { $popup.Dispose() } }
+})
+
 $buttonRun.Add_Click({
   try {
     # ---- Собрать все настройки ----
@@ -1708,7 +1962,9 @@ $buttonRun.Add_Click({
     $script:audio_only          = if ($checkSaveAudio.Checked)   { "yes" } else { "no" }
     $script:merge_files         = if ($checkMergeFiles.Checked)  { "yes" } else { "no" }
     $script:create_frame        = if ($checkCreateFrames.Checked) { "yes" } else { "no" }
-    $script:contact_sheet       = if ($checkCreateFrames.Checked) { $_cfg_contact_sheet } else { "0" }
+        $script:contact_sheet = if ($checkCreateFrames.Checked -and $frameMode.SelectedIndex) { $frameValue.Text.Trim() } else { '0' }
+        $script:frame_interval = if ($checkCreateFrames.Checked -and !$frameMode.SelectedIndex) { $frameValue.Text.Trim() } else { '1' }
+        $script:audio_tracks = switch ($trackChoice.Text.Trim()) { 'Авто' { 'auto' } 'Все' { 'all' } default { $trackChoice.Text.Trim() } }
     $script:copy_codecs         = if ($checkCopyCodecs.Checked)  { "yes" } else { "no" }
     $_threadsVal = if ($textThreads.Text -match '^[0-9]+$') { $textThreads.Text } else { '4' }
     # Выключенное — со значением поля, как остальные поля и :to_flag в CMD: воркер при
@@ -1772,8 +2028,10 @@ $buttonRun.Add_Click({
     $script:playback_speed = if ($checkSpeed.Checked) { ":+:$($textSpeed.Text)" } else { ":-:$($textSpeed.Text)" }
 
     # Split settings
-    $script:start_coding      = if ($checkStartTime.Checked)  { ":+:$($textStartTime.Text)" }  else { ":-:$($textStartTime.Text)" }
-    $script:length_coding     = if ($checkDuration.Checked)   { ":+:$($textDuration.Text)" }   else { ":-:$($textDuration.Text)" }
+        $clipStart = $textStartTime.Text.Trim().Replace(':','-')
+        $clipLength = Get-ClipLength
+        $script:start_coding  = if ($checkStartTime.Checked) { ":+:$clipStart" } else { ":-:$clipStart" }
+        $script:length_coding = if ($checkDuration.Checked) { ":+:$clipLength" } else { ":-:$clipLength" }
     $script:split_by_silence  = if ($checkSplitSilence.Checked) { "yes" } else { "no" }
     $script:silence_duration  = $textSilenceDuration.Text
     $script:silence_threshold = $textSilenceThreshold.Text
@@ -1789,30 +2047,33 @@ $buttonRun.Add_Click({
     # Распознавание не конвертирует: поля конвертации ему не мешают (воркер их тоже не
     # проверяет), а «Сколько говорящих» — шаблоном: [int64] на двадцати цифрах бросал.
     if ($chkAsr.Checked) {
-        if ($txtAsrSpeakers.Text.Trim() -and $txtAsrSpeakers.Text.Trim() -notmatch '^0*([1-9]|[1-4][0-9]|50)\z') { $numErr = "«Сколько говорящих» — целое число от 1 до 50 или пусто (сервер определит сам)" }
+            if ($asrTrack.Text.Trim() -notmatch '^[1-9]\d{0,3}$') { $numErr = 'Укажите номер дорожки ASR с единицы.' }
+            elseif ($txtAsrSpeakers.Text.Trim() -and $txtAsrSpeakers.Text.Trim() -notmatch '^0*([1-9]|[1-4][0-9]|50)\z') { $numErr = "«Сколько говорящих» — целое число от 1 до 50 или пусто (сервер определит сам)" }
     }
-    elseif ($checkAudioBitrate.Checked    -and $textAudioBitrate.Text    -notmatch '^\d+$')            { $numErr = "Аудио битрейт должен быть целым числом (кбит/с)" }
-    elseif ($checkAudioSampleRate.Checked -and $textAudioSampleRate.Text -notmatch '^\d+$')            { $numErr = "Частота дискретизации должна быть целым числом (Гц)" }
-    elseif ($checkFrameRate.Checked       -and $textFrameRate.Text       -notmatch '^\d+(\.\d+)?$')    { $numErr = "Кадры/с должны быть числом" }
-    elseif ($checkVideoBitrate.Checked    -and $textVideoBitrate.Text    -notmatch '^\d+$')            { $numErr = "Видео битрейт должен быть целым числом (кбит/с)" }
-    elseif ($checkVideoQuality.Checked    -and $textVideoQuality.Text    -notmatch '^0*([0-9]|[1-4][0-9]|5[01])\z') { $numErr = "Качество (CRF/CQ) должно быть целым 0-51" }
+    elseif ($checkCreateFrames.Checked -and $frameMode.SelectedIndex -and $frameValue.Text -notmatch '^([2-9]|[12]\d|3[0-6])$') { $numErr = 'Для обзорного листа выберите от 2 до 36 кадров.' }
+    elseif ($checkCreateFrames.Checked -and !$frameMode.SelectedIndex -and $frameValue.Text -notmatch '^[1-9]\d{0,4}$') { $numErr = 'Интервал кадров должен быть от 1 до 99999 секунд.' }
+    elseif ($checkAudioBitrate.Enabled -and $checkAudioBitrate.Checked -and $textAudioBitrate.Text    -notmatch '^\d+$')            { $numErr = "Аудио битрейт должен быть целым числом (кбит/с)" }
+    elseif ($checkAudioSampleRate.Enabled -and $checkAudioSampleRate.Checked -and $textAudioSampleRate.Text -notmatch '^\d+$')            { $numErr = "Частота дискретизации должна быть целым числом (Гц)" }
+    elseif ($checkFrameRate.Enabled -and $checkFrameRate.Checked -and $textFrameRate.Text       -notmatch '^\d+(\.\d+)?$')    { $numErr = "Кадры/с должны быть числом" }
+    elseif ($checkVideoBitrate.Enabled -and $checkVideoBitrate.Checked -and $textVideoBitrate.Text    -notmatch '^\d+$')            { $numErr = "Видео битрейт должен быть целым числом (кбит/с)" }
+    elseif ($checkVideoQuality.Enabled -and $checkVideoQuality.Checked -and $textVideoQuality.Text    -notmatch '^0*([0-9]|[1-4][0-9]|5[01])\z') { $numErr = "Качество (CRF/CQ) должно быть целым 0-51" }
     # Диапазон скорости — тот же, что у скрипта (0 < v <= 100, F15): каскад atempo
     # написан под произвольные значения, а 100 — предел одного звена. Прежние 0.25-4.0
     # были уже́е скриптовых: один и тот же config.ini CLI принимал, а GUI отвергал,
     # причём диапазон не был назван нигде, кроме текста самой ошибки.
-    elseif ($checkSpeed.Checked           -and (($textSpeed.Text -notmatch '^\d+(\.\d+)?$') -or ([double]$textSpeed.Text -le 0) -or ([double]$textSpeed.Text -gt 100))) { $numErr = "Скорость должна быть больше 0 и не больше 100 (точка как разделитель)" }
+    elseif ($checkSpeed.Enabled -and $checkSpeed.Checked -and (($textSpeed.Text -notmatch '^\d+(\.\d+)?$') -or ([double]$textSpeed.Text -le 0) -or ([double]$textSpeed.Text -gt 100))) { $numErr = "Скорость должна быть больше 0 и не больше 100 (точка как разделитель)" }
     elseif ($checkSplitSilence.Checked    -and $textSilenceDuration.Text -notmatch '^\d+(\.\d+)?$')    { $numErr = "Мин. тишина должна быть числом (секунды)" }
     # Метки времени тоже обязаны проверяться здесь. Скрипт разбирает их как чч-мм-сс
     # ([int]$x*3600+...), и «1:00:00» или любой другой текст ронял воркер исключением
     # каста — весь батч обрывался невнятной ошибкой на первом же файле.
-    elseif ($checkStartTime.Checked       -and $textStartTime.Text       -notmatch '^\d{1,2}-\d{1,2}-\d{1,2}$') { $numErr = "Начало должно быть в формате чч-мм-сс (например 00-01-30)" }
-    elseif ($checkDuration.Checked        -and $textDuration.Text        -notmatch '^\d{1,2}-\d{1,2}-\d{1,2}$') { $numErr = "Длительность должна быть в формате чч-мм-сс (например 00-05-00)" }
+        elseif ($checkStartTime.Checked -and $clipStart -notmatch '^\d{1,2}-[0-5]?\d-[0-5]?\d$') { $numErr = 'Начало должно быть в формате чч:мм:сс' }
+        elseif ($checkDuration.Checked -and $clipLength -notmatch '^\d{1,2}-[0-5]?\d-[0-5]?\d$') { $numErr = 'Проверьте длительность или конец. Конец должен быть позже начала.' }
     # Три поля жили вне каскада и обнаруживались уже воркером — каждое по-своему
     # неприятно. «Разрешение» комбо редактируемое: «1280 x 720» давало
     # `scale=1280 :720` и FAIL каждого файла. «Потоки» с текстом молча становились
     # 4. «Ждать карту, сек» уезжает в JSON БЕЗ кавычек: «30 мин» давало невалидное
     # тело `{"wait_timeout":30 мин}`, и выяснялось это ПОСЛЕ загрузки гигабайт.
-    elseif ($checkVideoResolution.Checked -and $comboVideoResolution.Text -notmatch '^\d+x\d+$') { $numErr = "Разрешение задаётся как ШИРИНАxВЫСОТА без пробелов (например 1280x720)" }
+    elseif ($checkVideoResolution.Enabled -and $checkVideoResolution.Checked -and $comboVideoResolution.Text -notmatch '^\d+x\d+$') { $numErr = "Разрешение задаётся как ШИРИНАxВЫСОТА без пробелов (например 1280x720)" }
     elseif ($checkMultithreads.Checked    -and $textThreads.Text          -notmatch '^\d+$')     { $numErr = "Потоки ffmpeg должны быть целым числом" }
     elseif ($chkRemote.Checked            -and $txtRemoteWait.Text        -notmatch '^\d+$')     { $numErr = "«Ждать карту, сек» должно быть целым числом секунд" }
     if ($numErr) {
@@ -1846,7 +2107,46 @@ $buttonRun.Add_Click({
 
     # ---- Подготовка прогресса ----
     # progressFile создаётся сразу (worker читает); cancelFile — только путь
-    # (Guid: имя уникально без необходимости создавать-и-удалять).
+        if (!$chkAsr.Checked -and !$checkCopyCodecs.Checked -and !$checkExtractAudioCopy.Checked -and !$checkCreateFrames.Checked -and !$checkMergeFiles.Checked) {
+            $video = ($comboVideoCodec.Text -split ' ')[0]
+            $audio = ($comboAudioCodec.Text -split ' ')[0]
+            if (!$checkSaveAudio.Checked -and $checkContainer.Checked -and $comboContainer.Text -eq 'webm' -and
+                (($checkVideoCodec.Checked -and $video -notmatch '^(libvpx(-vp9)?|vp[89]|libsvtav1|libaom-av1|av1.*)$') -or
+                 ($checkAudioCodec.Checked -and $audio -notin 'libopus','libvorbis','opus','vorbis'))) {
+                [void][Windows.Forms.MessageBox]::Show('Для WebM выберите VP8/VP9/AV1 и Opus/Vorbis, например libvpx-vp9 и libopus.','Кодеки')
+                return
+            }
+            if (!$chkRemote.Checked -and [IO.File]::Exists($script:ffmpeg)) {
+                $available = (& $script:ffmpeg -nostdin -hide_banner -encoders | Out-String)
+                $wanted = @()
+                if ($checkAudioCodec.Checked) { $wanted += $audio }
+                if (!$checkSaveAudio.Checked -and $checkVideoCodec.Checked -and !$isGpuOn) { $wanted += $video }
+                foreach ($codec in $wanted) {
+                    if ($available -notmatch "(?m)^\s*[AV]\S{5}\s+$([regex]::Escape($codec))\s") {
+                        $suggest = if ($codec -match 'av1' -and $available -match '\slibaom-av1\s') { ' Доступен libaom-av1.' } else { '' }
+                        [void][Windows.Forms.MessageBox]::Show("Кодек $codec недоступен в $($script:ffmpeg).$suggest",'Кодеки')
+                        return
+                    }
+                }
+            }
+        }
+        if ($chkAsr.Checked) {
+            $batch = @(Get-BatchInputs -IncludeRecordings)
+            $formats = @($script:format_files_in.Split(',') | ForEach-Object { $_.Trim().TrimStart('.') })
+            $extra = @($batch | Where-Object { $formats -notcontains $_.Extension.TrimStart('.') })
+            if ($extra.Count) {
+                if ($script:selectedInputs -or [Windows.Forms.MessageBox]::Show("Включить записи диктофона в этот запуск? Дополнительных WAV, FLAC и Opus: $($extra.Count).",'ASR','YesNo','Question','Button2') -eq 'Yes') {
+                    $script:format_files_in += ',wav,flac,opus'
+                } else { $batch = @(Get-BatchInputs) }
+            }
+            $missing = @(foreach ($file in $batch) {
+                if (@(Get-AudioDescription $file.FullName).Count -lt [int]$asrTrack.Text) { $file.FullName }
+            })
+            if ($missing.Count) {
+                [void][Windows.Forms.MessageBox]::Show("Нет дорожки №$($asrTrack.Text):`n$($missing -join "`n")`nВыберите другой номер или измените состав пакета.",'ASR')
+                return
+            }
+        }
     $progressFile = [System.IO.Path]::GetTempFileName()
     $cancelFile   = Join-Path ([System.IO.Path]::GetTempPath()) ("ffmpeg-cancel-" + [Guid]::NewGuid().ToString("N") + ".tmp")
 
@@ -1860,7 +2160,9 @@ $buttonRun.Add_Click({
     $labelProgressFile.Text    = "Запуск..."
     $labelProgressTotal.Text   = ""
     $labelProgressSummary.Text = ""
-    $textCommand.Text          = ""
+        $textCommand.Text = ""
+        $buttonResult.Enabled = $false
+        $script:published = @()
 
     # ---- Запуск script.ps1 в фоновом Runspace ----
     $scriptPath = Join-Path $script:_appDir "FFmpeg_Converter_script.ps1"
@@ -1902,12 +2204,12 @@ $buttonRun.Add_Click({
     $script:asr_language        = [string]$cmbAsrLang.SelectedItem
     $script:asr_diarize         = if ($chkAsrDiarize.Checked) { "yes" } else { "no" }
     $script:asr_num_speakers    = $txtAsrSpeakers.Text.Trim()
-    $script:asr_audio_track     = $_cfg_asr_track
+        $script:asr_audio_track     = $asrTrack.Text.Trim()
 
     # Собираем все переменные для передачи в runspace
     $varsToPass = @{}
     foreach ($varName in @(
-        'folder_sources','folder_destination','audio_only','merge_files','create_frame','contact_sheet',
+            'folder_sources','folder_destination','audio_only','merge_files','create_frame','contact_sheet','frame_interval','selectedInputs','audio_tracks',
         'copy_codecs','multithreads','parallel_files','extract_audio_copy','overwrite_existing',
         'audio_codec','audio_number_channels','audio_bitrate','audio_sampling_rate','audio_normalize',
         'video_codec','video_resolution','video_bitrate','video_number_frames','video_rotation',
@@ -1979,7 +2281,7 @@ $buttonRun.Add_Click({
             try {
                 $infoLines = @($global:_guiPS.Streams.Information |
                     ForEach-Object { [string]$_ } |
-                    Where-Object { $_ -match '\[ОШИБКА\]|\[FAIL\]|\[ПРЕДУПРЕЖДЕНИЕ\]' } |
+                    Where-Object { $_ -match '\[WARN\]|\[ОШИБКА\]|\[FAIL\]|\[ПРЕДУПРЕЖДЕНИЕ\]' } |
                     Select-Object -Last 10)
             } catch {}
 
@@ -1991,7 +2293,12 @@ $buttonRun.Add_Click({
                 # как ANSI — «Файлов с ошибками: 2» приходило в MessageBox мохибейком.
                 $json = [System.IO.File]::ReadAllText($global:_guiProgress) | ConvertFrom-Json
                 if ($json) {
-                    $state = $json.state
+                            $state = $json.state
+                            if ($json.command) { $textCommand.Text = $json.command }
+                            if ($state -eq 'success') {
+                                $script:published = @($json.results | Where-Object { $_ -is [string] -and (Test-Path -LiteralPath $_) })
+                                $buttonResult.Enabled = $script:published.Count -gt 0
+                            }
                     $progressBarFile.Value  = [Math]::Max(0, [Math]::Min(100, [int]$json.filePercent))
                     $progressBarTotal.Value = [Math]::Max(0, [Math]::Min(100, [int]$json.totalPercent))
                     $labelProgressTotal.Text = "Файлов: $($json.fileNum) / $($json.totalFiles)"
@@ -2015,6 +2322,8 @@ $buttonRun.Add_Click({
                 $labelProgressFile.Text = "Входных файлов нет"
             } elseif ($state -eq "success" -and $errParts.Count -eq 0) {
                 $labelProgressFile.Text = if ($fallbackCount -gt 0) { "Готово с локальной обработкой" } else { "Готово" }
+                $subWarnings = @($infoLines | Where-Object { $_ -match 'субтитры не добавлены' })
+                if ($subWarnings.Count) { [void][Windows.Forms.MessageBox]::Show(($subWarnings -join "`n"),'Субтитры','OK','Warning') }
             } else {
                 $labelProgressFile.Text = "Ошибка"
                 if ($errParts.Count -eq 0) { $errParts += "Скрипт завершился без отчёта о результате (state='$state')" }

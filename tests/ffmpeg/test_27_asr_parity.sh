@@ -53,7 +53,7 @@ for _b in '{"detail":"q \"x\" s \\ да 😀 \ud800! \udc00 \u0000end \/ tab\the
 done
 N_DET=$_i
 # \u0000 и одиночные суррогаты в тексте, метке и предупреждении; экранированный слэш перед u0000.
-printf '%s' '{"asr_ver":"x\u0000y","segments":[{"start":0,"text":"\u0000","speaker":"SPEAKER_00"},{"start":1,"text":" \u0000 hi","speaker":"\u0000"},{"start":2,"text":"a\ud800b \udc00 😀","speaker":"SPEAKER_01"},{"start":3,"text":"\\u0000 lit","speaker":"SPEAKER_01"}],"warnings":["\u0000w\ud800"],"stages":{"transcribe":{"status":"ok"}},"audio_seconds":4,"processing_seconds":1}' > "$WORK/odd.json"
+printf '%s' '{"asr_ver":"x\u0000y","segments":[{"start":0,"text":"\u0000","speaker":"SPEAKER_00"},{"start":1,"text":" \u0000 hi","speaker":"\u0000"},{"start":2,"text":"a\ud800b \udc00 😀","speaker":"SPEAKER_01"},{"start":3,"text":"\\u0000 lit","speaker":"SPEAKER_01"}],"warnings":["\u0000w\ud800"],"stages":{"transcribe":{"status":"ok"},"diarize":{"status":"not_requested"}},"audio_seconds":4,"processing_seconds":1}' > "$WORK/odd.json"
 
 # Синтетический большой ответ — общий вход обеих сторон.
 {
@@ -148,6 +148,9 @@ assert_not_empty "PS1 отработал" "$(cat "$WORK/ps.txt" 2>/dev/null)"
 assert_empty "план, аргументы curl, исходы, адреса, пределы, detail совпадают" "$(diff "$WORK/sh.txt" "$WORK/ps.txt" 2>&1)"
 if cmp -s "$WORK/sh_big.txt" "$WORK/ps_big.txt"; then pass "2000 сегментов × 2 части: текст байт в байт"
 else fail "2000 сегментов × 2 части: текст байт в байт" "совпадение" "$(diff "$WORK/sh_big.txt" "$WORK/ps_big.txt" 2>&1 | head -5)"; fi
+assert_contains "отключённая разметка нейтральна" "Разметка говорящих отключена" "$(<"$WORK/sh_odd.txt")"
+assert_not_contains "нет ложной ошибки" "Этапы с ошибкой" "$(<"$WORK/sh_odd.txt")"
+assert_contains "настоящая ошибка осталась" "diarize=failed" "$(<"$WORK/sh_big.txt")"
 if cmp -s "$WORK/sh_odd.txt" "$WORK/ps_odd.txt"; then pass "NUL и одиночные суррогаты: текст байт в байт"
 else fail "NUL и одиночные суррогаты: текст байт в байт" "совпадение" "$(diff "$WORK/sh_odd.txt" "$WORK/ps_odd.txt" 2>&1 | head -8)"; fi
 

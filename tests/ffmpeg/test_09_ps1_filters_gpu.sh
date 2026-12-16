@@ -178,15 +178,15 @@ assert_eq "keep_ar+nvidia → hwdownload + CPU scale+pad с force_divisible_by" 
     "hwdownload,format=nv12,$KAR_PAD" "$result"
 
 # Без keep_aspect и поворота GPU-масштаб остаётся на карте, hwdownload не нужен
-chain scnv;  assert_eq "nvidia без keep_ar → scale_cuda"              "scale_cuda=1280:720"              "$result"
-chain scqsv; assert_eq "intel без keep_ar + скорость → scale_qsv,setpts" "scale_qsv=1280:720,setpts=PTS/2.0" "$result"
+chain scnv;  assert_eq "nvidia без keep_ar → scale_cuda"              "scale_cuda=1280:720,setsar=1"              "$result"
+chain scqsv; assert_eq "intel без keep_ar + скорость → scale_qsv,setpts" "scale_qsv=1280:720,setsar=1,setpts=PTS/2.0" "$result"
 
 # ══════════════════════════════════════════════════════════════
 suite "PS1: видео-фильтры (масштаб с сохранением пропорций)"
 # ══════════════════════════════════════════════════════════════
 
 chain karsc;  assert_eq "scale 1280x720 keep_ar → scale+pad"   "$KAR_PAD"        "$result"
-chain sc;     assert_eq "scale без keep_ar → scale=1280:720"   "scale=1280:720"  "$result"
+chain sc;     assert_eq "scale без keep_ar → scale=1280:720"   "scale=1280:720,setsar=1"  "$result"
 chain resoff; assert_eq "resolution off → нет scale"           ""                "$result"
 
 # ══════════════════════════════════════════════════════════════

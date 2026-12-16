@@ -55,7 +55,7 @@ assert_contains "модуль подключается по отсутствию
     'Get-Command Set-RemoteActive' "$worker_src"
 assert_contains "модуль ASR подключается по отсутствию функции" 'Get-Command Invoke-AsrRun' "$worker_src"
 # stderr нативных команд обязан уходить в конвейер, иначе он оседает в Streams.Error.
-for _m in "-vn -c:a copy" "-r 1/1" "-f concat -safe 0"; do
+for _m in "-vn -c:a copy" "fps=1/" "-f concat -safe 0"; do
     _line=$(grep -F -- "$_m" "$WORKER" | grep -F '& $ffmpeg' | head -1)
     assert_contains "stderr дренируется в конвейер: $_m" '2>&1 | ForEach-Object' "$_line"
 done
@@ -156,8 +156,9 @@ switch ($Mode) {
     'extract' { $vars.extract_audio_copy = 'yes' }
     'frames'  { $vars.create_frame = 'yes' }
     'merge'   { $vars.merge_files = 'yes' }
+    'plan'    { $vars.dry_run = 'yes'; $vars.contact_sheet = '4'; $vars.selectedInputs = @((Join-Path $Work 'in\clip.mp4')) }
     'audio'   { $vars.audio_only = 'yes' }
-    'asr'     { $vars.asr_enabled = 'yes'; $vars.asr_endpoint = 'https://asr.example:30010'; $vars.asr_api_key = 'k' }
+    'asr'     { $vars.asr_enabled = 'yes'; $vars.contact_sheet = '1'; $vars.asr_endpoint = 'https://asr.example:30010'; $vars.asr_api_key = 'k' }
 }
 
 $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
@@ -181,7 +182,13 @@ Write-Output ("ERRCOUNT=" + $errCount)
 if ($errCount -gt 0) { Write-Output ("ERR1=" + $ps.Streams.Error[0].ToString()) }
 $state = 'none'
 if (Test-Path -LiteralPath $progress) {
-    try { $state = ([System.IO.File]::ReadAllText($progress) | ConvertFrom-Json).state } catch {}
+    try {
+        $json = [System.IO.File]::ReadAllText($progress) | ConvertFrom-Json
+        $state = $json.state
+        Write-Output ("PROGRESS=" + $json.fileNum + '/' + $json.totalFiles + ':' + $json.totalPercent)
+        Write-Output ("PLAN=" + $json.command)
+        Write-Output ("FILES=" + @($json.results | Where-Object { $_ -is [string] }).Count)
+    } catch {}
 }
 Write-Output ("STATE=" + $state)
 $asrTxt = Join-Path $Work 'out\clip.txt'
@@ -194,6 +201,8 @@ run_mode() {
     local mode="$1" embed="$2"
     rm -rf "$WORK/out"; mkdir -p "$WORK/out"
     : > "$WORK/in/clip.mp4"
+    rm -f "$WORK/in/other.mp4"
+    if [ "$mode" = plan ] || [ "$mode" = merge ]; then : > "$WORK/in/other.mp4"; fi
     local args=(-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$HARNESS_WIN"
         -Worker "$WORKER_WIN" -AppDir "$APPDIR_WIN" -Work "$WORK_WIN" -Ffmpeg "$MOCK_WIN" -Mode "$mode")
     [ "$embed" = "embed" ] && args+=(-EmbedRemote)
@@ -204,6 +213,10 @@ get_field() { printf '%s\n' "$1" | grep "^${2}=" | head -1 | sed "s/^${2}=//"; }
 
 for mode in transcode extract frames merge audio; do
     out=$(run_mode "$mode" "")
+    if [ "$mode" = merge ]; then
+        assert_eq "склейка: оба входа обработаны" "2/2:100" "$(get_field "$out" PROGRESS)"
+        assert_eq "склейка: один результат" 1 "$(get_field "$out" FILES)"
+    fi
     assert_eq "режим $mode: state=success"        "success" "$(get_field "$out" STATE)"
     assert_eq "режим $mode: Streams.Error пуст"   "0"       "$(get_field "$out" ERRCOUNT)"
 done
@@ -212,6 +225,11 @@ done
 suite "GUI-путь: раскладка EXE (remote_client вклеен в ту же строку)"
 # ══════════════════════════════════════════════════════════════
 # В EXE функции модуля уже объявлены, и дот-сорсинг выполняться не должен вовсе.
+out=$(run_mode plan "")
+assert_eq "выборка ограничена одним входом" "1/1:100" "$(get_field "$out" PROGRESS)"
+assert_contains "в финале есть план листа" "clip_sheet.png" "$(get_field "$out" PLAN)"
+assert_eq "у плана нет опубликованных файлов" 0 "$(get_field "$out" FILES)"
+
 out=$(run_mode "transcode" "embed")
 assert_eq "EXE-раскладка: state=success"      "success" "$(get_field "$out" STATE)"
 assert_eq "EXE-раскладка: Streams.Error пуст" "0"       "$(get_field "$out" ERRCOUNT)"

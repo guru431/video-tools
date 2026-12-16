@@ -210,6 +210,8 @@ if "!split_by_silence!"=="yes" (
 )
 
 if defined contact_sheet if not "!contact_sheet!"=="0" echo [ПРЕДУПРЕЖДЕНИЕ] contact_sheet доступен в SH и PowerShell.
+if defined audio_tracks if not "!audio_tracks!"=="auto" echo [ПРЕДУПРЕЖДЕНИЕ] [audio] tracks доступен в SH и PowerShell.
+if defined frame_interval if not "!frame_interval!"=="1" echo [ПРЕДУПРЕЖДЕНИЕ] frame_interval доступен в SH и PowerShell.
 
 rem --- A1. Формат и настройки видео/аудио ---
 if "%audio_only%"=="yes" (
@@ -265,13 +267,11 @@ if "%audio_only%"=="yes" (
 		if "!keep_ar!"=="yes" (
 			if defined vf_chain (set "vf_chain=!vf_chain!,scale=trunc(min(!res_w!\,!res_h!*dar)/2)*2:trunc(min(!res_h!\,!res_w!/dar)/2)*2,setsar=1,pad=!res_w!:!res_h!:(ow-iw)/2:(oh-ih)/2") else (set "vf_chain=scale=trunc(min(!res_w!\,!res_h!*dar)/2)*2:trunc(min(!res_h!\,!res_w!/dar)/2)*2,setsar=1,pad=!res_w!:!res_h!:(ow-iw)/2:(oh-ih)/2")
 		) else (
-			if defined vf_chain (set "vf_chain=!vf_chain!,!scale_filter!=!res_w!:!res_h!") else (set "vf_chain=!scale_filter!=!res_w!:!res_h!")
+			if defined vf_chain (set "vf_chain=!vf_chain!,!scale_filter!=!res_w!:!res_h!,setsar=1") else (set "vf_chain=!scale_filter!=!res_w!:!res_h!,setsar=1")
 		)
 	)
-	rem D6. Скорость воспроизведения — видео
-	if "!playback_speed_status!"=="+" if not "!playback_speed_value!"=="1.0" (
-		if defined vf_chain (set "vf_chain=!vf_chain!,setpts=PTS/!playback_speed_value!") else (set "vf_chain=setpts=PTS/!playback_speed_value!")
-	)
+	set "vf_speed="
+	if "!playback_speed_status!"=="+" if not "!playback_speed_value!"=="1.0" set "vf_speed=setpts=PTS/!playback_speed_value!"
 	rem Hwdownload: если в цепочке есть CPU-фильтр на GPU-кадрах — скачиваем кадры
 	rem в системную память — иначе ffmpeg: "filter not supported on hardware frames".
 	rem Per-element (паритет с .sh/.ps1): hwdownload нужен при наличии CPU-фильтра —
@@ -497,7 +497,7 @@ rem
 rem Режимы merge (один выход), extract (расширение известно только после probe) и
 rem frame (выход — каталог) сюда не попадают: там формула выхода другая.
 set "_col_file="
-if not "%merge_files%"=="yes" if not "%extract_audio_copy%"=="yes" if not "%create_frame%"=="yes" (
+if not "%merge_files%"=="yes" if not "%extract_audio_copy%"=="yes" (
 	set "_col_file=%TEMP%\ffconv_col_%RANDOM%%RANDOM%.txt"
 	rem ВАЖНО: между парой \" CMD считает текст ВНЕ кавычек (он видит только сами "),
 	rem поэтому любые ( ) в этом участке закрыли бы скобочный блок и дали
@@ -506,7 +506,7 @@ if not "%merge_files%"=="yes" if not "%extract_audio_copy%"=="yes" if not "%crea
 	rem Источник — корень диска (D:\): ведущий '\' подпапки возвращается, как в :process_file.
 	rem При length длинный movie и короткий movie (part.N) могут делить выход.
 	rem Проверяем непосредственного родителя; соседние part.N без movie безопасны.
-	powershell -NoProfile -Command "$e=$env:FFCONV_EXTS.Split(','); $src=(Get-Item -LiteralPath $env:FFCONV_SRC).FullName; $dst=$env:FFCONV_DST.TrimEnd('\'); $sfx=$env:FFCONV_PART_SUFFIX; $keys=@(Get-ChildItem -LiteralPath $src -Recurse -File | Where-Object { $e -contains $_.Extension.TrimStart('.') -and -not $_.Name.StartsWith('.ffconv-partial-') } | ForEach-Object { $dir = ($_.DirectoryName + '\') -replace [regex]::Escape($src), ''; if ($src.EndsWith('\') -and -not $dir.StartsWith('\')) { $dir = '\' + $dir }; $n = if ($env:FFCONV_SAVE_OLD -eq 'yes') { $_.Name } else { $_.BaseName }; $f = if ($env:FFCONV_COPY_CODECS -eq 'yes') { $_.Extension.TrimStart('.') } else { $env:FFCONV_FMT_OUT }; (\"$dst$dir$n$sfx.$f\").ToLowerInvariant() }); $map=@{}; $bad=@{}; foreach($k in $keys) { if($map.ContainsKey($k)) { $bad[$k]=1 }; $map[$k]=1 }; if($env:FFCONV_LENGTH_PARTS -eq 'yes') { foreach($k in $keys) { $ext=[IO.Path]::GetExtension($k); $stem=$k.Substring(0,$k.Length-$ext.Length); $parent=[regex]::Replace($stem,' \(part\.(?:[1-9][0-9]{0,2}|1000)\)$','')+$ext; if($parent -cne $k -and $map.ContainsKey($parent)) { $bad[$k]=1; $bad[$parent]=1 } } }; $bad.Keys" > "!_col_file!" 2>nul
+	powershell -NoProfile -Command "$e=$env:FFCONV_EXTS.Split(','); $src=(Get-Item -LiteralPath $env:FFCONV_SRC).FullName; $dst=$env:FFCONV_DST.TrimEnd('\'); $sfx=$env:FFCONV_PART_SUFFIX; $keys=@(Get-ChildItem -LiteralPath $src -Recurse -File | Where-Object { $e -contains $_.Extension.TrimStart('.') -and -not $_.Name.StartsWith('.ffconv-partial-') } | ForEach-Object { $dir = ($_.DirectoryName + '\') -replace [regex]::Escape($src), ''; if ($src.EndsWith('\') -and -not $dir.StartsWith('\')) { $dir = '\' + $dir }; $n = if ($env:FFCONV_SAVE_OLD -eq 'yes') { $_.Name } else { $_.BaseName }; $f = if ($env:FFCONV_COPY_CODECS -eq 'yes') { $_.Extension.TrimStart('.') } else { $env:FFCONV_FMT_OUT }; if ($env:create_frame -eq 'yes') { ($dst+$dir+$n).ToLowerInvariant() } else { (\"$dst$dir$n$sfx.$f\").ToLowerInvariant() } }); $map=@{}; $bad=@{}; foreach($k in $keys) { if($map.ContainsKey($k)) { $bad[$k]=1 }; $map[$k]=1 }; if($env:FFCONV_LENGTH_PARTS -eq 'yes') { foreach($k in $keys) { $ext=[IO.Path]::GetExtension($k); $stem=$k.Substring(0,$k.Length-$ext.Length); $parent=[regex]::Replace($stem,' \(part\.(?:[1-9][0-9]{0,2}|1000)\)$','')+$ext; if($parent -cne $k -and $map.ContainsKey($parent)) { $bad[$k]=1; $bad[$parent]=1 } } }; $bad.Keys" > "!_col_file!" 2>nul
 	if not exist "!_col_file!" (
 		rem PowerShell недоступен — карту построить нечем. Явно говорим об этом, а не
 		rem делаем вид, что конфликтов нет.
@@ -584,19 +584,23 @@ if "%merge_files%"=="yes" (
 				set /a "total_fail+=1"
 				del "!full_path!" "!full_path!.u16" 2>nul
 			) else if "%dry_run%"=="yes" (
-				echo [DRY-RUN] "!ffmpeg!" -hide_banner -nostdin -strict -2 -f concat -safe 0 -i "!full_path!" -c copy -map 0 -y "!_merge_tmp!"
+				echo [DRY-RUN] "!ffmpeg!" -hide_banner -nostdin -loglevel error -strict -2 -f concat -safe 0 -i "!full_path!" -c copy -map 0 -y "!_merge_tmp!"
 				del "!full_path!" "!full_path!.u16" 2>nul
 			) else (
 				echo [INFO] Объединение файлов& call :log_msg "INFO" "Объединение файлов"
 				if exist "!_merge_tmp!" del "!_merge_tmp!" 2>nul
-				"!ffmpeg!" -hide_banner -nostdin -strict -2 -f concat -safe 0 -i "!full_path!" -c copy -map 0 -y "!_merge_tmp!"
+				"!ffmpeg!" -hide_banner -nostdin -loglevel error -strict -2 -f concat -safe 0 -i "!full_path!" -c copy -map 0 -y "!_merge_tmp!" 2>"!_merge_tmp!.errors"
+				set "_merge_rc=!errorlevel!"
+				type "!_merge_tmp!.errors" 1>&2
+				findstr /i /l /c:"partial file" /c:"Impossible to open" /c:"Error during demuxing" /c:"Packet corrupt" /c:"Error demuxing" "!_merge_tmp!.errors" >nul && set "_merge_rc=1"
+				del "!_merge_tmp!.errors" 2>nul
 				rem rc=0 сам по себе не гарантирует читаемый контейнер — валидируем тем же
 				rem `-f null -`, что и обычные выходные файлы, и только потом подменяем цель.
 				set "_merge_ok="
-				if not errorlevel 1 (
+				if "!_merge_rc!"=="0" (
 					if exist "!_merge_tmp!" (
 						"!ffmpeg!" -nostdin -v error -i "!_merge_tmp!" -f null - >nul 2>&1
-						if not errorlevel 1 set "_merge_ok=1"
+						if "!errorlevel!"=="0" set "_merge_ok=1"
 					)
 				)
 				if defined _merge_ok (
@@ -712,7 +716,7 @@ rem а goto из тела for обрывал бы перечисление фа�
 				exit /b
 			)
 			if "%dry_run%"=="yes" (
-				echo [DRY-RUN] "!ffmpeg!" -hide_banner -nostdin -strict -2 -i "!full_path!" -map 0:a:0 -vn -c:a copy "!out_audio!" -y
+				echo [DRY-RUN] "!ffmpeg!" -hide_banner -nostdin -xerror -strict -2 -i "!full_path!" -map 0:a:0 -vn -c:a copy "!out_audio!" -y
 				exit /b
 			)
 			set "_ea_tmp=%folder_destination%!file_path!.ffconv-partial-!random!!random!!random!.!audio_ext!"
@@ -721,8 +725,11 @@ rem а goto из тела for обрывал бы перечисление фа�
 				set /a "total_fail+=1"
 				exit /b
 			)
-			"!ffmpeg!" -hide_banner -nostdin -strict -2 -i "!full_path!" -map 0:a:0 -vn -c:a copy "!_ea_tmp!" -n
+			"!ffmpeg!" -hide_banner -nostdin -xerror -strict -2 -i "!full_path!" -map 0:a:0 -vn -c:a copy "!_ea_tmp!" -n 2>"!_ea_tmp!.errors"
 			set "_ea_rc=!errorlevel!"
+			type "!_ea_tmp!.errors" 1>&2
+			findstr /i /l /c:"partial file" /c:"Impossible to open" /c:"Error during demuxing" /c:"Packet corrupt" /c:"Error demuxing" "!_ea_tmp!.errors" >nul && set "_ea_rc=1"
+			del "!_ea_tmp!.errors" 2>nul
 			if not exist "!_ea_tmp!" set "_ea_rc=1"
 			if "!_ea_rc!"=="0" (
 				move /y "!_ea_tmp!" "!out_audio!" >nul 2>&1
@@ -742,6 +749,14 @@ rem а goto из тела for обрывал бы перечисление фа�
 		if "%create_frame%"=="yes" (
 			set "frame_dir=%folder_destination%!file_path!!file_name!"
 			set "frame_done=!frame_dir!\.frames_complete"
+			if defined _col_file (
+				for %%I in ("!frame_dir!") do set "_ft=%%~fI"
+				set "_ft=!_ft:\=\\!"
+				findstr /l /i /x /c:"!_ft!" "!_col_file!" >nul 2>&1 && (
+					set /a "total_fail+=1"
+					exit /b
+				)
+			)
 			rem Шаблон image2: '%' из пути удваивается (как в .sh/.ps1), иначе «50% off»
 			rem даёт «% o» в шаблоне, и ffmpeg отвергает его на каждом таком файле.
 			set "frame_pat=!frame_dir!\!file_name!"
@@ -749,12 +764,21 @@ rem а goto из тела for обрывал бы перечисление фа�
 			rem Готовность каталога кадров — по маркеру завершения, а не по факту существования:
 			rem прерванный прогон оставлял частичный каталог, который молча пропускался.
 			set "_frame_skip="
-			if exist "!frame_done!" if not "%overwrite_existing%"=="yes" set "_frame_skip=1"
+			if exist "!frame_done!" if not "%overwrite_existing%"=="yes" (
+				set "_expected="
+				set /p "_expected="<"!frame_done!"
+				set "_count=0"
+				for %%I in ("!frame_dir!\!file_name!_*.png") do set /a "_count+=1"
+				if exist "!frame_dir!\!file_name!_00001.png" (
+					if not defined _expected set "_frame_skip=1"
+					if "!_expected!"=="!_count! 1" set "_frame_skip=1"
+				)
+			)
 			if defined _frame_skip (
 				set /a "total_skip+=1"
 			) else (
 				if "%dry_run%"=="yes" (
-					echo [DRY-RUN] "!ffmpeg!" -hide_banner -nostdin -strict -2 -i "!full_path!" -r 1/1 "!frame_pat!_%%05d.png"
+					echo [DRY-RUN] "!ffmpeg!" -hide_banner -nostdin -xerror -strict -2 -i "!full_path!" -r 1/1 "!frame_pat!_%%05d.png"
 				) else (
 					set "_fd_busy="
 					if exist "!frame_dir!\" if not exist "!frame_done!" if not exist "!frame_dir!\.frames_partial" (
@@ -771,9 +795,9 @@ rem а goto из тела for обрывал бы перечисление фа�
 					) else (
 						set "_frame_stage=!_frame_work!\!file_name!"
 						set "_frame_stage=!_frame_stage:%%=%%%%!"
-						"!ffmpeg!" -hide_banner -nostdin -strict -2 -i "!full_path!" -r 1/1 "!_frame_stage!_%%05d.png"
+						"!ffmpeg!" -hide_banner -nostdin -xerror -strict -2 -i "!full_path!" -r 1/1 "!_frame_stage!_%%05d.png"
 						set "_frame_ok="
-						if not errorlevel 1 if exist "!_frame_work!\*.png" (
+						if "!errorlevel!"=="0" if exist "!_frame_work!\*.png" (
 							if not exist "!frame_dir!\" md "!frame_dir!" 2>nul
 							if exist "!frame_dir!\" call :publish_frames
 						)
@@ -801,9 +825,7 @@ rem а goto из тела for обрывал бы перечисление фа�
 		)
 
 		rem F12. Выход не имеет права совпасть со входом. Проверка стоит ДО всего остального:
-		rem ниже готовый выход удаляется как «битый» после провала валидации или заменяется
-		rem новым (overwrite_existing=yes), а при in==out этим файлом оказался бы сам
-		rem оригинал. %%~fI канонизирует путь; на Windows сверяем без регистра.
+		rem Новый файл не должен заменить исходник, в том числе через псевдоним пути.
 		rem Суффикс " (part.N)" коллизию снимает, поэтому заранее известный суффикс
 		rem (part_suffix_known — режим [split] start) в сравнение включён. При [split] length
 		rem число частей зависит от длительности и здесь ещё неизвестно, поэтому сверяем
@@ -843,35 +865,16 @@ rem а goto из тела for обрывал бы перечисление фа�
 		set "_pg_do="
 		if "%overwrite_existing%"=="yes" set "_pg_do=1"
 
-		rem F7. overwrite_existing=yes → перекодируем и готовый выход. Заранее его не
-		rem удаляем: ffmpeg пишет во временное имя, а move /y заменяет цель только после
-		rem успеха, и при провале прежний выход остаётся на месте (паритет с SH/PS1).
-		rem E3. Валидность существующего выхода (паритет с SH/PS1): битый файл удаляем,
-		rem чтобы перекодировать заново, а не пропустить как готовый.
-		rem D7. Удаление — мутация; при dry_run её быть не должно (SH/PS1 файл сохраняют,
-		rem CMD удалял его при ЛЮБОМ значении overwrite_existing — расхождение паритета).
-		rem S18. dry_run оставляет на месте битый выход, который настоящий прогон убрал бы,
-		rem и ворота «выхода нет» ниже его пропускали, а SH/PS1 показывают команду
-		rem кодирования. Ворота - _do_encode: выхода нет, overwrite_existing=yes или dry_run
-		rem кодировал бы поверх битого. Проверка валидности, как в SH/PS1, - только при
-		rem overwrite_existing=no.
+		rem Прежний выход остаётся на месте до готовности нового.
+		rem Нечитаемый результат можно перекодировать, но менять его можно лишь после успеха.
 		set "_do_encode="
 		if "%overwrite_existing%"=="yes" set "_do_encode=1"
 		set "_existing_out=%folder_destination%!file_path!!file_name!!part_suffix_known!.!current_format_out!"
 		if not "%overwrite_existing%"=="yes" if exist "!_existing_out!" (
 			"!ffmpeg!" -nostdin -v error -i "!_existing_out!" -f null - >nul 2>&1
-			if errorlevel 1 (
-				if "%dry_run%"=="yes" (
-					echo [WARN] [DRY-RUN] битый файл был бы удалён: !_existing_out!& call :log_msg "WARN" "[DRY-RUN] битый файл был бы удалён: !_existing_out!"
+			if not "!errorlevel!"=="0" (
+					echo [WARN] Битый файл будет заменён только после успешной обработки: !_existing_out!
 					set "_do_encode=1"
-				) else (
-					echo [WARN] Удаление битого файла: !_existing_out!& call :log_msg "WARN" "Удаление битого файла: !_existing_out!"
-					del "!_existing_out!"
-					rem Кодируем, даже если del не смог (только чтение, файл открыт в плеере):
-					rem ворота «выхода нет» ниже остались бы закрыты, и битый файл молча шёл
-					rem в «пропущено». Как в SH/PS1: провал покажет публикация (move /y).
-					set "_do_encode=1"
-				)
 			)
 		)
 
@@ -898,6 +901,9 @@ rem а goto из тела for обрывал бы перечисление фа�
 		if not exist "!_mf!" if defined _mf_legacy set "_mf_read=!_mf_legacy!"
 		for %%O in ("!_canon_out!") do set "_pg_dir=%%~sdpO"
 		set "_file_sig=!settings_sig!|fmt=!current_format_out!|copy=%copy_codecs%"
+		set "_sidecar="
+		set "_sub_lang=rus"
+		if "!video_subtitles_status!"=="+" if not "%copy_codecs%"=="yes" if not "%audio_only%"=="yes" call :resolve_sidecar
 		set "_mf_complete="
 		set "_mf_stale="
 		if not "%overwrite_existing%"=="yes" call :manifest_is_complete "!_mf_read!" "!full_path!" "!_file_sig!"
@@ -1029,9 +1035,14 @@ rem а goto из тела for обрывал бы перечисление фа�
 					rem F16. `d` ставится, когда duration исчерпана. Если после 1000 итераций
 					rem он не определён — цикл упёрся в предел, и хвост файла молча остался
 					rem без частей. Паритет с SH/PS1: об этом обязано быть сказано вслух.
-					if not defined d (
-						echo [WARN] Достигнут предел 1000 частей — хвост файла не обработан: !full_path!
-						call :log_msg "WARN" "Достигнут предел 1000 частей - хвост файла не обработан: !full_path!"
+					if not defined d if not "!start_coding_status!"=="+" (
+						set /a "_min_len=(duration+999)/1000"
+						if !_min_len! gtr !length_coding_value! (
+							echo [FAIL] Более 1000 частей. Укажите длину не менее !_min_len! с: !full_path!
+							set /a "total_fail+=1"
+							del "!_ff_info_tmp!" 2>nul
+							exit /b
+						)
 					)
 					rem Duration N/A или 0 → num пуст → файл молча пропускался. Обрабатываем целиком.
 					rem «Целиком» обязано означать целиком: раньше сбрасывался только список
@@ -1054,6 +1065,26 @@ rem а goto из тела for обрывал бы перечисление фа�
 				rem готовности частей, а state=complete — только после цикла. Так CMD обходится
 				rem без массивов, а инвариант «state пишется последней» соблюдён.
 				set "_mf_any_fail="
+				set "_staged=0"
+				set "_published=0"
+				set "c=1"
+				for %%b in (!num!) do (
+					if "!num!"=="0" (set "pref=") else (set "pref= (part.!c!)")
+					set "_target=%folder_destination%!file_path!!file_name!!pref!.!current_format_out!"
+					if exist "!_target!" (
+						set "_ea_conflict="
+						set "out_audio=!_target!"
+						call :protect_extract_source
+						if exist "!_target!\" set "_ea_conflict=1"
+						if not "%overwrite_existing%"=="yes" if defined pref if not "!start_coding_status!"=="+" call :check_part_owner
+						if defined _ea_conflict (
+							echo [FAIL] !full_path!: конфликт выхода !_target!. Задайте отдельную папку назначения.
+							set /a "total_fail+=1"
+							exit /b
+						)
+					)
+					set /a "c+=1"
+				)
 				rem D2. Имена выходов всех частей - и при dry_run: по ним очистка после цикла
 				rem отличает выход прошлого прогона от только что пересозданного.
 				set "_pg_new="
@@ -1094,9 +1125,8 @@ rem а goto из тела for обрывал бы перечисление фа�
 						set "sub_found="
 						for %%e in (srt vtt) do (
 							if not "!sub_found!"=="1" (
-								rem F32. Sidecar ищем по СТЕМУ входа: movie.srt рядом с movie.mp4.
-								set "sub_file=!folder_sources!!file_path!!input_stem!.%%e"
-								if exist "!sub_file!" (
+								set "sub_file=!_sidecar!"
+								if /i "!_side_ext!"==".%%e" if defined sub_file (
 									if "!video_subtitles_value!"=="burn" (
 										rem Экранирование пути для subtitles= (схема едина с .sh/.ps1):
 										rem backslash → forward slash (Windows-пути), затем ' : —
@@ -1130,8 +1160,12 @@ rem а goto из тела for обрывал бы перечисление фа�
 										)
 									)
 									if "!video_subtitles_value!"=="meta" (
-										set "subtitles_params=-i "!sub_file!" -c:s !sub_meta_codec! -metadata:s:s:!_src_subs! language=rus"
-										if not "%dry_run%"=="yes" if not "!num!"=="0" (
+										set "subtitles_params=-i "!sub_file!" -c:s !sub_meta_codec! -metadata:s:s:!_src_subs! language=!_sub_lang!"
+										set "_window="
+										if not "!num!"=="0" set "_window=1"
+										if defined current_set_length set "_window=1"
+										if "!playback_speed_status!"=="+" set "_window=1"
+										if not "%dry_run%"=="yes" if defined _window (
 											set "FFCONV_SUB_SRC=!sub_file!"
 											set "FFCONV_SUB_DST=%TEMP%\ffsub-!random!!random!!random!.%%e"
 											set "FFCONV_SUB_START=%%b"
@@ -1140,18 +1174,19 @@ rem а goto из тела for обрывал бы перечисление фа�
 											set "FFCONV_SUB_SPEED=1"
 											if "!playback_speed_status!"=="+" set "FFCONV_SUB_SPEED=!playback_speed_value!"
 											set "FFCONV_SUB_MODULE=%~dp0subtitle_window.ps1"
-											powershell -NoProfile -Command "$ErrorActionPreference='Stop'; . $env:FFCONV_SUB_MODULE; $txt=@(Get-WindowedSubtitle $env:FFCONV_SUB_SRC ([double]$env:FFCONV_SUB_START) ([double]$env:FFCONV_SUB_LEN) ([double]$env:FFCONV_SUB_SPEED)); [IO.File]::WriteAllLines($env:FFCONV_SUB_DST,[string[]]$txt,[Text.UTF8Encoding]::new($false))" <nul
+											powershell -NoProfile -Command "$ErrorActionPreference='Stop'; . $env:FFCONV_SUB_MODULE; $txt=@(Get-WindowedSubtitle $env:FFCONV_SUB_SRC ([double]$env:FFCONV_SUB_START) ([double]$env:FFCONV_SUB_LEN) ([double]$env:FFCONV_SUB_SPEED)); [IO.File]::WriteAllText($env:FFCONV_SUB_DST,($txt -join ([char]10+[string][char]10))+[char]10,[Text.UTF8Encoding]::new($false))" <nul
 											if errorlevel 1 (
 												if exist "!FFCONV_SUB_DST!" del "!FFCONV_SUB_DST!" 2>nul
 												echo [FAIL] Не удалось обрезать субтитры: !sub_file!
 												set /a "total_fail+=1"
+												call :rollback_parts
 												if exist "!_mf!.tmp" del "!_mf!.tmp" 2>nul
 												exit /b
 											)
 											set "_sub_window=!FFCONV_SUB_DST!"
 											set "_sub_demux=srt"
 											if /i "%%e"=="vtt" set "_sub_demux=webvtt"
-											set "subtitles_params=-f !_sub_demux! -i "!_sub_window!" -c:s !sub_meta_codec! -metadata:s:s:!_src_subs! language=rus"
+											set "subtitles_params=-f !_sub_demux! -i "!_sub_window!" -c:s !sub_meta_codec! -metadata:s:s:!_src_subs! language=!_sub_lang!"
 										)
 										set "convert_settings=!convert_settings! -map 0 -map 1"
 									)
@@ -1163,6 +1198,9 @@ rem а goto из тела for обрывал бы перечисление фа�
 
 					rem Финализация фильтров. Значение -vf/-af берём в кавычки: путь субтитров
 					rem или force_style с пробелами иначе разбивается на несколько argv для ffmpeg.
+					if defined vf_speed if not "%copy_codecs%"=="yes" (
+						if defined current_vf (set "current_vf=!current_vf!,!vf_speed!") else (set "current_vf=!vf_speed!")
+					)
 					if defined current_vf (set "vf_args=-vf "!current_vf!"")
 					if defined current_af (set "af_args=-af "!current_af!"")
 					rem copy_codecs несовместим с фильтрами
@@ -1185,11 +1223,14 @@ rem а goto из тела for обрывал бы перечисление фа�
 						set "out_seek=-ss !_scaled_time!"
 					)
 					if "%dry_run%"=="yes" (
-						echo [DRY-RUN] "!ffmpeg!" -hide_banner -nostdin -strict -2 !hw_decode_args! !in_seek! -i "!full_path!" !subtitles_params! !convert_settings! !thread_args! !vf_args! !af_args! !current_set_length! !out_seek! "!out_file!"
+						echo [DRY-RUN] "!ffmpeg!" -hide_banner -nostdin -xerror -strict -2 !hw_decode_args! !in_seek! -i "!full_path!" !subtitles_params! !convert_settings! !thread_args! !vf_args! !af_args! !current_set_length! !out_seek! "!out_file!"
 					) else (
 						echo [INFO] Кодирование: !full_path!& call :log_msg "INFO" "Кодирование: !full_path!"
-						"!ffmpeg!" -hide_banner -nostdin -strict -2 !hw_decode_args! !in_seek! -i "!full_path!" !subtitles_params! !convert_settings! !thread_args! !vf_args! !af_args! !current_set_length! !out_seek! -abort_on empty_output "!out_tmp!" -n
+						"!ffmpeg!" -hide_banner -nostdin -xerror -strict -2 !hw_decode_args! !in_seek! -i "!full_path!" !subtitles_params! !convert_settings! !thread_args! !vf_args! !af_args! !current_set_length! !out_seek! -abort_on empty_output "!out_tmp!" -n 2>"!out_tmp!.errors"
 						set "_encode_rc=!errorlevel!"
+						type "!out_tmp!.errors" 1>&2
+						findstr /i /l /c:"partial file" /c:"Impossible to open" /c:"Error during demuxing" /c:"Packet corrupt" /c:"Error demuxing" "!out_tmp!.errors" >nul && set "_encode_rc=1"
+						del "!out_tmp!.errors" 2>nul
 						if defined _sub_window del "!_sub_window!" 2>nul
 						if not "!_encode_rc!"=="0" (
 							echo [FAIL] !full_path!
@@ -1198,21 +1239,14 @@ rem а goto из тела for обрывал бы перечисление фа�
 							set "_mf_any_fail=1"
 							set /a "total_fail+=1"
 						) else (
-							rem F-rename. Результат move проверяем: молчаливый провал (цель
-							rem заблокирована, нет места) иначе выдал бы отсутствующий результат
-							rem за успех — с записью manifest поверх него.
-							move /y "!out_tmp!" "!out_file!" >nul 2>&1
-							if errorlevel 1 (
-								echo [FAIL] !full_path!: не удалось опубликовать результат& call :log_msg "FAIL" "!full_path!: rename не удался"
-								if exist "!out_tmp!" del "!out_tmp!"
-								set "_mf_any_fail=1"
-								set /a "total_fail+=1"
-							) else (
-								echo [OK] !full_path! -^> !out_file!
-								call :log_msg "OK" "!full_path!"
-								set /a "total_ok+=1"
-								for %%A in ("!out_file!") do >>"!_mf!.tmp" echo output=%%~zA^|!out_file!
-							)
+						set /a "_staged+=1"
+						set "_tmp_!_staged!=!out_tmp!"
+						set "_dst_!_staged!=!out_file!"
+						for %%A in ("!out_tmp!") do >>"!_mf!.tmp" echo output=%%~zA^|!out_file!
+						if errorlevel 1 (
+							set "_mf_any_fail=1"
+							set /a "total_fail+=1"
+						)
 						)
 					)
 					set /a "c+=1"
@@ -1227,10 +1261,10 @@ rem а goto из тела for обрывал бы перечисление фа�
 				rem при провале любой части старые выходы не трогаются вовсе. Зовётся ДО
 				rem подмены manifest: список старых выходов читается из прежнего !_mf_read!.
 				if not "%dry_run%"=="yes" (
+					if not defined _mf_any_fail call :commit_parts
 					if defined _mf_any_fail (
-						del "!_mf!.tmp" 2>nul
-					) else (
-						call :commit_manifest
+						call :rollback_parts
+						if not exist "!_mf!.tmp\" del "!_mf!.tmp" 2>nul
 					)
 				) else (
 					set "_pg_mf=!_mf_read!"
@@ -1241,6 +1275,60 @@ rem а goto из тела for обрывал бы перечисление фа�
 			set /a "total_skip+=1"
 		)
 exit /b
+
+:check_part_owner
+	set "_owner="
+	set "_complete="
+	set "_known="
+	if exist "!_mf_read!" for /f "usebackq tokens=1,* delims==" %%K in ("!_mf_read!") do (
+		if "%%K"=="state" if "%%L"=="complete" set "_complete=1"
+		if "%%K"=="source" if /i "%%L"=="!full_path!" set "_owner=1"
+		if "%%K"=="output" for /f "tokens=1,* delims=|" %%X in ("%%L") do if /i "%%~fY"=="!_target!" set "_known=1"
+	)
+	if not "!_owner!!_complete!!_known!"=="111" set "_ea_conflict=1"
+	exit /b
+
+:commit_parts
+	for /l %%I in (1,1,!_staged!) do (
+		set "out_file=!_dst_%%I!"
+		set "out_tmp=!_tmp_%%I!"
+		if exist "!out_file!\" goto :part_error
+		if exist "!out_file!" (
+			move /y "!out_file!" "!out_tmp!.bak" >nul 2>&1
+			if errorlevel 1 goto :part_error
+		)
+		move /y "!out_tmp!" "!out_file!" >nul 2>&1
+		if errorlevel 1 goto :part_error
+		set "_published=%%I"
+	)
+	call :commit_manifest
+	if errorlevel 1 (
+		set "_mf_any_fail=1"
+		exit /b
+	)
+	for /l %%I in (1,1,!_staged!) do (
+		if exist "!_tmp_%%I!.bak" del "!_tmp_%%I!.bak"
+		echo [OK] !full_path! -^> !_dst_%%I!
+		call :log_msg "OK" "!full_path!"
+		set /a "total_ok+=1"
+	)
+	exit /b
+:part_error
+	echo [FAIL] !full_path!: не удалось опубликовать результат !out_file!
+	set "_mf_any_fail=1"
+	set /a "total_fail+=1"
+	exit /b
+
+:rollback_parts
+	for /l %%I in (1,1,!_staged!) do (
+		if exist "!_tmp_%%I!.bak" (
+			move /y "!_tmp_%%I!.bak" "!_dst_%%I!" >nul || echo [FAIL] Резервная копия: !_tmp_%%I!.bak
+		) else if %%I leq !_published! (
+			del "!_dst_%%I!"
+		)
+		if exist "!_tmp_%%I!" del "!_tmp_%%I!"
+	)
+	exit /b
 
 :publish_frames
 		for %%G in ("!_frame_work!\*.png") do if exist "!frame_dir!\%%~nxG\" exit /b
@@ -1258,9 +1346,39 @@ exit /b
 			)
 		)
 		if exist "!frame_dir!\.frames_partial" del "!frame_dir!\.frames_partial" 2>nul
-		type nul > "!frame_done!"
+	set "_count=0"
+	for %%I in ("!_frame_work!\*.png") do set /a "_count+=1"
+	>"!frame_done!" echo !_count! 1
 		if not errorlevel 1 set "_frame_ok=1"
 		exit /b
+
+:resolve_sidecar
+	set "_sub_prefix=!folder_sources!!file_path!!input_stem!"
+	for %%E in (srt vtt) do if not defined _sidecar if exist "!_sub_prefix!.%%E" set "_sidecar=!_sub_prefix!.%%E"
+	if not defined _sidecar (
+		set "_matches=0"
+		for %%G in ("!_sub_prefix!.*.srt" "!_sub_prefix!.*.vtt") do if exist "%%~fG" (
+			for %%L in ("%%~nG") do set "_lang=%%~xL"
+			set "_lang=!_lang:~1!"
+			for /f "tokens=1 delims=-" %%L in ("!_lang!") do set "_lang=%%L"
+			if not "!_lang:~1,1!"=="" if "!_lang:~3!"=="" (
+				set /a "_matches+=1"
+				set "_sidecar=%%~fG"
+				set "_sub_lang=und"
+				if not "!_lang:~2!"=="" set "_sub_lang=!_lang!"
+				for %%L in (ru:rus en:eng kk:kaz de:deu fr:fra uk:ukr es:spa it:ita zh:zho ja:jpn pt:por ko:kor) do for /f "tokens=1,2 delims=:" %%M in ("%%L") do if /i "%%M"=="!_lang!" set "_sub_lang=%%N"
+			)
+		)
+		if not "!_matches!"=="1" (
+			echo [WARN] !full_path!: субтитры не добавлены, найдено подходящих файлов: !_matches!
+			set "_sidecar="
+		)
+	)
+	if defined _sidecar for %%G in ("!_sidecar!") do (
+		set "_side_ext=%%~xG"
+		for /f "tokens=*" %%H in ('powershell -NoProfile -Command "(Get-FileHash -LiteralPath $env:_sidecar).Hash" ^<nul') do set "_file_sig=!_file_sig!|sub=%%~nxG:%%H"
+	)
+	exit /b
 
 :get_extract_extension
 		set "audio_ext=mka"
@@ -1342,7 +1460,7 @@ echo.
 echo ============================================
 rem Пустой прогон обязан объяснять себя: сводка 0/0/0 без единой строки
 rem неотличима от "отработало и ничего не нашло по ошибке в пути".
-if not defined _any_input echo   Входных файлов не найдено: в "%folder_sources%" нет файлов с расширениями из [files] format_files_in ^(%format_files_in%^).
+if not defined _any_input echo   Входных файлов не найдено: в "%folder_sources%" нет файлов с расширениями из [other] format_files_in ^(%format_files_in%^).
 echo   Опубликовано результатов: !total_ok!
 echo   Пропущено:   !total_skip! (уже существуют)
 echo   Ошибки:      !total_fail!
@@ -1716,7 +1834,11 @@ for /f "usebackq tokens=1,* delims==" %%a in ("!_pg_mf!") do (
 		for /f "tokens=1,* delims=|" %%x in ("!_pg_line!") do (
 			if exist "%%y" for %%O in ("%%y") do (
 				set "_pg_attr=%%~aO"
-				set "_pg_keep="
+					set "_pg_keep="
+					set "_ea_conflict="
+					set "out_audio=%%~fO"
+					call :protect_extract_source
+					if defined _ea_conflict set "_pg_keep=1"
 			for /f "usebackq delims=" %%N in ("!_pg_new!") do for %%P in ("%%N") do if /i "%%~sdpP%%~nxP"=="%%~sdpO%%~nxO" set "_pg_keep=1"
 				if not defined _pg_keep if not "!_pg_attr:~0,1!"=="d" if /i "%%~sdpO"=="!_pg_dir!" if /i not "%%~sfO"=="!_pg_in!" if /i "%%~xO"=="!_pg_ext!" (
 					if "%dry_run%"=="yes" (

@@ -42,6 +42,18 @@ function ConvertTo-Iso6392 {
 
 # Манифест yt-dlp — UTF-8 без BOM. Get-Content без -Encoding в PS 5.1 читает его как ANSI:
 # кириллический путь превращается в mojibake и Test-Path даёт False. См. knowledge-base.
+function Add-ArchiveEntries([string]$Path, [string[]]$Entries) {
+    $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ([IO.File]::Exists($Path)) {
+        foreach ($entry in [IO.File]::ReadLines($Path)) { $null = $known.Add($entry) }
+    }
+    $delta = @($Entries | Where-Object { $_ -and $known.Add($_) })
+    if ($delta.Count) {
+        $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $Path))
+        [IO.File]::AppendAllLines($Path, [string[]]$delta, [Text.UTF8Encoding]::new($false))
+    }
+}
+
 function Get-ManifestLines {
     param([string]$Path)
     if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return @() }
@@ -319,15 +331,36 @@ $defaultQualityIdx = if ($qualityMap.ContainsKey($cfg_quality)) { $qualityMap[$c
 # распакованных архивов — video[1]). Без -LiteralPath Test-Path трактует их как
 # wildcard, портативный .exe рядом со скриптом «не находится» и молча
 # подменяется голым именем из PATH.
-$dlpLocal = Join-Path $scriptDir "yt-dlp.exe"
-if (Test-Path -LiteralPath $dlpLocal) { $dlp = $dlpLocal } else { $dlp = "yt-dlp" }
+function Resolve-LocalTool([string]$Name) {
+    $localPath = Join-Path $scriptDir "$Name.exe"
+    if ([IO.File]::Exists($localPath)) { return $localPath }
+    $tool = Get-Command "$Name.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($tool) { return $tool.Source }
+    return $Name
+}
+
+function Get-StorageReport([string]$Folder) {
+    if (!$Folder) { $Folder = $scriptDir }
+    if (![IO.Path]::IsPathRooted($Folder)) { $Folder = Join-Path $scriptDir $Folder }
+    foreach ($place in @(@('TEMP',[IO.Path]::GetTempPath()), @('Назначение',$Folder))) {
+        try {
+            $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($place[1]))
+            $mb = [Math]::Floor($drive.AvailableFreeSpace / 1MB)
+            $note = if ($mb -lt 256) { ' — мало места' } else { '' }
+            "$($place[0]): $($place[1]) — свободно $mb МиБ$note"
+        } catch { "$($place[0]): $($place[1]) — свободное место неизвестно" }
+    }
+}
+
+$dlp = Resolve-LocalTool 'yt-dlp'
+$denoExe = Resolve-LocalTool 'deno'
 
 # ffmpeg для мержа AI-перевода: сначала рядом со скриптом (ffmpeg.exe), затем PATH —
 # паритет с $dlp и с задекларированным binary auto-detection.
 $ffmpegLocal = Join-Path $scriptDir "ffmpeg.exe"
-if (Test-Path -LiteralPath $ffmpegLocal) { $ffmpegBin = $ffmpegLocal } else { $ffmpegBin = "ffmpeg" }
+$ffmpegBin = Resolve-LocalTool 'ffmpeg'
 $ffprobeLocal = Join-Path $scriptDir "ffprobe.exe"
-if (Test-Path -LiteralPath $ffprobeLocal) { $ffprobeBin = $ffprobeLocal } else { $ffprobeBin = "ffprobe" }
+$ffprobeBin = Resolve-LocalTool 'ffprobe'
 
 # ── Определение платформы по URL ──────────────────────────────────────────
 function Get-Platform {
@@ -784,17 +817,64 @@ $_fc.Add($lbl)
 $xPos += 110
 $textBoxUrl = [System.Windows.Forms.TextBox]::new()
 $textBoxUrl.Location = [System.Drawing.Point]::new($xPos, $yPos)
-$textBoxUrl.Size     = [System.Drawing.Size]::new(556, 25)
+$textBoxUrl.Size     = [System.Drawing.Size]::new(438, 25)
 $_fc.Add($textBoxUrl)
 
-$xPos += 564
+$xPos += 446
+$btnPaste = [System.Windows.Forms.Button]::new()
+$btnPaste.Location = [Drawing.Point]::new($xPos,$yPos)
+$btnPaste.Size = [Drawing.Size]::new(112,25)
+$btnPaste.Text = 'Вставить список'
+$_fc.Add($btnPaste)
+$xPos += 118
 $btnAddUrl = [System.Windows.Forms.Button]::new()
 $btnAddUrl.Location = [System.Drawing.Point]::new($xPos, $yPos)
 $btnAddUrl.Size     = [System.Drawing.Size]::new(106, 25)
 $btnAddUrl.Text     = "Добавить  ↵"
 $_fc.Add($btnAddUrl)
 
-# Функция добавления URL в очередь (используется кнопкой и Enter)
+function Update-QueueRow($Item, [string]$Status) {
+    $Item.Status = $Status
+    $mode = if ($Item.IsPlaylist) { 'плейлист, без перевода' } else { 'ролик' }
+    $Item.Display = "[$Status] [$mode] [$($Item.Platform)] $($Item.Url)"
+    if (Test-WindowMinimized) { return }
+    $idx = $global:urlQueue.IndexOf($Item)
+    if ($idx -ge 0 -and $idx -lt $listBoxQueue.Items.Count) { $listBoxQueue.Items[$idx] = $Item.Display }
+}
+
+function Add-QueueLink([string]$Url) {
+    if ($Url -notmatch '^https?://\S+$') { return 'invalid' }
+    if ($global:urlQueue | Where-Object { $_.Url -ceq $Url }) { return 'duplicate' }
+    $mixed = $Url -match '[?&]list=' -and ($Url -match '[?&]v=' -or $Url -match '/(shorts/|youtu\.be/)[^/?]+')
+    $mode = $cfg_playlistMode
+    if ($mixed) {
+        $yes = [Windows.Forms.MessageBox]::Show("Загрузить весь плейлист?`nДа — весь список с заданным диапазоном, без перевода.`nНет — только этот ролик.`n$Url", 'Выбор загрузки', 'YesNo', 'Question', $(if ($mode -eq 'single') { 'Button2' } else { 'Button1' }))
+        $mode = if ($yes -eq 'Yes') { 'full' } else { 'single' }
+    }
+    $item = @{ Url=$Url; Platform=(Get-Platform $Url); Files=@(); Mode=$mode
+               IsPlaylist=($Url -match '[?&]list=' -and ($mode -ne 'single' -or $Url -match '/playlist\?')) }
+    [void]$global:urlQueue.Add($item)
+    [void]$listBoxQueue.Items.Add($Url)
+    Update-QueueRow $item 'ожидает'
+    $listBoxQueue.SelectedIndex = $listBoxQueue.Items.Count - 1
+    return 'added'
+}
+
+$btnPaste.Add_Click({
+    $n = 0; $dup = 0; $invalid = @(); $lineNo = 0
+    foreach ($line in ([Windows.Forms.Clipboard]::GetText() -split '\r?\n')) {
+        $lineNo++
+        if (!$line.Trim()) { continue }
+        switch (Add-QueueLink $line.Trim()) {
+            'added' { $n++ }
+            'duplicate' { $dup++ }
+            'invalid' { $invalid += $lineNo }
+        }
+    }
+    $msg = "Добавлено: $n. Дубликатов: $dup."
+    if ($invalid.Count) { $msg += " Ошибочные строки: $($invalid -join ', ')." }
+    Append-Output $msg
+})
 $addUrlToQueue = {
     $url = $textBoxUrl.Text.Trim()
     if ([string]::IsNullOrWhiteSpace($url)) { return }
@@ -809,12 +889,7 @@ $addUrlToQueue = {
         $textBoxUrl.SelectAll()
         return
     }
-    $exists = $global:urlQueue | Where-Object { $_.Url -ceq $url }
-    if ($exists) { $textBoxUrl.SelectAll(); return }
-    $platform    = Get-Platform $url
-    $displayText = "[$platform]  $url"
-    $global:urlQueue.Add(@{ Url = $url; Platform = $platform; Display = $displayText; Files = @() })
-    $listBoxQueue.Items.Add($displayText) | Out-Null
+    if ((Add-QueueLink $url) -ne 'added') { $textBoxUrl.SelectAll(); return }
     $textBoxUrl.Clear()
     $textBoxUrl.Focus()
 }
@@ -850,7 +925,17 @@ $queueMenu.Add_Opening({
     $idx = $listBoxQueue.SelectedIndex
     if ($idx -lt 0) { $e.Cancel = $true; return }
     $files = @($global:urlQueue[$idx].Files | Where-Object { [IO.File]::Exists($_) })
-    if ($files.Count -eq 0) { $e.Cancel = $true; return }
+    $entry = $global:urlQueue[$idx]
+    if (!$global:processRunning -and $entry.Status -eq 'в архиве' -and !$entry.IsPlaylist) {
+        $retry = $queueMenu.Items.Add('Загрузить этот ролик без проверки архива')
+        $retry.Tag = $idx
+        $retry.Add_Click({
+            param($sender,$eventArgs)
+            $script:retryIndex = [int]$sender.Tag
+            try { $btnStart.PerformClick() } finally { $script:retryIndex = $null }
+        })
+    }
+    if ($files.Count -eq 0 -and $queueMenu.Items.Count -eq 0) { $e.Cancel = $true; return }
     foreach ($file in $files) {
         $label = "Показать в папке: " + [IO.Path]::GetFileName($file)
         $item = $queueMenu.Items.Add($label)
@@ -1038,6 +1123,11 @@ $textBoxEnd = [System.Windows.Forms.TextBox]::new()
 $textBoxEnd.Location = [System.Drawing.Point]::new($xPos, $yPos)
 $textBoxEnd.Size     = [System.Drawing.Size]::new(50, 25)
 $_fc.Add($textBoxEnd)
+$listBoxQueue.Add_SelectedIndexChanged({
+    $idx = $listBoxQueue.SelectedIndex
+    $canRange = $idx -ge 0 -and $global:urlQueue[$idx].IsPlaylist
+    $textBoxStart.Enabled = $textBoxEnd.Enabled = $canRange
+})
 
 # ── 5b. Фрагмент видео (Trim) ─────────────────────────────────────────────
 $yPos += 30; $xPos = $xPos0
@@ -1235,7 +1325,69 @@ $comboCookies.Add_SelectedIndexChanged({
     $btnCookieBrowse.Visible    = ($comboCookies.SelectedIndex -eq 2)
 })
 
-# Проверка наличия ffmpeg (нужен для мержа AI-перевода). Зеркалит runtime-проверку
+# Прослушивание не меняет исходник и использует уже полученный перевод.
+function Show-MixPreview([string]$Video, [string]$Voice, [string]$Directory) {
+    $dialog = [Windows.Forms.Form]::new()
+    $dialog.Text = 'Сведение звука'
+    $dialog.StartPosition = 'CenterParent'
+    $dialog.ClientSize = [Drawing.Size]::new(390,136)
+    $dialog.FormBorderStyle = 'FixedDialog'
+    $dialog.MaximizeBox = $false
+    $levels = @()
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    foreach ($value in @($cfg_transOrigVol, $cfg_transTransVol)) {
+        $x = 12 + $levels.Count * 190
+        $label = [Windows.Forms.Label]::new()
+        $label.Text = if ($levels.Count) { 'Перевод' } else { 'Оригинал' }
+        $label.SetBounds($x,12,168,20)
+        $field = [Windows.Forms.NumericUpDown]::new()
+        $field.SetBounds($x,35,168,24)
+        $field.DecimalPlaces = 2
+        $field.Increment = 0.05
+        $field.Value = [Math]::Min(100.0,[Math]::Max(0.0,[double]$value))
+        $levels += $field
+        $dialog.Controls.AddRange(@($label,$field))
+    }
+    $play = [Windows.Forms.Button]::new()
+    $play.Text = 'Прослушать 10 с'
+    $play.SetBounds(12,82,140,32)
+    $apply = [Windows.Forms.Button]::new()
+    $apply.Text = 'Свести'
+    $apply.SetBounds(160,82,100,32)
+    $apply.DialogResult = 'OK'
+    $cancel = [Windows.Forms.Button]::new()
+    $cancel.Text = 'Отмена'
+    $cancel.SetBounds(270,82,105,32)
+    $cancel.DialogResult = 'Cancel'
+    $dialog.Controls.AddRange(@($play,$apply,$cancel))
+    $player = [Media.SoundPlayer]::new()
+    $preview = Join-Path $Directory 'preview.wav'
+    $play.Add_Click({
+        $player.Stop()
+        $play.Enabled = $false
+        try {
+            $a = $levels[0].Value.ToString($culture)
+            $b = $levels[1].Value.ToString($culture)
+            $info = (& $ffmpegBin -nostdin -hide_banner -i $Voice -af 'silencedetect=n=-40dB:d=0.25' -t 90 -f null - 2>&1 | Out-String)
+            $offset = '0'
+            if ($info -match '(?s)silence_start: 0(?:\.0+)?\s.*?silence_end: ([0-9.]+)') {
+                $offset = [Math]::Max(0.0,[double]$Matches[1] - 0.25).ToString($culture)
+            }
+            $filter = "[0:a]volume=$a[a0];[1:a]volume=$b[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0"
+            & $ffmpegBin -nostdin -v error -y -ss $offset -i $Video -ss $offset -i $Voice -filter_complex $filter -vn -t 10 -ac 2 -c:a pcm_s16le $preview 2>&1 | Out-Null
+            if ($LASTEXITCODE) { throw 'Не удалось создать отрывок.' }
+            $player.SoundLocation = ''
+            $player.SoundLocation = $preview
+            $player.Play()
+        } catch { [void][Windows.Forms.MessageBox]::Show("$_",'Прослушивание') }
+        finally { $play.Enabled = $true }
+    })
+    try {
+        if ($dialog.ShowDialog($form) -eq 'OK') { foreach ($field in $levels) { $field.Value.ToString($culture) } }
+    } finally { $player.Stop(); $player.Dispose(); $dialog.Dispose() }
+}
+
+# Проверка наличия ffmpeg для сведения
 # в блоке перевода ниже — сначала локальный ffmpeg.exe рядом со скриптом, потом PATH.
 function Test-FfmpegAvailable {
     if (Test-Path -LiteralPath $ffmpegLocal) { return $true }
@@ -1470,6 +1622,12 @@ $btnStart.Size      = [System.Drawing.Size]::new(186, 35)
 $btnStart.Text      = "Начать загрузку"
 $btnStart.BackColor = [System.Drawing.Color]::LightGreen
 $btnStart.Font      = [System.Drawing.Font]::new("Microsoft Sans Serif", 10, [System.Drawing.FontStyle]::Bold)
+function Convert-TrimSeconds([string]$Time) {
+    $seconds = 0.0
+    foreach ($unit in $Time.Split(':')) { $seconds = 60 * $seconds + [double]::Parse($unit,[Globalization.CultureInfo]::InvariantCulture) }
+    return $seconds
+}
+
 $btnStart.Add_Click({
     if ($global:processRunning) { return }
 
@@ -1491,11 +1649,39 @@ $btnStart.Add_Click({
         return
     }
 
-    # Preflight: AI-перевод несовместим с режимами «только субтитры» (qi 7/8) и
-    # «только аудио» (qi 0). Проверка режима была только ПОСТ-фактум, в цикле обработки
-    # очереди: пользователь ждал загрузку всего плейлиста и лишь потом видел, что
-    # перевод молча отключён для каждого URL. Здесь он узнаёт заранее и может отменить.
-    $translateRequested = $chkTranslate.Checked
+    $runItems = $global:urlQueue
+    if ($null -ne $script:retryIndex) { $runItems = @($global:urlQueue[$script:retryIndex]) }
+    $hasList = @($runItems | Where-Object { $_.IsPlaylist }).Count -gt 0
+    $badField = $null
+    foreach ($box in @($textBoxStart,$textBoxEnd,$textTrimStart,$textTrimEnd)) { $box.BackColor = [Drawing.Color]::White }
+    if ($hasList) {
+        foreach ($box in @($textBoxStart,$textBoxEnd)) {
+            if ($box.Text.Trim() -and $box.Text.Trim() -notmatch '^[1-9][0-9]{0,8}$') { $badField = $box }
+        }
+        if (!$badField -and $textBoxStart.Text.Trim() -and $textBoxEnd.Text.Trim() -and [int]$textBoxStart.Text -gt [int]$textBoxEnd.Text) { $badField = $textBoxEnd }
+    }
+    if ($chkTrimStart.Checked -and !(Test-TrimTime $textTrimStart.Text.Trim())) { $badField = $textTrimStart }
+    if ($chkTrimEnd.Checked -and !(Test-TrimTime $textTrimEnd.Text.Trim())) { $badField = $textTrimEnd }
+    if (!$badField -and $chkTrimEnd.Checked) {
+        $fromSec = if ($chkTrimStart.Checked) { Convert-TrimSeconds $textTrimStart.Text.Trim() } else { 0 }
+        if ((Convert-TrimSeconds $textTrimEnd.Text.Trim()) -le $fromSec) { $badField = $textTrimEnd }
+    }
+    if ($badField) {
+        if (!$badField.Enabled -and $hasList) { $listBoxQueue.SelectedIndex = $global:urlQueue.IndexOf(@($runItems | Where-Object { $_.IsPlaylist })[0]) }
+        $badField.BackColor = [Drawing.Color]::MistyRose
+        [void]$badField.Focus()
+        Append-Output "Проверьте выделенную границу. Используйте положительные номера и время в формате чч:мм:сс. Конец должен быть позже начала." ([Drawing.Color]::Red)
+        return
+    }
+    # Используем проверенные границы для всей очереди.
+    $playlistFrom = if ($hasList) { $textBoxStart.Text.Trim() }
+    $playlistTo = if ($hasList) { $textBoxEnd.Text.Trim() }
+    $trimActive = $chkTrimStart.Checked -or $chkTrimEnd.Checked
+    $tFrom = if ($chkTrimStart.Checked) { $textTrimStart.Text.Trim() } else { '0' }
+    $tTo = if ($chkTrimEnd.Checked) { $textTrimEnd.Text.Trim() } else { 'inf' }
+
+    # Проверим совместимость перевода до старта очереди.
+    $translateRequested = $chkTranslate.Checked -and @($runItems | Where-Object { !$_.IsPlaylist }).Count -gt 0
     if ($translateRequested) {
         $_qiPre = $comboQuality.SelectedIndex
         $_transWhy = $null
@@ -1538,6 +1724,7 @@ $btnStart.Add_Click({
         return
     }
 
+    $btnPaste.Enabled = $btnAddUrl.Enabled = $textBoxUrl.Enabled = ($null -eq $script:retryIndex)
     $btnStart.Enabled = $false
     $btnStop.Enabled  = $true
     # Очередь нельзя менять во время загрузки — иначе индексы съезжают.
@@ -1546,6 +1733,8 @@ $btnStart.Add_Click({
     $script:PathLimitWarned = $null
     $global:processRunning = $true
     $richOutput.Clear()
+    foreach ($row in $runItems) { $row.Files = @(); Update-QueueRow $row 'ожидает' }
+    foreach ($line in Get-StorageReport $textBoxFolder.Text) { Append-Output $line }
     $progressBar.Value = 0
     $lblStatus.Text    = "Загрузка..."
 
@@ -1560,10 +1749,15 @@ $btnStart.Add_Click({
 
     try {
         $itemIdx = 0
-        while ($itemIdx -lt $global:urlQueue.Count -and $global:processRunning) {
-            $totalItems  = $global:urlQueue.Count
-
-            $queueItem   = $global:urlQueue[$itemIdx]
+        while ($itemIdx -lt $runItems.Count -and $global:processRunning) {
+            $totalItems  = $runItems.Count
+            $queueItem   = $runItems[$itemIdx]
+            Update-QueueRow $queueItem 'загрузка'
+            $beforeFailures = $failCount
+            $retryOnce = $null -ne $script:retryIndex
+            $archiveSkipped = $false
+            $failure = 'ошибка загрузки'
+            $unpackError = $false
             $currentUrl  = $queueItem.Url
             $platform    = $queueItem.Platform
             $itemNum     = $itemIdx + 1
@@ -1589,7 +1783,7 @@ $btnStart.Add_Click({
             }
 
             # continue_on_error: true → -i (пропускать ошибки), false → --abort-on-error.
-            $errFlag = if ($cfg_continueOnErr -eq "false") { "--abort-on-error" } else { "-i" }
+            $errFlag = if ($cfg_continueOnErr -eq "false") { "--abort-on-error" } else { "--no-abort-on-error" }
             $command = @("-c", $errFlag, "-w", "--windows-filenames", "--compat-options", "filename-sanitization") + (Build-NetArgs)
             # F13. Точный handshake вместо поиска по mtime: yt-dlp сам сообщает финальный
             # путь каждого готового файла (after_move — уже после post-processor'ов и move).
@@ -1607,33 +1801,41 @@ $btnStart.Add_Click({
             # очереди $qi был $null, «$qi -lt 7» давало $true, и манифест создавался
             # даже для qi 7/8, где archive-skip неприменим.
             $qi          = $comboQuality.SelectedIndex
-            $dlManifest = $null
-            if ($qi -lt 7) {
-                $dlManifest = Join-Path ([System.IO.Path]::GetTempPath()) ("ytdlp_manifest_{0}.txt" -f [System.Guid]::NewGuid().ToString('N'))
-                [System.IO.File]::WriteAllText($dlManifest, "")
-                $command += "--print-to-file", "after_move:filepath", $dlManifest
+            $dlManifest = [IO.Path]::GetTempFileName()
+            $subManifest = $null
+            $audioReport = $null
+            if ($qi -lt 7) { $command += "--print-to-file", "after_move:filepath", $dlManifest }
+            if ($qi -ge 7 -or $comboSubsVideo.SelectedItem -ne 'off') {
+                $subManifest = [IO.Path]::GetTempFileName()
+                $command += "--print-to-file", 'before_dl:%(requested_subtitles.:.filepath)#l', $subManifest
             }
             # Архив добавляется ниже — только для реальных загрузок (qi 0..6), НЕ для
             # режима «только субтитры» (qi 7/8): архив хранит ID видео, а не наличие
             # субтитров, иначе субтитры молча пропускаются (F3, паритет с CMD).
-            $denoExe = Join-Path $scriptDir "deno.exe"
-            if (Test-Path -LiteralPath $denoExe) { $command += "--js-runtimes", "deno:$denoExe" }
-            $isPlaylist = $currentUrl -match '[?&]list=' -and ($cfg_playlistMode -ne 'single' -or $currentUrl -match '/playlist\?')
-            switch ($cfg_playlistMode) {
+            if ([IO.File]::Exists($denoExe)) { $command += "--js-runtimes", "deno:$denoExe" }
+            $isPlaylist = $queueItem.IsPlaylist
+            switch ($queueItem.Mode) {
                 'single' { $command += "--no-playlist" }
                 'full' { $command += "--yes-playlist" }
             }
             $translateThis = $translateRequested -and $qi -ge 1 -and $qi -le 6 -and -not $isPlaylist
-            $translateThis = $translateThis -and -not $chkTrimStart.Checked -and -not $chkTrimEnd.Checked -and $comboSponsorblock.SelectedItem -ne "remove"
+            $translateThis = $translateThis -and !$trimActive -and $comboSponsorblock.SelectedItem -ne "remove"
             $stagedArchive = $null
             $tpl = if ($isPlaylist) { $cfg_plTemplate } else { $cfg_template }
             $tpl = $tpl -replace '/', '\'
             # Лимит MAX_PATH: проставляем принудительно, потому что длина полей
             # %(title)s/%(playlist)s заранее неизвестна, а ini может задать шаблон без лимитов.
+            $variant = if ($qi -eq 0) { "-audio-$($comboAudioFormat.SelectedItem)" } else { '' }
+            if ($trimActive) {
+                $lo = $tFrom.Replace(':','_')
+                $hi = $tTo.Replace(':','_')
+                $variant += "-$lo-$hi"
+            }
+            if ($variant) { $tpl = $tpl -replace '(\.[^.]+)$', ($variant + '$1') }
             $tpl = Limit-OutputTemplate $folder $tpl
             if ($tpl.Contains('%(file_identity)')) {
                 $command += @('--parse-metadata', 'id:%(file_identity)s', '--replace-in-metadata', 'file_identity', '_', '__',
-                              '--replace-in-metadata', 'file_identity', '([A-Z])', '_\1')
+                             '--replace-in-metadata', 'file_identity', '([A-Z])', '_\1', '--replace-in-metadata', 'file_identity', '^', 'v')
             }
             $command += "-o", "$folder\$tpl"
 
@@ -1703,9 +1905,10 @@ $btnStart.Add_Click({
             # НЕ для режима «только субтитры» (qi 7/8).
             if ($qi -ge 0 -and $qi -le 6) {
                 # Архив загруженного (паритет с .sh/CMD): только для реальных загрузок.
-                if ($cfg_useArchive -eq "true") {
+                if ($cfg_useArchive -eq "true" -and !$retryOnce) {
                     $archivePath = if ([IO.Path]::IsPathRooted($cfg_archiveFile)) { $cfg_archiveFile } else { Join-Path $folder $cfg_archiveFile }
-                    if ($translateThis) {
+                    $archivePath += $variant
+                    if ($translateThis -or $qi -eq 0) {
                         $stagedArchive = [IO.Path]::GetTempFileName()
                         if (Test-Path -LiteralPath $archivePath -PathType Leaf) { [IO.File]::Copy($archivePath, $stagedArchive, $true) }
                     }
@@ -1717,39 +1920,24 @@ $btnStart.Add_Click({
                     "mark"   { $command += "--sponsorblock-mark", "all" }
                     "remove" { $command += "--sponsorblock-remove", "all" }
                 }
-                switch ($comboSubsVideo.SelectedItem) {
+                $subMode = $comboSubsVideo.SelectedItem
+                if ($subMode -ne 'off' -and $trimActive) {
+                    Append-Output 'Субтитры относятся к полной записи. Сохраняю их отдельно без встраивания в фрагмент.' ([Drawing.Color]::Yellow)
+                    $subMode = 'sidecar'
+                }
+                switch ($subMode) {
                     "sidecar" { $command += "--write-subs", "--write-auto-subs", "--sub-langs", $cfg_subLang }
                     "embed"   { $command += "--write-subs", "--write-auto-subs", "--sub-langs", $cfg_subLang, "--embed-subs" }
                 }
             }
 
-            # Плейлист (номера проверяем — нечисловой ввод иначе уронит yt-dlp)
             if ($isPlaylist) {
-                if (-not [string]::IsNullOrWhiteSpace($textBoxStart.Text)) {
-                    $v = $textBoxStart.Text.Trim()
-                    if ($v -match '^\d+$') { $command += "--playlist-start", $v }
-                    else { Append-Output "Некорректный номер начала плейлиста: '$v' (игнорирую)" ([System.Drawing.Color]::Firebrick) }
-                }
-                if (-not [string]::IsNullOrWhiteSpace($textBoxEnd.Text)) {
-                    $v = $textBoxEnd.Text.Trim()
-                    if ($v -match '^\d+$') { $command += "--playlist-end", $v }
-                    else { Append-Output "Некорректный номер конца плейлиста: '$v' (игнорирую)" ([System.Drawing.Color]::Firebrick) }
-                }
+                if ($playlistFrom) { $command += "--playlist-start", $playlistFrom }
+                if ($playlistTo) { $command += "--playlist-end", $playlistTo }
             }
 
-            # Фрагмент: только start = с TIME до конца; только end = с начала до TIME;
-            # оба = фрагмент TIME1..TIME2; ни один = весь ролик.
-            if ($chkTrimStart.Checked -or $chkTrimEnd.Checked) {
-                # Метки валидируем (Test-TrimTime, паритет с .sh/.cmd), невалидные — игнорируем.
-                $tFrom = "0"; $tTo = "inf"
-                if ($chkTrimStart.Checked -and -not [string]::IsNullOrWhiteSpace($textTrimStart.Text)) {
-                    $v = $textTrimStart.Text.Trim()
-                    if (Test-TrimTime $v) { $tFrom = $v } else { Append-Output "Некорректная метка начала фрагмента: '$v' (игнорирую)" ([System.Drawing.Color]::Firebrick) }
-                }
-                if ($chkTrimEnd.Checked -and -not [string]::IsNullOrWhiteSpace($textTrimEnd.Text)) {
-                    $v = $textTrimEnd.Text.Trim()
-                    if (Test-TrimTime $v) { $tTo = $v } else { Append-Output "Некорректная метка конца фрагмента: '$v' (игнорирую)" ([System.Drawing.Color]::Firebrick) }
-                }
+            if ($trimActive) {
+                if ($qi -ge 7) { Append-Output 'Субтитры относятся к полной записи, без обрезки.' ([Drawing.Color]::Yellow) }
                 $command += "--download-sections", "*${tFrom}-${tTo}"
                 if ($chkForceKf.Checked) { $command += "--force-keyframes-at-cuts" }
             }
@@ -1757,6 +1945,10 @@ $btnStart.Add_Click({
             # F30. '--' закрывает список опций: всё дальше yt-dlp обязан трактовать как
             # позиционный URL, даже если строка начинается с дефиса. Вместе с валидацией
             # ввода это второй барьер против исполнения опции вместо загрузки.
+            if ($qi -eq 0) {
+                $audioReport = [IO.Path]::GetTempFileName()
+                $command += '--print-to-file', "after_move:%(extractor_key)s`t%(id)s`t%(filepath)s", $audioReport
+            }
             $command += "--"
             # URL — сырой; Quote-WinArg сам решит, нужны ли кавычки (& ? = и пр. — литералы).
             $command += $currentUrl
@@ -1828,6 +2020,7 @@ $btnStart.Add_Click({
                     }
                 }
                 while ($stderrQueue.TryDequeue([ref]$line)) {
+                    if ($line -match 'extract|unpack|\.dll|PyInstaller') { $unpackError = $true }
                     if ($line -match 'WARNING|ERROR') {
                         Append-Output $line ([System.Drawing.Color]::Yellow)
                     }
@@ -1855,7 +2048,8 @@ $btnStart.Add_Click({
                 }
             }
             while ($stderrQueue.TryDequeue([ref]$line)) {
-                if ($line -match 'WARNING|ERROR') {
+                if ($line -match 'extract|unpack|\.dll|PyInstaller') { $unpackError = $true }
+                    if ($line -match 'WARNING|ERROR') {
                     Append-Output $line ([System.Drawing.Color]::Yellow)
                 }
             }
@@ -1874,6 +2068,35 @@ $btnStart.Add_Click({
             # --break-on-existing, --break-on-reject из внешнего конфига yt-dlp), а не
             # провал: дальше та же логика «Готово/пропуск по манифесту», что и при 0.
             # Паритет с download_url/download_batch в .sh. Stop-ProcessTree даёт 1, не 101.
+            $queueItem.Files = @(Get-ManifestLines $dlManifest | Where-Object { [IO.File]::Exists($_) -and (Get-Item -LiteralPath $_).Length })
+            if ($subManifest) {
+                $subs = @(Get-ManifestLines $subManifest | Where-Object { [IO.File]::Exists($_) -and (Get-Item -LiteralPath $_).Length })
+                $queueItem.Files += $subs
+                if ($qi -ge 7 -and !$subs.Count -and $exitCode -in 0,101) {
+                    $failure = 'нет титров'
+                    Append-Output 'Нет субтитров для выбранного языка.' ([Drawing.Color]::Yellow)
+                    $exitCode = 1
+                }
+            }
+            if ($audioReport -and $global:processRunning) {
+                $audioEntries = @()
+                foreach ($row in Get-ManifestLines $audioReport) {
+                    $provider, $id, $path = $row -split "`t",3
+                    $ext = [IO.Path]::GetExtension($path).TrimStart('.')
+                    $wanted = $comboAudioFormat.SelectedItem
+                    if (![IO.File]::Exists($path) -or !(Get-Item -LiteralPath $path).Length -or
+                        ($wanted -ne 'best' -and $ext -ne $wanted) -or $ext -notin 'mp3','m4a','opus','ogg','flac','wav','aac','vorbis','weba') {
+                        $exitCode = 1
+                        $failure = 'нет аудио'
+                        continue
+                    }
+                    $audioEntries += "$($provider.ToLowerInvariant()) $id"
+                }
+                if ($stagedArchive -and $audioEntries.Count) {
+                    try { Add-ArchiveEntries $archivePath $audioEntries }
+                    catch { $failure = 'ошибка архива'; $exitCode = 1; Append-Output "$_" ([Drawing.Color]::Red) }
+                }
+            }
             if ($exitCode -eq 0 -or $exitCode -eq 101) {
                 Set-UiProgress -Percent 100
                 if ($exitCode -eq 101) {
@@ -1885,21 +2108,18 @@ $btnStart.Add_Click({
                 # загрузка. Контракт дословно как у .sh (там это `return 2`): на пропуске
                 # перевод не запускается, потому что переводить нечего.
                 $archiveSkipped = $false
-                if ($dlManifest -and $cfg_useArchive -eq "true" -and $qi -lt 7 -and (Test-Path -LiteralPath $dlManifest)) {
+            if ($dlManifest -and !$retryOnce -and $cfg_useArchive -eq "true" -and $qi -lt 7 -and (Test-Path -LiteralPath $dlManifest)) {
                     $archiveSkipped = (@(Get-ManifestLines $dlManifest |
                                          Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -eq 0)
                 }
 
-                if ($dlManifest) {
-                    $reportedFiles = @(Get-ManifestLines $dlManifest | Where-Object { [IO.File]::Exists($_) })
-                    if ($reportedFiles.Count -gt 0) { $queueItem.Files = $reportedFiles }
-                }
+            if ($retryOnce -and !$queueItem.Files.Count) { $failure = 'файл не получен'; $failCount++ }
                 if ($archiveSkipped) {
-                    $skipCount++
+                Update-QueueRow $queueItem 'в архиве'
+                $skipCount++
                     Append-Output "Пропущено (уже в архиве): [$platform]  $currentUrl" ([System.Drawing.Color]::Yellow)
                 } else {
-                $successCount++
-                Append-Output "Готово: [$platform]  $currentUrl" ([System.Drawing.Color]::LightGreen)
+                if ($retryOnce) { foreach ($file in $queueItem.Files) { Append-Output "Файл: $file" } }
 
                 # F1/F2: явное сообщение, если перевод включён, но неприменим к режиму.
                 # vot переводит по URL: audio нет видео для мержа; плейлист нет URL на
@@ -1909,13 +2129,14 @@ $btnStart.Add_Click({
                     if ($qi -eq 0) { $translateSkip = "не поддерживается для загрузки только аудио" }
                     elseif ($qi -ge 7) { $translateSkip = "неприменим к режиму «только субтитры»" }
                     elseif ($isPlaylist) { $translateSkip = "недоступен для плейлистов (vot переводит по одному URL)" }
-                    elseif ($chkTrimStart.Checked -or $chkTrimEnd.Checked) { $translateSkip = "рассинхронизируется с обрезкой ролика (--download-sections)" }
+                    elseif ($trimActive) { $translateSkip = "рассинхронизируется с обрезкой ролика (--download-sections)" }
                     elseif ($comboSponsorblock.SelectedItem -eq "remove") { $translateSkip = "рассинхронизируется со SponsorBlock remove" }
                     if ($translateSkip) { Append-Output "AI-перевод отключён: $translateSkip." ([System.Drawing.Color]::Yellow) }
                 }
 
                 # AI-перевод: только видео-качество (qi 1..6) и совместимый режим (см. выше).
                 if ($translateThis) {
+                    Update-QueueRow $queueItem 'перевод'
                     Set-UiProgress -Status "AI-перевод $itemNum/$totalItems..."
                     Append-Output "Получение AI-перевода..." ([System.Drawing.Color]::Cyan)
 
@@ -2088,6 +2309,11 @@ $btnStart.Add_Click({
                                     # исходника — иначе встроенные субтитры исчезают после мержа перевода.
                                     $origLang3  = ConvertTo-Iso6392 $cfg_transOrigLang
                                     $transLang3 = ConvertTo-Iso6392 $transLang
+                                    if ($transMode -eq 'mix') {
+                                        $balance = @(Show-MixPreview $latestVideo.FullName $transFile.FullName $mergeDir)
+                                        if (!$balance.Count) { throw 'Сведение отменено, оригинал сохранён.' }
+                                        $cfg_transOrigVol, $cfg_transTransVol = $balance
+                                    }
                                     $ffArgs = switch ($transMode) {
                                         "dual_track" { @("-y", "-i", $latestVideo.FullName, "-i", $transFile.FullName,
                                                          "-map", "0:v", "-map", "0:a?", "-map", "1:a", "-map", "0:s?", "-map", "0:t?",
@@ -2163,29 +2389,17 @@ $btnStart.Add_Click({
                         # переводом остаётся лежать в %TEMP% после каждого ролика.
                         Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
                     }
-                    # Перевод был запрошен и применим, но результата нет → это ошибка (nonzero-
-                    # семантика .sh: COUNT_FAIL++). Загрузка уже засчитана в successCount, поэтому
-                    # элемент отражается как «скачан, но перевод не выполнен».
-                    # Остановка пользователем — не ошибка перевода: раньше Stop во
-                    # время vot печатал «AI-перевод не выполнен — засчитано как
-                    # ошибка» и портил сводку прерванного прогона.
-                    if (-not $translateOk -and $global:processRunning) {
-                        $failCount++
-                        Append-Output "AI-перевод не выполнен — засчитано как ошибка." ([System.Drawing.Color]::Red)
-                    }
                     } # конец ветки «vot запустился»
+                    if (-not $translateOk -and $global:processRunning) {
+                        $failure = 'оригинал без перевода'
+                        $failCount++
+                        Append-Output "AI-перевод не выполнен, оригинал сохранён." ([Drawing.Color]::Red)
+                    }
                     if ($translateOk -and $stagedArchive) {
                         try {
-                            $existing = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-                            if ([IO.File]::Exists($archivePath)) {
-                                foreach ($entry in [IO.File]::ReadLines($archivePath)) { $null = $existing.Add($entry) }
-                            }
-                            $newEntries = @(Get-ManifestLines $stagedArchive | Where-Object { $_ -and $existing.Add($_) })
-                            if ($newEntries.Count) {
-                                $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $archivePath))
-                                [IO.File]::AppendAllLines($archivePath, [string[]]$newEntries, [Text.UTF8Encoding]::new($false))
-                            }
+                            Add-ArchiveEntries $archivePath @(Get-ManifestLines $stagedArchive)
                         } catch {
+                            $failure = 'ошибка архива'
                             $failCount++
                             Append-Output "Не удалось обновить архив загрузок: $_" ([System.Drawing.Color]::Red)
                         }
@@ -2195,12 +2409,25 @@ $btnStart.Add_Click({
             } elseif ($global:processRunning) {
                 $failCount++
                 Append-Output "Ошибка: [$platform]  $currentUrl" ([System.Drawing.Color]::Red)
+                if ($unpackError) {
+                    Append-Output "При ошибке распаковки проверьте TEMP=$([IO.Path]::GetTempPath()) и папку $folder."
+                }
             }
             # Очистка манифеста — на ЛЮБОМ исходе итерации, а не только при
             # exitCode = 0: на каждом ненулевом коде (плейлист с одним битым
             # элементом под -i, Stop) в %TEMP% оставался файл
             # ytdlp_manifest_<guid>.txt. Исключение уводит мимо этой строки —
             # его манифест удаляет finally обработчика.
+            if (!$global:processRunning) { Update-QueueRow $queueItem 'остановлено' }
+            elseif ($failCount -gt $beforeFailures) {
+                $failCount = $beforeFailures + 1
+                Update-QueueRow $queueItem $failure
+            } elseif (!$archiveSkipped) {
+                $successCount++
+                Update-QueueRow $queueItem 'готово'
+                Append-Output "Готово: [$platform]  $currentUrl" ([Drawing.Color]::LightGreen)
+            }
+            foreach ($temp in @($subManifest,$audioReport)) { if ($temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue } }
             if ($dlManifest) { Remove-Item -LiteralPath $dlManifest -Force -ErrorAction SilentlyContinue }
             if ($stagedArchive) { Remove-Item -LiteralPath $stagedArchive -Force -ErrorAction SilentlyContinue }
             $itemIdx++
@@ -2209,14 +2436,15 @@ $btnStart.Add_Click({
         # Итоговая сводка
         Append-Output ""
         if ($global:processRunning) {
-            $summary = "═══ Готово: $successCount/$totalItems"
+            $resultLabel = if ($failCount) { 'Завершено с ошибками' } elseif (!$successCount) { 'Нет новых файлов' } else { 'Готово' }
+            $summary = "═══ $resultLabel. Успешно: $successCount/$totalItems"
             # Паритет с print_summary в .sh: пропуски показываются отдельной строкой,
             # иначе «Готово: 0/5» при полностью архивной очереди выглядит как провал.
             if ($skipCount -gt 0) { $summary += "  |  Пропущено (в архиве): $skipCount" }
             if ($failCount -gt 0) { $summary += "  |  Ошибки: $failCount" }
-            Append-Output $summary ([System.Drawing.Color]::LightGreen)
-            Set-UiProgress -Status "Завершено: $successCount/$totalItems" `
-                           -Title  "Video Downloader (yt-dlp) v21 — Готово!"
+            $color = if ($failCount) { [Drawing.Color]::Red } elseif ($skipCount) { [Drawing.Color]::Yellow } else { [Drawing.Color]::LightGreen }
+            Append-Output $summary $color
+            Set-UiProgress -Status $summary -Title "Video Downloader (yt-dlp) v21 — $resultLabel"
         } else {
             Append-Output "═══ Остановлено  |  Загружено: $successCount" ([System.Drawing.Color]::Yellow)
             Set-UiProgress -Status "Остановлено"
@@ -2237,6 +2465,8 @@ $btnStart.Add_Click({
         # Манифест итерации, прерванной исключением (штатный путь его уже удалил).
         if ($dlManifest) { Remove-Item -LiteralPath $dlManifest -Force -ErrorAction SilentlyContinue }
         if ($stagedArchive) { Remove-Item -LiteralPath $stagedArchive -Force -ErrorAction SilentlyContinue }
+        foreach ($temp in @($subManifest,$audioReport)) { if ($temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue } }
+        $btnPaste.Enabled = $btnAddUrl.Enabled = $textBoxUrl.Enabled = $true
         $btnStart.Enabled      = $true
         $btnStop.Enabled       = $false
         $btnRemoveUrl.Enabled  = $true
@@ -2288,7 +2518,7 @@ $btnDoctor.Add_Click({
     $probeOk = (Test-Path -LiteralPath $ffprobeLocal) -or [bool](Get-Command "ffprobe" -ErrorAction SilentlyContinue)
     if ($probeOk) { $rows += "ffprobe:      есть" }
     else { $rows += "ffprobe:      НЕТ — не работает режим перевода «2 дорожки»" }
-    if (Test-Path -LiteralPath (Join-Path $scriptDir "deno.exe")) { $rows += "deno:         есть" }
+    if ([IO.File]::Exists($denoExe)) { $rows += "deno:         есть — $denoExe" }
     else { $rows += "deno:         НЕТ — YouTube требует JS-рантайм: загрузки деградируют" }
     $votExe = Join-Path $scriptDir "vot-cli-live.exe"
     if ((Test-Path -LiteralPath $votExe) -or (Get-Command "vot-cli-live.exe" -ErrorAction SilentlyContinue)) {
@@ -2298,6 +2528,7 @@ $btnDoctor.Add_Click({
     $pr = if ($comboProxyType.SelectedIndex -eq 0) { "нет" } else { "$($comboProxyType.SelectedItem)://$($textProxyHost.Text)" }
     $rows += "Прокси: $pr"
     $rows += "Папка:  $($textBoxFolder.Text)"
+    $rows += Get-StorageReport $textBoxFolder.Text
     [System.Windows.Forms.MessageBox]::Show(($rows -join "`n"), "Проверка окружения",
         [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
 })
@@ -2330,6 +2561,7 @@ $_fc.Add($btnExit)
 $form.Add_Resize({
     if ($form.WindowState -ne [System.Windows.Forms.FormWindowState]::Minimized) {
         Flush-PendingOutput
+        foreach ($row in $global:urlQueue) { Update-QueueRow $row $row.Status }
     }
 })
 

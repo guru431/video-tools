@@ -193,6 +193,11 @@ if not "%trim_start%%trim_end%"=="" (
 )
 
 :: ── AI-перевод ───────────────────────────────────────────────────────────
+set "translate_choice=0"
+if defined sections_arg goto :no_translation_prompt
+if "%quality%"=="0" goto :no_translation_prompt
+if "%quality%"=="91" goto :no_translation_prompt
+if "%quality%"=="92" goto :no_translation_prompt
 echo.
 echo AI-перевод аудио (по умолчанию: 0):
 echo   0 - Без перевода
@@ -209,6 +214,7 @@ set "_ok="
 for %%v in (0 1 2 3 4) do if "!translate_choice!"=="%%v" set "_ok=1"
 if not defined _ok set "translate_choice=0"
 
+:no_translation_prompt
 set "translate_lang="
 set "translate_mode="
 if "%translate_choice%"=="1" (set "translate_lang=ru" & set "translate_mode=dual_track")
@@ -266,6 +272,8 @@ if /I "!_host!"=="youtu.be"          set "platform=youtube"
 if /I "!_host:~-12!"==".youtube.com" set "platform=youtube"
 if /I "!_host:~-9!"==".youtu.be"     set "platform=youtube"
 
+if "%quality%"=="91" goto :no_format_prompt
+if "%quality%"=="92" goto :no_format_prompt
 :: ── Пресет формата ───────────────────────────────────────────────────────
 echo.
 echo Формат (по умолчанию: 7):
@@ -289,6 +297,7 @@ if not defined _ok set "fmt=7"
 :: auto для YouTube = avc1_best
 if "%fmt%"=="7" if "%platform%"=="youtube" set "fmt=0"
 
+:no_format_prompt
 :: ── Формат + Качество ───────────────────────────────────────────────────
 set "save_settings="
 
@@ -414,6 +423,7 @@ set "archive_arg=--download-archive "!archive_path!""
 set "embed_arg=--embed-metadata --embed-chapters"
 
 :: ── Аудио-формат (актуально только для качества 0) ───────────────────────
+if not "%quality%"=="0" goto :skip_audio_format
 echo.
 echo Аудио-формат ^(по умолчанию: 0; актуально только для качества 0^):
 echo   0 - best (как есть)
@@ -436,7 +446,7 @@ if "%quality%"=="0" (
     if "%audiofmt_choice%"=="3" set "audiofmt_arg=--extract-audio --audio-format opus --audio-quality 0"
 )
 
-:: ── SponsorBlock ─────────────────────────────────────────────────────────
+:skip_audio_format
 echo.
 echo SponsorBlock ^(по умолчанию: 0^):
 echo   0 - off (не трогать)
@@ -487,6 +497,30 @@ echo "!url!" | findstr /R /C:"[?&]list=" >nul && (
 ) || (
     set "file_tpl=%output_tpl%"
 )
+set "variant="
+if "%quality%"=="0" (
+    set "fmt_name=best"
+    if "!audiofmt_choice!"=="1" set "fmt_name=mp3"
+    if "!audiofmt_choice!"=="2" set "fmt_name=m4a"
+    if "!audiofmt_choice!"=="3" set "fmt_name=opus"
+    set "variant=-audio-!fmt_name!"
+)
+if defined sections_arg (
+    set "variant=!variant!-!_from::=_!-!_to::=_!"
+    if defined subsvid_arg (
+        echo [WARN] Субтитры относятся к полной записи. Сохраняю их отдельно без встраивания в фрагмент.
+        set "subsvid_arg=--write-subs --write-auto-subs --sub-langs ru"
+    )
+    if not defined archive_arg echo [WARN] Субтитры относятся к полной записи, без обрезки.
+)
+if defined variant (
+    set "file_tpl=!file_tpl:~0,-8!!variant!.%%(ext)s"
+    if defined archive_arg (
+        set "archive_path=!archive_path!!variant!"
+        set "archive_arg=--download-archive "!archive_path!""
+    )
+)
+
 
 :: ── Прокси через переменные окружения (пароль не виден в tasklist /v) ────
 rem if defined (а не "%proxy%"=="") — immediate-раскрытие %proxy% в кавычках условия
@@ -562,8 +596,12 @@ if not "%translate_lang%"=="" (
     )
     set "archive_arg=--download-archive "!staged_archive!""
 )
-
-"!dlp!" !cookie_arg! !deno_arg! !manifest_arg! !audiofmt_arg! !sb_arg! !subsvid_arg! !archive_arg! !embed_arg! --retries 10 --fragment-retries 10 --file-access-retries 5 --socket-timeout 30 --concurrent-fragments 4 -c -i -w --windows-filenames --compat-options filename-sanitization --parse-metadata "id:%%(file_identity)s" --replace-in-metadata file_identity "_" "__" --replace-in-metadata file_identity "([A-Z])" "_\1" -o "!folder!\%file_tpl%" !save_settings!!sections_arg! "!url!"
+if not defined archive_arg (
+    set "_dl_manifest=%TEMP%\ytdlp_sub_!random!!random!.txt"
+    type nul >"!_dl_manifest!"
+    set "manifest_arg=--print-to-file before_dl:%%(requested_subtitles.:.filepath)#l "!_dl_manifest!""
+)
+"!dlp!" !cookie_arg! !deno_arg! !manifest_arg! !audiofmt_arg! !sb_arg! !subsvid_arg! !archive_arg! !embed_arg! --retries 10 --fragment-retries 10 --file-access-retries 5 --socket-timeout 30 --concurrent-fragments 4 -c --no-abort-on-error -w --windows-filenames --compat-options filename-sanitization --parse-metadata "id:%%(file_identity)s" --replace-in-metadata file_identity "_" "__" --replace-in-metadata file_identity "([A-Z])" "_\1" --replace-in-metadata file_identity "\A" "v" -o "!folder!\%file_tpl%" !save_settings!!sections_arg! "!url!"
 
 set "dl_errorlevel=%errorlevel%"
 rem Код 101 - штатная остановка yt-dlp (DownloadCancelled: --max-downloads,
@@ -572,6 +610,14 @@ rem Паритет с .sh/.ps1: дальше всё как при 0, включ�
 if "%dl_errorlevel%"=="101" (
     echo yt-dlp остановил загрузку штатно ^(код 101: --max-downloads/--break-on-*^).
     set "dl_errorlevel=0"
+)
+if not defined archive_arg if "!dl_errorlevel!"=="0" (
+    set "_has_sub="
+    for /f "usebackq delims=" %%S in ("!_dl_manifest!") do if exist "%%S" if %%~zS gtr 0 set "_has_sub=1"
+    if not defined _has_sub (
+        echo Нет субтитров для выбранного языка.
+        set "dl_errorlevel=1"
+    )
 )
 if %dl_errorlevel%==0 (
     set "final_message=Загрузка завершена успешно^!"

@@ -195,6 +195,8 @@ read_config "audio_only" "options" "no" audio_only
 read_config "merge_files" "options" "no" merge_files
 read_config "create_frame" "options" "no" create_frame
 read_config "contact_sheet" "options" "0" contact_sheet
+read_config "tracks" "audio" "auto" audio_tracks
+read_config "frame_interval" "options" "1" frame_interval
 read_config "copy_codecs" "options" "no" copy_codecs
 read_config "extract_audio_copy" "options" "no" extract_audio_copy
 read_config "overwrite_existing" "options" "no" overwrite_existing

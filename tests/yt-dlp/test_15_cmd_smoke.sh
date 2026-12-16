@@ -218,10 +218,15 @@ run_menu() {
     lines+=("$proxy" "$ts" "$te")
     # Про точную обрезку спрашивают, только если задана хотя бы одна граница.
     { [ -n "$ts" ] || [ -n "$te" ]; } && lines+=("$kf")
-    lines+=("$translate")
+    case "$quality" in
+        0|91|92) translate=0 ;;
+        *) if [ -z "$ts$te" ]; then lines+=("$translate"); fi ;;
+    esac
     # Баланс дорожек спрашивают только в режиме mix (вариант 2).
     [ "$translate" = "2" ] && lines+=("$ov" "$tv")
-    lines+=("$fmt" "$audiofmt" "$sb" "$subsvid")
+    case "$quality" in 91|92) ;; *) lines+=("$fmt") ;; esac
+    [ "$quality" != 0 ] || lines+=("$audiofmt")
+    lines+=("$sb" "$subsvid")
 
     rm -rf "$TMP_DIR/_video_" "$TMP_DIR/calls.log"
     : > "$TMP_DIR/calls.log"
@@ -332,7 +337,7 @@ suite "CMD yt-dlp: перевод несовместим с режимом → �
 # Качество 0 (только аудио) + перевод 1: видеофайла для мержа не будет.
 run_menu url="$YT_URL" quality=0 cookie=0 translate=1 audiofmt=0 sb=0 subsvid=0
 assert_eq "код возврата 0" "0" "$SMOKE_RC"
-assert_contains "перевод отключён с объяснением" "AI-перевод отключён" "$SMOKE_OUT"
+assert_not_contains "аудио: перевод не предлагается" "AI-перевод аудио" "$SMOKE_OUT"
 assert_not_contains "vot не вызывался" "vot-cli-live ARGS:" "$SMOKE_LOG"
 
 # ══════════════════════════════════════════════════════════════

@@ -202,7 +202,7 @@ assert_contains "манифест читается явно как UTF-8, а н�
 assert_not_contains "пропуск НЕ определяется по длине файла (BOM даёт Length=3)" \
     '(Get-Item -LiteralPath $dlManifest).Length -eq 0' "$src_ps1"
 assert_contains "манифест создаётся без BOM" \
-    '[System.IO.File]::WriteAllText($dlManifest, "")' "$src_ps1"
+    '$dlManifest = [IO.Path]::GetTempFileName()' "$src_ps1"
 assert_contains "PS1 печатает пропуск отдельно от «Готово»" \
     'Пропущено (уже в архиве)' "$src_ps1"
 assert_contains "PS1 показывает пропуски в итоговой сводке" \
@@ -218,8 +218,9 @@ assert_contains "проверка обновлений: кредиты прок�
     'if (-not [string]::IsNullOrWhiteSpace($textProxyUser.Text) -and -not [string]::IsNullOrWhiteSpace($textProxyPass.Text)) {' "$src_ps1"
 
 # Ключевое: на пропуске successCount расти НЕ должен — иначе «Готово: N/M» врёт.
-# Проверяем, что инкремент успеха лежит в else-ветке archive-skip.
-_ps_block=$(awk '/\$archiveSkipped = \$false/{f=1} f{print} /конец ветки/{if(f) exit}' "$PS1_SCRIPT")
+# Счётчик обновляется при подведении итогов строки, после завершения перевода.
+_ps_block=$(awk '/\$archiveSkipped = \$false/{f=1} f{print} /\$itemIdx\+\+/{if(f) exit}' "$PS1_SCRIPT")
+assert_contains "успех исключает пропуск" 'elseif (!$archiveSkipped)' "$_ps_block"
 assert_contains "successCount увеличивается только в ветке реальной загрузки" \
     '$successCount++' "$_ps_block"
 assert_contains "skipCount увеличивается в ветке пропуска" '$skipCount++' "$_ps_block"

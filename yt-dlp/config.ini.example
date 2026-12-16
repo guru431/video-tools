@@ -19,7 +19,7 @@ browser = chrome
 # Базовая папка для загрузок
 base_dir = _video_
 # Шаблон имени файла для одиночных видео
-# file_identity кодирует регистр ID для Windows, сам ID в архиве остаётся прежним.
+# file_identity имеет префикс v и кодирует регистр ID для Windows. В архиве хранится исходный ID.
 template = %(uploader)s/%(upload_date)s - %(title).100U [%(file_identity)s].%(ext)s
 # Шаблон для плейлистов
 playlist_template = %(uploader)s/%(playlist)s/%(playlist_index)03d - %(title).100U [%(file_identity)s].%(ext)s
@@ -39,7 +39,7 @@ default_quality = 720
 format_preset = auto
 # Продолжать при ошибках в плейлисте
 continue_on_error = true
-# Пропускать уже скачанные видео (download archive)
+# Пропускать уже скачанные видео. Для аудио и фрагментов создаются отдельные архивы.
 use_archive = true
 # Путь относителен base_dir выше; абсолютный путь берётся как есть.
 archive_file = download_archive.txt
@@ -75,6 +75,7 @@ lang = ru
 # srt для YouTube просто не сработает. Ключ действует на режим «только субтитры»
 # и НЕ действует на download_with_video ниже (там формат выбирает yt-dlp).
 format = vtt
+# При обрезке сохраняется отдельный файл с таймкодами полной записи.
 # Скачивать субтитры вместе с видео: off, sidecar (отдельный файл), embed (встроить в контейнер)
 download_with_video = off
 

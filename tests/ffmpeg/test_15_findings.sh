@@ -90,7 +90,7 @@ rm -f "$IN/a.mp4" "$DST/a.m4a"
 touch "$IN/b.mp4"
 run_capture 'create_frame="yes"' 'dry_run="yes"'
 assert_contains "frame dry-run: метка [DRY-RUN]" "[DRY-RUN]" "$OUT_TEXT"
-if log_has "-r 1/1"; then fail "frame dry-run: ffmpeg не запущен" "нет -r 1/1" "найдено в логе"; else pass "frame dry-run: ffmpeg не запущен"; fi
+if log_has "fps=1/1"; then fail "frame dry-run: ffmpeg не запущен" "нет fps=1/1" "найдено в логе"; else pass "frame dry-run: ffmpeg не запущен"; fi
 if [ ! -d "$DST/b" ]; then pass "frame dry-run: каталог кадров не создан"; else fail "frame dry-run: каталог не создан" "нет каталога" "создан"; fi
 rm -f "$IN/b.mp4"; rm -rf "$DST/b"
 
@@ -154,6 +154,7 @@ if [ -e "$out" ] && [ "$has_y" = "no" ]; then
     exit 1
 fi
 if [ "${MOCK_MERGE_FAIL:-0}" = "1" ]; then printf 'partial' > "$out"; exit 1; fi
+if [ "${MOCK_MERGE_FAIL:-0}" = "2" ]; then echo "Impossible to open second input" >&2; printf partial > "$out"; exit 0; fi
 printf 'merged' > "$out"
 exit 0
 MEOF
@@ -188,6 +189,10 @@ merge_run
 assert_eq "merge провал: цель НЕ затёрта partial'ом" "старое содержимое" "$(cat "$DST/z1.mp4" 2>/dev/null)"
 if ls "$DST"/.*.partial >/dev/null 2>&1; then fail "merge провал: partial удалён" "нет .partial" "остался: $(ls "$DST"/.*.partial)"; else pass "merge провал: partial удалён"; fi
 assert_contains "merge провал: залогирован FAIL" "FAIL" "$OUT_TEXT"
+export MOCK_MERGE_FAIL=2
+merge_run
+assert_eq "merge: ошибка чтения при коде 0 сохраняет старый результат" "старое содержимое" "$(<"$DST/z1.mp4")"
+assert_contains "merge: ошибка чтения отражена в отчёте" "FAIL" "$OUT_TEXT"
 export MOCK_MERGE_FAIL=0
 unset MOCK_HANG_LOG
 rm -f "$IN/z1.mp4" "$IN/z2.mp4" "$DST/z1.mp4"; rm -rf "$MW"
@@ -200,8 +205,8 @@ PS1_MERGE="$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.ps1"
 CMD_MERGE="$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.cmd"
 ps1_m="$(cat "$PS1_MERGE")"; cmd_m="$(cat "$CMD_MERGE")"
 # 1) concat идёт с -nostdin -y (не висит на «Overwrite? [y/N]»).
-assert_contains "PS1 merge: -nostdin -y при concat" '-hide_banner -nostdin -strict -2 -f concat -safe 0' "$ps1_m"
-assert_contains "CMD merge: -nostdin -y при concat" '-hide_banner -nostdin -strict -2 -f concat -safe 0' "$cmd_m"
+assert_contains "PS1 merge: -nostdin -y при concat" '-hide_banner -nostdin -loglevel error -strict -2 -f concat -safe 0' "$ps1_m"
+assert_contains "CMD merge: -nostdin -y при concat" '-hide_banner -nostdin -loglevel error -strict -2 -f concat -safe 0' "$cmd_m"
 # 2) мерж в соседний temp (.ffconv-partial-), а не сразу поверх цели.
 assert_contains "PS1 merge: temp через Get-PartialPath" 'Get-PartialPath $mergeTarget' "$ps1_m"
 assert_contains "CMD merge: temp .ffconv-partial-"      '.ffconv-partial-!fname!'       "$cmd_m"
@@ -219,10 +224,18 @@ suite "F6: извлечение кадров — маркер завершени
 touch "$IN/c.mp4"
 run_capture 'create_frame="yes"'
 if [ -f "$DST/c/.frames_complete" ]; then pass "frame успех: маркер .frames_complete создан"; else fail "frame успех: маркер создан" "есть" "нет"; fi
-if log_has "-r 1/1"; then pass "frame успех: ffmpeg извлёк кадры"; else fail "frame успех: ffmpeg вызван" "вызван" "нет"; fi
+if log_has "fps=1/1"; then pass "frame успех: ffmpeg извлёк кадры"; else fail "frame успех: ffmpeg вызван" "вызван" "нет"; fi
 # повтор — пропуск по маркеру (ffmpeg не вызывается снова)
 run_capture 'create_frame="yes"'
-if log_has "-r 1/1"; then fail "frame повтор: пропущен по маркеру" "ffmpeg не вызван" "вызван снова"; else pass "frame повтор: пропущен по маркеру"; fi
+if log_has "fps=1/1"; then fail "frame повтор: пропущен по маркеру" "ffmpeg не вызван" "вызван снова"; else pass "frame повтор: пропущен по маркеру"; fi
+printf keep > "$DST/c/note.txt"
+rm -f "$DST/c/c_00001.png"
+run_capture 'create_frame="yes"'
+assert_file_exists "пустой комплект восстанавливается" "$DST/c/c_00001.png"
+assert_eq "чужие файлы на месте" keep "$(<"$DST/c/note.txt")"
+printf '2 1\n' > "$DST/c/.frames_complete"
+run_capture 'create_frame="yes"'
+assert_contains "потеря одного кадра обнаружена" "Неполный набор" "$OUT_TEXT"
 rm -f "$IN/c.mp4"; rm -rf "$DST/c"
 
 # провал ffmpeg — частичный каталог удаляется, маркера нет (повтор возможен)
@@ -617,10 +630,16 @@ split_run() {
 }
 
 touch "$IN/sp.mp4"; rm -f "$DST"/sp*.mp4 "$MF_DST"/.sp.ffconv
-# Осиротевшая part.1 без manifest — ровно тот случай, где старый код сдавался.
-: > "$DST/sp (part.1).mp4"
+split_run 'length_coding=":+:00-00-01"' 'MOCK_FFMPEG_DURATION=00:16:41.00' 'dry_run=yes'
+assert_contains "1001 часть отклонена заранее" "более 1000" "$OUT_TEXT"
+assert_not_contains "хвост нельзя потерять" "-c:v libx264" "$OUT_TEXT"
+split_run 'length_coding=":+:00-00-01"' 'MOCK_FFMPEG_DURATION=00:16:41.00' 'start_coding=":+:00-00-02"' 'dry_run=yes'
+assert_not_contains "одиночная вырезка не превышает лимит" "1000 частей" "$OUT_TEXT"
+# Неподтверждённая часть может принадлежать другому заданию.
+printf 'previous' > "$DST/sp (part.1).mp4"
 split_run
-if log_has "-c:v libx264"; then pass "осиротевшая (part.1): файл дообработан, а не пропущен"; else fail "осиротевшая (part.1): файл дообработан" "ffmpeg вызван" "пропущен как готовый"; fi
+assert_eq "чужая часть без manifest сохранена" previous "$(<"$DST/sp (part.1).mp4")"
+if log_has "-c:v libx264" || [ -e "$DST/sp (part.2).mp4" ]; then fail "проверка всех целей до старта" "нет кодирования" "началось"; else pass "проверка всех целей до старта"; fi
 
 # Успешный полный прогон → manifest complete со всеми частями.
 rm -f "$DST"/sp*.mp4 "$MF_DST"/.sp.ffconv
@@ -708,7 +727,7 @@ assert_contains     "PS1: temp — префикс (расширение сохр
 assert_contains     "PS1: ffmpeg пишет в out_tmp"               '$ffmpegArgs += @($out_tmp, "-y")'  "$PS1_SRC2"
 # Переименование живёт в Publish-EncodedResult — общей функции локального и
 # удалённого путей, поэтому имена параметров, а не $out_tmp/$out_file.
-assert_contains     "PS1: цель появляется переименованием"      'Move-Item -LiteralPath $Tmp -Destination $Destination -Force' "$PS1_SRC2"
+assert_contains     "PS1: цель появляется переименованием"      '[IO.File]::Move($part.Tmp, $part.Path)' "$PS1_SRC2"
 assert_not_contains "PS1: цель не передаётся ffmpeg напрямую"   '$ffmpegArgs += @($out_file, "-y")' "$PS1_SRC2"
 assert_contains     "CMD: temp — префикс (расширение сохранено)" 'set "out_tmp=%folder_destination%!file_path!.ffconv-partial-!random!' "$CMD_SRC2"
 assert_contains     "CMD: ffmpeg пишет в out_tmp"               '-abort_on empty_output "!out_tmp!" -n'         "$CMD_SRC2"
@@ -723,11 +742,11 @@ assert_contains     "CMD: state=complete дописывается последн
 assert_not_contains "CMD: (part.1) больше не признак готовности" 'if not exist "%folder_destination%!file_path!!file_name! (part.1).!current_format_out!" (' "$CMD_SRC2"
 
 # --- merge: -nostdin -y + temp + валидация (F23 был закрыт только в SH) ---
-assert_contains     "PS1: merge с -nostdin -y"                  '-nostdin -strict -2 -f concat -safe 0 -i $tmpFile -c copy -map 0 -y $mergeTmp' "$PS1_SRC2"
+assert_contains     "PS1: merge с -nostdin -y"                  '-nostdin -loglevel error -strict -2 -f concat -safe 0 -i $tmpFile -c copy -map 0 -y $mergeTmp' "$PS1_SRC2"
 assert_contains     "PS1: merge валидирует до подмены цели"     '& $ffmpeg -nostdin -v error -i $mergeTmp -f null -' "$PS1_SRC2"
 assert_contains     "PS1: merge подменяет цель переименованием" 'Move-Item -LiteralPath $mergeTmp -Destination $mergeTarget -Force' "$PS1_SRC2"
 assert_not_contains "PS1: merge не пишет прямо в цель"          '-c copy -map 0 "$folder_destination\$fname"' "$PS1_SRC2"
-assert_contains     "CMD: merge с -nostdin -y"                  '-nostdin -strict -2 -f concat -safe 0 -i "!full_path!" -c copy -map 0 -y "!_merge_tmp!"' "$CMD_SRC2"
+assert_contains     "CMD: merge с -nostdin -y"                  '-nostdin -loglevel error -strict -2 -f concat -safe 0 -i "!full_path!" -c copy -map 0 -y "!_merge_tmp!"' "$CMD_SRC2"
 assert_contains     "CMD: merge валидирует до подмены цели"     '-i "!_merge_tmp!" -f null -'       "$CMD_SRC2"
 assert_contains     "CMD: merge подменяет цель переименованием" 'move /y "!_merge_tmp!" "!_merge_target!"' "$CMD_SRC2"
 
@@ -887,7 +906,7 @@ assert_contains "PS1: проверка в Encode-File"         'ContainsKey((Get
 assert_contains "PS1: карта выходов — Ordinal-таблица" '$collision_outputs = New-CollisionMap' "$src_ps1_col"
 assert_contains "PS1: карта входов — Ordinal-таблица"  '$_cmap = New-CollisionMap' "$src_ps1_col"
 # Карта не должна строиться в режимах с другой формулой выхода.
-assert_contains "PS1: извлечение аудио участвует в карте коллизий"  '($create_frame -ne "yes" -or $extract_audio_copy -eq "yes")' "$src_ps1_col"
+assert_contains "PS1: извлечение аудио участвует в карте коллизий"  '$_fmt = Get-AudioCopyExtension $_f.FullName' "$src_ps1_col"
 
 assert_contains "CMD: карта коллизий строится"        '_col_file'                "$src_cmd_col"
 assert_contains "CMD: группа конфликта помечается"    'Конфликт выходов'         "$src_cmd_col"

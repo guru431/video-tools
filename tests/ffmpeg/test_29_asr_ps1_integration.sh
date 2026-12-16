@@ -107,6 +107,18 @@ reset_dirs() { rm -rf "$IN" "$OUT" "$WORK/ff.log" "$WORK/curl.log"; mkdir -p "$I
 posts() { POSTS=0; [ -f "$WORK/curl.log" ] && POSTS="$(grep -c 'speech/transcriptions' "$WORK/curl.log")"; }
 
 # ══════════════════════════════════════════════════════════════
+suite "ASR: неполная пара защищена до отправки"
+for ext in txt asr.json; do
+    reset_dirs; : > "$IN/a.mp4"
+    printf manual > "$OUT/a.$ext"
+    run_ps 200
+    posts
+    assert_eq "одиночный $ext не изменён" manual "$(<"$OUT/a.$ext")"
+    assert_eq "одиночный $ext: нет отправки" 0 "$POSTS"
+    assert_eq "одиночный $ext: явный отказ" 1 "$RUN_RC"
+    if [ "$ext" = asr.json ]; then assert_contains "подсказка восстановления" "--asr-restore" "$RUN_OUT"; fi
+done
+
 suite "ASR PS1: файл целиком — кириллица и пробел, зеркало подпапки"
 # ══════════════════════════════════════════════════════════════
 reset_dirs; mkdir -p "$IN/sub"; : > "$IN/sub/Встреча 1.mp4"

@@ -809,8 +809,8 @@ assert_empty "PS1: каждый exit 1 воркера — после Pause-Promp
 assert_contains "SH: валидатор check_hms"            "check_hms()"                "$ffsh"
 assert_contains "PS1: валидатор ConvertTo-Seconds"   "function ConvertTo-Seconds" "$ffps1"
 assert_contains "CMD: валидатор :check_hms"          ":check_hms"                 "$ffcmd"
-assert_contains "GUI валидирует поле начала"         'textStartTime.Text       -notmatch' "$gui"
-assert_contains "GUI валидирует поле длительности"   'textDuration.Text        -notmatch' "$gui"
+assert_contains "GUI валидирует поле начала"         '$clipStart -notmatch' "$gui"
+assert_contains "GUI валидирует поле длительности"   '$clipLength -notmatch' "$gui"
 
 # parallel_files есть только в SH — PS1/CMD обязаны сказать это вслух, а не молчать.
 assert_contains "PS1: предупреждение про parallel_files" "parallel_files=\$parallel_files_value игнорируется" "$ffps1"

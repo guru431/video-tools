@@ -427,7 +427,74 @@ doctor_which() {
     return 1
 }
 
+show_storage() {
+    local dir probe free label
+    for label in TEMP Назначение; do
+        if [ "$label" = TEMP ]; then
+            dir="${TMPDIR:-/tmp}"
+            case "$OSTYPE" in msys*|cygwin*) dir=$(cygpath -am "${TEMP:-$dir}") ;; esac
+        else dir="$BASE_DIR"; fi
+        probe="$dir"
+        while [ ! -d "$probe" ] && [[ "$probe" == */* ]]; do probe=${probe%/*}; done
+        free=$(df -Pk "${probe:-/}" 2>/dev/null | awk 'END {if (NF>=4) print int($4/1024)}')
+        echo "  $label: $dir — свободно ${free:-?} МиБ"
+        if [ -n "$free" ] && [ "$free" -lt 256 ]; then log_warn "Мало места ($label). Проверьте папки распаковки yt-dlp и сохранения."; fi
+    done
+}
+
+# before_dl работает и при --skip-download. Сведения о языке уже отобраны --sub-langs.
+check_subtitles() {
+    local path
+    while IFS= read -r path || [ -n "$path" ]; do
+        path=${path%$'\r'}
+        [ -n "$path" ] && [ -f "$path" ] && [ -s "$path" ] || continue
+        log_ok "Субтитры: $path"
+        return 0
+    done < "$1"
+    log_error "Нет субтитров для выбранного языка: $SUB_LANG"
+    return 1
+}
+
+# Для аудио архивирует только подтверждённые результаты, в том числе в неполном плейлисте.
+finish_audio() {
+    local report="$1" archive="$2" extractor id path good=0 bad=0 entry
+    while IFS=$'\t' read -r extractor id path; do
+        path=${path%$'\r'}
+        if [ ! -s "$path" ]; then bad=1; continue; fi
+        case "$AUDIO_FORMAT:${path##*.}" in
+            best:mp3|best:m4a|best:opus|best:ogg|best:flac|best:wav|best:aac|best:vorbis|best:weba|"$AUDIO_FORMAT:$AUDIO_FORMAT") ;;
+            *) bad=1; continue ;;
+        esac
+        good=1
+        log_ok "Аудио: $path"
+        [ -n "$archive" ] || continue
+        lower_ascii "$extractor"; entry="$LOWER_ASCII $id"
+        if ! grep -Fxq -- "$entry" "$archive" 2>/dev/null; then
+            mkdir -p -- "${archive%/*}" && printf '%s\n' "$entry" >> "$archive" || return 1
+        fi
+    done < "$report"
+    if [ "$bad" = 1 ] || { [ "$good" = 0 ] && [ ! -s "$archive" ]; }; then
+        log_error "Не получен запрошенный аудиофайл."
+        return 1
+    fi
+}
+
+prepare_audio() {
+    audio_report=$(mktemp) || return 1
+    _register_tmp_path "$audio_report"
+    cmd+=(--print-to-file $'after_move:%(extractor_key)s\t%(id)s\t%(filepath)s' "$audio_report")
+    [ -n "$1" ] || return 0
+    audio_stage=$(mktemp) || { rm -f -- "$audio_report"; return 1; }
+    _register_tmp_path "$audio_stage"
+    if [ -f "$1" ] && ! cp -- "$1" "$audio_stage"; then
+        rm -f -- "$audio_stage" "$audio_report"
+        return 1
+    fi
+    cmd+=(--download-archive "$audio_stage")
+}
+
 run_doctor() {
+    show_storage
     log_header "Проверка окружения"
     echo "Каталог скрипта: $SCRIPT_DIR"
     echo "Конфиг:          $CONFIG_FILE$([ -f "$CONFIG_FILE" ] || printf ' (нет — используются умолчания)')"
@@ -908,7 +975,7 @@ download_url() {
     local force_kf="${10:-false}"
 
     # continue_on_error: true → -i (пропускать ошибки), false → --abort-on-error.
-    local _err_flag="-i"; [ "${CONTINUE_ON_ERROR:-true}" = "false" ] && _err_flag="--abort-on-error"
+    local _err_flag="--no-abort-on-error"; [ "${CONTINUE_ON_ERROR:-true}" = "false" ] && _err_flag="--abort-on-error"
     build_net_args
     local -a cmd=("$YTDLP" -c "$_err_flag" -w --windows-filenames --compat-options filename-sanitization
                   "${NET_ARGS_ARR[@]}")
@@ -921,7 +988,12 @@ download_url() {
     # каждого готового файла (after_move — уже после всех post-processor'ов и move).
     # --print-to-file пишет в наш per-process файл, не смешиваясь с прогрессом в stdout.
     # Без этого перевод искал «самый свежий файл в дереве» и мог утащить чужую загрузку.
-    [ -n "${DL_MANIFEST:-}" ] && cmd+=(--print-to-file "after_move:filepath" "$DL_MANIFEST")
+    local audio_report="" audio_stage=""
+    if [ "$subs_only" = true ]; then
+        cmd+=(--print-to-file 'before_dl:%(requested_subtitles.:.filepath)#l' "$DL_MANIFEST")
+    elif [ -n "${DL_MANIFEST:-}" ]; then
+        cmd+=(--print-to-file "after_move:filepath" "$DL_MANIFEST")
+    fi
 
     # Прокси через переменную окружения — пароль не виден в ps aux
     local -a env_prefix=()
@@ -935,11 +1007,15 @@ download_url() {
     # Архив скачанного. НЕ для режима «только субтитры»: архив хранит ID видео, а не
     # факт наличия субтитров; иначе субтитры после обычной загрузки молча пропускаются
     # (F3, паритет с CMD, который уже исключает архив для субтитров).
-    [ -n "$archive_path" ] && [ "$subs_only" != "true" ] && cmd+=(--download-archive "$archive_path")
+    if [ "$subs_only" != true ]; then
+        if [ "$quality" = audio ] && [ "$DRY_RUN" != true ]; then
+            prepare_audio "$archive_path" || { COUNT_FAIL=$((COUNT_FAIL+1)); return 1; }
+        elif [ -n "$archive_path" ]; then cmd+=(--download-archive "$archive_path"); fi
+    fi
 
     # Шаблон вывода
     if [[ $output_template == *'%(file_identity)'* ]]; then
-        cmd+=(--parse-metadata 'id:%(file_identity)s' --replace-in-metadata file_identity '_' '__' --replace-in-metadata file_identity '([A-Z])' '_\1')
+        cmd+=(--parse-metadata 'id:%(file_identity)s' --replace-in-metadata file_identity '_' '__' --replace-in-metadata file_identity '([A-Z])' '_\1' --replace-in-metadata file_identity '^' 'v')
     fi
     cmd+=(-o "$output_template")
 
@@ -984,7 +1060,12 @@ download_url() {
         esac
 
         # Субтитры вместе с видео (sidecar/embed; opt-in, по умолчанию off)
-        case "$SUBS_WITH_VIDEO" in
+        local sub_mode="$SUBS_WITH_VIDEO"
+        if [ "$sub_mode" != off ] && { [ "$trim_start_on" = true ] || [ "$trim_end_on" = true ]; }; then
+            log_warn "Субтитры относятся к полной записи. Сохраняю их отдельно без встраивания в фрагмент."
+            sub_mode=sidecar
+        fi
+        case "$sub_mode" in
             sidecar) cmd+=(--write-subs --write-auto-subs --sub-langs "$SUB_LANG") ;;
             embed)   cmd+=(--write-subs --write-auto-subs --sub-langs "$SUB_LANG" --embed-subs) ;;
         esac
@@ -1018,6 +1099,11 @@ download_url() {
 
     local dl_rc=0
     "${env_prefix[@]+"${env_prefix[@]}"}" "${cmd[@]}" || dl_rc=$?
+    if [ -n "$audio_report" ]; then
+        finish_audio "$audio_report" "$archive_path" || dl_rc=1
+        rm -f -- "$audio_report" "$audio_stage"
+    fi
+    if [ "$subs_only" = true ] && ! check_subtitles "$DL_MANIFEST"; then dl_rc=1; fi
     # Код 101 — штатная остановка (DownloadCancelled), как и в download_batch:
     # --max-downloads, --break-on-existing, --break-on-reject может задать внешний
     # конфиг yt-dlp пользователя. Дальше — та же логика ok/skip по манифесту, что и при 0.
@@ -1033,11 +1119,14 @@ download_url() {
             COUNT_SKIP=$((COUNT_SKIP + 1))
             return 2
         fi
+        if [ "${BYPASS_ARCHIVE:-false}" = true ]; then
+            while IFS= read -r path; do log_ok "Файл: $path"; done < "$DL_MANIFEST"
+        fi
         log_ok "Загрузка завершена: $url"
         COUNT_OK=$((COUNT_OK + 1))
         return 0
     else
-        log_error "Ошибка загрузки (код $dl_rc): $url"
+        log_error "Ошибка загрузки (код $dl_rc): $url. При ошибке распаковки проверьте TEMP=${TEMP:-${TMPDIR:-/tmp}} и ${BASE_DIR:-$output_template}"
         COUNT_FAIL=$((COUNT_FAIL + 1))
         return 1
     fi
@@ -1334,8 +1423,9 @@ download_batch() {
     # подтверждение) молча съедал следующие строки — каналы пропадали из прогона,
     # а введённое попадало в разбор строк. Ребёнку fd 3 закрываем (3<&-), stdin
     # остаётся пользовательским: на настоящий запрос можно ответить.
-    local raw_line
+    local raw_line line_no=0
     while IFS= read -r raw_line <&3 || [ -n "$raw_line" ]; do
+        line_no=$((line_no+1))
         raw_line="${raw_line%$'\r'}"
         raw_line="${raw_line#"${raw_line%%[![:space:]]*}"}"
         raw_line="${raw_line%"${raw_line##*[![:space:]]}"}"
@@ -1357,6 +1447,12 @@ download_batch() {
         # '@' добавляем сами ниже — ведущий в значении дал бы '@@handle'.
         handle="${handle#@}"
         [ -z "$mode" ] && mode="videos"
+        if [ -n "${BATCH_CATEGORY:-}" ] && [ "$category" != "$BATCH_CATEGORY" ]; then continue; fi
+        case "$mode" in
+            videos|playlists) ;;
+            *) log_error "channels.txt, строка $line_no: режим '$mode', ожидается videos или playlists"
+               COUNT_FAIL=$((COUNT_FAIL+1)); continue ;;
+        esac
 
         total=$((total + 1))
         log_header "[$total] ${category}/${handle} (${mode})"
@@ -1371,7 +1467,7 @@ download_batch() {
             template="${BASE_DIR}/${category}/$(limit_output_template "${BASE_DIR}/${category}" "$OUTPUT_TEMPLATE")"
         fi
 
-        local _err_flag="-i"; [ "${CONTINUE_ON_ERROR:-true}" = "false" ] && _err_flag="--abort-on-error"
+        local _err_flag="--no-abort-on-error"; [ "${CONTINUE_ON_ERROR:-true}" = "false" ] && _err_flag="--abort-on-error"
         build_net_args
         local -a cmd=("$YTDLP" -c "$_err_flag" -w --windows-filenames --compat-options filename-sanitization
                   "${NET_ARGS_ARR[@]}")
@@ -1386,9 +1482,15 @@ download_batch() {
         [ "${#COOKIE_ARGS_ARR[@]}" -gt 0 ] && cmd+=("${COOKIE_ARGS_ARR[@]}")
         # F3: архив не для «только субтитры» (хранит ID видео, а не наличие субтитров).
         if [[ $template == *'%(file_identity)'* ]]; then
-            cmd+=(--parse-metadata 'id:%(file_identity)s' --replace-in-metadata file_identity '_' '__' --replace-in-metadata file_identity '([A-Z])' '_\1')
+            cmd+=(--parse-metadata 'id:%(file_identity)s' --replace-in-metadata file_identity '_' '__' --replace-in-metadata file_identity '([A-Z])' '_\1' --replace-in-metadata file_identity '^' 'v')
         fi
-        [ "$USE_ARCHIVE" = "true" ] && [ "$subs_only" != "true" ] && cmd+=(--download-archive "$ARCHIVE_FILE")
+        local audio_report="" audio_stage="" audio_archive=""
+        if [ "$subs_only" != true ]; then
+            if [ "$QUALITY" = audio ] && [ "$DRY_RUN" != true ]; then
+                if [ "$USE_ARCHIVE" = true ]; then audio_archive="$ARCHIVE_FILE"; fi
+                prepare_audio "$audio_archive" || { COUNT_FAIL=$((COUNT_FAIL+1)); continue; }
+            elif [ "$USE_ARCHIVE" = true ]; then cmd+=(--download-archive "$ARCHIVE_FILE"); fi
+        fi
         cmd+=(-o "$template")
 
         # Паритет с download_url: batch-ветка тоже получает манифест. Без него
@@ -1398,7 +1500,11 @@ download_batch() {
         # не было. Перевод в batch отключён guardrail'ом, поэтому единственный
         # потребитель здесь — учёт пропусков.
         local ch_manifest=""
-        if [ "$USE_ARCHIVE" = "true" ] && [ "$subs_only" != "true" ]; then
+        if [ "$subs_only" = true ]; then
+            ch_manifest=$(mktemp) || return 1
+            _register_tmp_path "$ch_manifest"
+            cmd+=(--print-to-file 'before_dl:%(requested_subtitles.:.filepath)#l' "$ch_manifest")
+        elif [ "$USE_ARCHIVE" = true ]; then
             ch_manifest=$(mktemp 2>/dev/null) || ch_manifest="/tmp/ytdlp_batch_manifest_$$"
             _register_tmp_path "$ch_manifest"
             : > "$ch_manifest"
@@ -1484,6 +1590,11 @@ download_batch() {
 
         local ch_rc=0
         "${env_prefix[@]+"${env_prefix[@]}"}" "${cmd[@]}" 3<&- || ch_rc=$?
+        if [ -n "$audio_report" ]; then
+            finish_audio "$audio_report" "$audio_archive" || ch_rc=1
+            rm -f -- "$audio_report" "$audio_stage"
+        fi
+        if [ "$subs_only" = true ] && ! check_subtitles "$ch_manifest"; then ch_rc=1; fi
         # Код 101 — штатный конец обхода, а не ошибка: так yt-dlp завершается на
         # любом DownloadCancelled (_real_main: `except DownloadCancelled: return 101`),
         # в том числе когда --break-on-reject дошёл до первого ролика старше
@@ -1508,6 +1619,7 @@ download_batch() {
         fi
         [ -n "$ch_manifest" ] && rm -f "$ch_manifest"
     done 3< "$CHANNELS_FILE"
+    echo "Выбрано каналов: $total"
 }
 
 # ── Итоговая сводка ───────────────────────────────────────────────────────
@@ -1536,7 +1648,9 @@ show_help() {
 
 РЕЖИМЫ:
   URL                          Скачать одно видео или плейлист
-  --batch                      Скачать все каналы из channels.txt
+  --batch                      Скачать каналы из channels.txt
+  --category ИМЯ               Только указанная категория в --batch
+  --redownload                 Для одного ролика пропустить проверку архива один раз
   --subs                       Только субтитры (работает с URL и --batch)
 
 КАЧЕСТВО:
@@ -1770,6 +1884,11 @@ parse_args() {
                 require_value "$1" "$#" "${2:-}"
                 CONFIG_FILE="$2"; shift 2
                 ;;
+            --category)
+                require_value "$1" "$#" "${2:-}"
+                BATCH_CATEGORY="$2"; shift 2 ;;
+            --redownload)
+                BYPASS_ARCHIVE=true; shift ;;
             --batch)
                 BATCH_MODE=true; shift
                 ;;
@@ -1969,12 +2088,23 @@ main() {
     for ((_i = 0; _i < ${#_args[@]}; _i++)); do
         if [ "${_args[$_i]}" = "--config" ] && [ $((_i + 1)) -lt ${#_args[@]} ]; then
             CONFIG_FILE="${_args[$((_i + 1))]}"
-            break
+            if [ ! -f "$CONFIG_FILE" ] || [ ! -r "$CONFIG_FILE" ]; then
+                log_error "--config: не удалось прочитать файл $CONFIG_FILE"
+                return 1
+            fi
         fi
     done
 
     load_config
     parse_args "$@"
+    if [ "$BATCH_MODE" = true ] && [ -n "$URL" ]; then log_error "Укажите только URL или только --batch."; return 1; fi
+    if [ -n "${BATCH_CATEGORY:-}" ] && [ "$BATCH_MODE" != true ]; then log_error "--category требует --batch"; return 1; fi
+    if [ "${BYPASS_ARCHIVE:-false}" = true ]; then
+        if [ "$BATCH_MODE" = true ] || [ "$SUBS_ONLY" = true ] || playlist_download "$URL"; then
+            log_error "--redownload применим к одному ролику."; return 1
+        fi
+        USE_ARCHIVE=false
+    fi
 
     if [ "$BATCH_MODE" = "true" ]; then
         local opt
@@ -1993,7 +2123,25 @@ main() {
         return $?
     fi
 
+    if [ "$DRY_RUN" != true ]; then show_storage; fi
     check_base_deps
+    case "$OSTYPE" in
+        msys*|cygwin*)
+            case "$YTDLP" in *.exe|yt-dlp) BASE_DIR=$(cygpath -am "$BASE_DIR"); ARCHIVE_FILE=$(cygpath -am "$ARCHIVE_FILE") ;; esac ;;
+    esac
+    local variant="" lo=0 hi=inf
+    if [ "$QUALITY" = audio ]; then variant="-audio-$AUDIO_FORMAT"; fi
+    if [ "$BATCH_MODE" != true ] && { [ "$TRIM_START_ON" = true ] || [ "$TRIM_END_ON" = true ]; }; then
+        [ "$TRIM_START_ON" != true ] || lo="$TRIM_START_VAL"
+        [ "$TRIM_END_ON" != true ] || hi="$TRIM_END_VAL"
+        variant="$variant-${lo//:/_}-${hi//:/_}"
+        if [ "$SUBS_ONLY" = true ]; then log_warn "Субтитры относятся к полной записи, без обрезки."; fi
+    fi
+    if [ -n "$variant" ]; then
+        ARCHIVE_FILE="$ARCHIVE_FILE$variant"
+        OUTPUT_TEMPLATE="${OUTPUT_TEMPLATE%.*}$variant.${OUTPUT_TEMPLATE##*.}"
+        PLAYLIST_TEMPLATE="${PLAYLIST_TEMPLATE%.*}$variant.${PLAYLIST_TEMPLATE##*.}"
+    fi
 
     # F1/F2: перевод несовместим с рядом режимов — отключаем ДО загрузки с ЯВНЫМ
     # сообщением, а не выполняем молча/неверно. vot переводит по URL, поэтому:
@@ -2050,7 +2198,7 @@ main() {
         # manifest при включённом архиве = видео уже скачано). Per-process файл, поэтому
         # параллельный запуск не может подсунуть сюда свой результат.
         local dl_manifest=""
-        if [ "$SUBS_ONLY" != "true" ] && { [ "$TRANSLATE_ENABLED" = "true" ] || [ "$USE_ARCHIVE" = "true" ]; }; then
+        if [ "$SUBS_ONLY" = true ] || [ "$TRANSLATE_ENABLED" = true ] || [ "$USE_ARCHIVE" = true ] || [ "${BYPASS_ARCHIVE:-false}" = true ]; then
             dl_manifest=$(mktemp 2>/dev/null) || dl_manifest="/tmp/ytdlp_manifest_$$"
             _register_tmp_path "$dl_manifest"
             : > "$dl_manifest"

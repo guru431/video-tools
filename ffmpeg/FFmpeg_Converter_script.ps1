@@ -46,6 +46,10 @@ function Normalize-FolderPath {
 }
 $folder_sources     = Normalize-FolderPath $folder_sources
 $folder_destination = Normalize-FolderPath $folder_destination
+if ($env:FFCONV_REMOTE_SELFTEST -eq '1') {
+	$folder_sources = $folder_destination = [IO.Path]::GetTempPath()
+	$enable_log = 'no'
+}
 
 # --- E1. Проверка окружения ---
 $_isGui = [bool]$env:FFMPEG_GUI_PROGRESS_FILE -or [bool]$guiProgressFile
@@ -69,6 +73,12 @@ if (-not $guiProgressFile) { $guiProgressFile = $env:FFMPEG_GUI_PROGRESS_FILE }
 if (-not $guiCancelFile)   { $guiCancelFile   = $env:FFMPEG_GUI_CANCEL_FILE }
 
 # --- Запись GUI-прогресса ---
+$script:guiResults = [Collections.Generic.List[string]]::new()
+$script:guiPlans = [Collections.Generic.List[string]]::new()
+function Add-GUIResult([string]$Path) {
+	if ($guiProgressFile -and $dry_run -ne 'yes') { $script:guiResults.Add($Path) }
+}
+
 function Write-GUIProgress {
 	# F17. state/exitCode/message — контракт с GUI. Раньше воркер писал финальное
 	# «Готово» независимо от countFail, а `exit 1` не создаёт ErrorRecord, поэтому GUI
@@ -81,8 +91,16 @@ function Write-GUIProgress {
 	      [ValidateSet("running","success","failed","cancelled","empty")][string]$State = "running",
 	      [int]$ExitCode = -1, [string]$Message = "", [string]$Phase = "")
 	if (-not $guiProgressFile) { return }
-	if ($Command) { $script:_lastCommand = $Command }
-	$totalPct = if ($script:totalFiles -gt 0) { [int](($script:fileNum - 1 + $FilePercent / 100) * 100 / $script:totalFiles) } else { 0 }
+	if ($Command) {
+		$script:_lastCommand = $Command
+		if ($dry_run -eq 'yes') { $script:guiPlans.Add($Command) }
+	}
+	if ($State -eq 'success' -and $script:guiPlans.Count) { $script:_lastCommand = $script:guiPlans -join ' | ' }
+	if ($State -eq 'success') { $script:fileNum = $script:totalFiles }
+	if ($script:partCount -gt 1 -and $State -eq 'running') {
+		$FilePercent = [Math]::Floor((100 * $script:partIndex + $FilePercent) / $script:partCount)
+	}
+	$totalPct = if ($script:totalFiles -gt 0) { [Math]::Floor(($script:fileNum - 1 + $FilePercent / 100) * 100 / $script:totalFiles) } else { 0 }
 	$totalPct = [Math]::Max(0, [Math]::Min(100, $totalPct))
 	if ($State -eq "running") {
 		$script:lastGuiFilePercent = $FilePercent
@@ -106,6 +124,7 @@ function Write-GUIProgress {
 		skip         = $script:countSkip
 		localFallback = [int]$script:countLocalFallback
 		command      = if ($script:_lastCommand) { $script:_lastCommand } else { "" }
+		results      = @(if ($State -ne 'running') { $script:guiResults.ToArray() })
 		pid          = 0
 	}
 	# Пишем в соседний temp и подменяем целиком: GUI читает этот файл таймером каждые
@@ -208,6 +227,7 @@ if ($asr_enabled -eq 'yes' -and $env:FFCONV_REMOTE_SELFTEST -eq '1') {
 # останавливать режим из-за настроек, которые он не применяет. Паритет с .sh.
 if ($asr_enabled -eq 'yes') {
 	$start_coding = ':-:'; $length_coding = ':-:'; $playback_speed = ':-:1.0'; $output_container = ':-:mp4'
+	$contact_sheet = '0'; $create_frame = 'no'
 }
 
 # --- Парсинг настроек (формат :+:value или :-:value) ---
@@ -434,9 +454,9 @@ function Get-VideoFilterChain {
 			$parts += "scale=trunc(min(${res_w}\,${res_h}*dar)/2)*2:trunc(min(${res_h}\,${res_w}/dar)/2)*2,setsar=1,pad=${res_w}:${res_h}:(ow-iw)/2:(oh-ih)/2"
 		} else {
 			switch ($scale_backend) {
-				"nvidia" { $parts += "scale_cuda=${res_w}:${res_h}" }
-				"intel"  { $parts += "scale_qsv=${res_w}:${res_h}" }
-				default  { $parts += "scale=${res_w}:${res_h}" }
+				"nvidia" { $parts += "scale_cuda=${res_w}:${res_h},setsar=1" }
+				"intel"  { $parts += "scale_qsv=${res_w}:${res_h},setsar=1" }
+				default  { $parts += "scale=${res_w}:${res_h},setsar=1" }
 			}
 		}
 	}
@@ -448,7 +468,7 @@ function Get-VideoFilterChain {
 
 	# Hwdownload если нужен
 	if ($UseHwAccel -and $parts.Count -gt 0) {
-		$needs_download = $parts | Where-Object { $_ -notmatch '^(scale_cuda|scale_qsv|setpts)' }
+		$needs_download = $parts | Where-Object { $_ -notmatch '^(scale_cuda|scale_qsv|setsar|setpts)' }
 		if ($needs_download) {
 			$parts = @("hwdownload", "format=nv12") + $parts
 		}
@@ -504,6 +524,13 @@ if ($contact_sheet -and $contact_sheet -cnotmatch '^(0|[2-9]|[12][0-9]|3[0-6])\z
 	exit 1
 }
 if ([int]$contact_sheet -gt 0) { $create_frame = "yes" }
+if (!$frame_interval) { $frame_interval = '1' }
+if ($create_frame -eq 'yes' -and !$([int]$contact_sheet) -and $frame_interval -notmatch '^[1-9][0-9]{0,4}$') {
+	Write-GUIProgress -State failed -ExitCode 1 -Message 'frame_interval: укажите 1–99999 секунд'
+	Write-Host '[ОШИБКА] frame_interval: укажите 1–99999 секунд'
+	Pause-Prompt "Нажмите [Enter], чтобы выйти..."
+	exit 1
+}
 
 $vf_parts = @()
 if ($audio_only -eq "yes") {
@@ -688,8 +715,9 @@ $_in_exts = @($format_files_in -split "," | ForEach-Object { "." + $_.Trim().Tri
 # -Force обязателен: без него Get-ChildItem пропускает скрытые и системные файлы и
 # каталоги, а `find` в .sh и `for /r` в .cmd их обходят. Один и тот же каталог давал
 # разный набор входов на разных платформах — молча, без единой строки в сводке.
-$format_files_in_list = Get-ChildItem -LiteralPath $folder_sources -Recurse -File -Force |
+$format_files_in_list = if ($env:FFCONV_REMOTE_SELFTEST -ne '1') { Get-ChildItem -LiteralPath $folder_sources -Recurse -File -Force |
 	Where-Object { $_in_exts -contains $_.Extension -and -not $_.Name.StartsWith('.ffconv-partial-') }
+}
 
 # F-collision. Если каталог назначения лежит СТРОГО ВНУТРИ источника, рекурсивный обход
 # подхватывает уже сконвертированные выходы и гонит их по кругу (или перекодирует поверх).
@@ -722,7 +750,7 @@ function Test-ExtractionInput {
 	param([string]$Path)
 	if ($null -eq $script:extractionInputKeys) {
 		$script:extractionInputKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-		foreach ($source in $format_files_in_list) {
+		foreach ($source in $allBatchInputs) {
 			[void]$script:extractionInputKeys.Add((Get-CollisionKey (Get-CanonPath $source.FullName)))
 		}
 	}
@@ -734,7 +762,7 @@ function Test-ExtractionInput {
 	if ($LASTEXITCODE -ne 0 -or $id -notmatch '0x[0-9a-f]+$') { return $false }
 	if ($null -eq $script:extractionInputIds) {
 		$script:extractionInputIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-		foreach ($source in $format_files_in_list) {
+		foreach ($source in $allBatchInputs) {
 			$sourceId = (& fsutil.exe file queryfileid $source.FullName 2>$null | Out-String).Trim()
 			if ($LASTEXITCODE -eq 0 -and $sourceId -match '0x[0-9a-f]+$') {
 				[void]$script:extractionInputIds.Add($sourceId)
@@ -760,6 +788,10 @@ if ($dest_inside_source) {
 }
 
 # --- J2. Счётчики ---
+$allBatchInputs = @($format_files_in_list)
+if ($selectedInputs) {
+	$format_files_in_list = @($format_files_in_list | Where-Object { $selectedInputs -contains $_.FullName })
+}
 $script:totalFiles  = ($format_files_in_list | Measure-Object).Count
 $script:fileNum     = 0
 $script:countOk     = 0
@@ -892,6 +924,41 @@ function Test-RemoteFallbackAllowed {
 # читаемость проверяются у СКАЧАННОГО файла. Локальный ffmpeg с rc=0 нулевого
 # файла не оставляет, а оборванная загрузка — запросто; включать же проверку и
 # локально значило бы декодировать каждый выход вторым проходом целиком.
+function Test-ConversionCancelled {
+	return ($guiCancelFile -and [IO.File]::Exists($guiCancelFile))
+}
+
+# До записи manifest любую замену можно отменить, включая сбой следующей части.
+function Complete-Parts {
+	$committed = $false
+	try {
+		foreach ($part in $script:pendingParts) {
+			if (Test-ConversionCancelled) { return $false }
+			if ([IO.File]::Exists($part.Path)) {
+				if (!$replaceable.ContainsKey((Get-CollisionKey (Get-CanonPath $part.Path)))) { throw "Цель занята: $($part.Path)" }
+				[IO.File]::Replace($part.Tmp, $part.Path, $part.Backup)
+			} else {
+				[IO.File]::Move($part.Tmp, $part.Path)
+			}
+			$part.Published = $true
+		}
+		if (Test-ConversionCancelled) { return $false }
+		$committed = Write-Manifest $manifest $full_path $file_sig $plannedOutputs
+	} catch {
+		Log-Msg FAIL "Не удалось опубликовать результат (rename): $_"
+	} finally {
+		foreach ($part in $script:pendingParts) {
+			try {
+				if ($committed) { [IO.File]::Delete($part.Backup) }
+				elseif ([IO.File]::Exists($part.Backup)) {
+					[IO.File]::Replace($part.Backup, $part.Path, $part.Tmp)
+				} elseif ($part.Published) { [IO.File]::Delete($part.Path) }
+			} catch { Log-Msg WARN "Проверьте резервную копию $($part.Backup): $_" }
+		}
+	}
+	return $committed
+}
+
 function Publish-EncodedResult {
 	param($File, [string]$Tmp, [string]$Destination, $StartTime, [bool]$Verify = $false)
 	$elapsed = (Get-Date) - $StartTime
@@ -927,34 +994,12 @@ function Publish-EncodedResult {
 			return $false
 		}
 	}
-
-	# F-rename. Публикацию подтверждаем: Move-Item -ErrorAction Stop И наличие
-	# файла-цели. Без -ErrorAction Stop сбой rename нетерминирующий — результат
-	# засчитался бы как OK, а manifest записался бы поверх отсутствующего файла.
-	try {
-		Move-Item -LiteralPath $Tmp -Destination $Destination -Force -ErrorAction Stop
-	} catch {
-		Log-Msg "FAIL" "$($File.Name): не удалось опубликовать результат (rename): $_"
-		if (Test-Path -LiteralPath $Tmp) { Remove-Item -LiteralPath $Tmp -Force -ErrorAction SilentlyContinue }
-		$script:anyFail = $true; $script:countFail++
-		Write-GUIProgress -FilePercent 0 -CurrentFile $File.Name
-		return $false
-	}
-	if (-not (Test-Path -LiteralPath $Destination -PathType Leaf)) {
-		Log-Msg "FAIL" "$($File.Name): результат не появился по целевому пути"
+	if (![IO.File]::Exists($Tmp)) {
+		Log-Msg FAIL "Нет временного результата: $Tmp"
 		$script:anyFail = $true; $script:countFail++
 		return $false
 	}
-
-	Log-Msg "OK" "$($File.Name) -> $(Split-Path $Destination -Leaf) ($elapsedStr)"
-	$script:countOk++
-	$script:produced += $Destination
-	# F29. Вход — только с первой удавшейся части.
-	try {
-		if (-not $script:inReported) { $script:totalInBytes += $File.Length; $script:inReported = $true }
-		$script:totalOutBytes += (Get-Item -LiteralPath $Destination).Length
-	} catch {}
-	Write-GUIProgress -FilePercent 100 -CurrentFile $File.Name
+	$script:pendingParts.Add([pscustomobject]@{ Tmp=$Tmp; Path=$Destination; Time=$elapsedStr; Backup="$Tmp.bak"; Published=$false })
 	return $true
 }
 
@@ -994,7 +1039,10 @@ function Write-Manifest {
 	try {
 		if ([IO.Directory]::Exists($ManifestPath)) { throw "По пути manifest находится каталог: $ManifestPath" }
 		[System.IO.File]::WriteAllLines($tmp, $lines)
-		Move-Item -LiteralPath $tmp -Destination $ManifestPath -Force -ErrorAction Stop
+		if ([IO.File]::Exists($ManifestPath)) {
+			[IO.File]::Replace($tmp, $ManifestPath, "$tmp.bak")
+			Remove-Item -LiteralPath "$tmp.bak" -Force -ErrorAction SilentlyContinue
+		} else { [IO.File]::Move($tmp, $ManifestPath) }
 		return $true
 	} catch {
 		Log-Msg "FAIL" "Не удалось записать manifest: $ManifestPath; выходы прошлого прогона сохранены: $_"
@@ -1077,7 +1125,7 @@ function Remove-ManifestOutputs {
 		if (!(Test-Path -LiteralPath $oldPath -PathType Leaf)) { continue }
 		$key = Get-CollisionKey $oldPath
 		if ([System.IO.Path]::GetDirectoryName($key) -cne $outDirKey) { continue }
-		if ($key -ceq $inKey) { continue }
+		if ($key -ceq $inKey -or $inputPaths.ContainsKey($key)) { continue }
 		if ([System.IO.Path]::GetExtension($key) -cne $extKey) { continue }
 		if ($newKeys.ContainsKey($key)) { continue }
 		if ($dry_run -eq "yes") {
@@ -1130,8 +1178,10 @@ function Get-AudioCopyExtension([string]$AudioPath) {
 }
 
 $collision_outputs = New-CollisionMap
+$inputPaths = New-CollisionMap
+foreach ($src in $allBatchInputs) { $inputPaths[(Get-CollisionKey (Get-CanonPath $src.FullName))] = $src.FullName }
 # У распознавания своя проверка коллизий (Invoke-AsrFile): выход — .txt.
-if ($merge_files -ne "yes" -and ($create_frame -ne "yes" -or $extract_audio_copy -eq "yes") -and $asr_enabled -ne 'yes') {
+if ($merge_files -ne "yes" -and $asr_enabled -ne 'yes') {
 	$_cmap = New-CollisionMap
 	foreach ($_f in $format_files_in_list) {
 		# Формула обязана совпадать с Encode-File, иначе карта врёт.
@@ -1144,6 +1194,10 @@ if ($merge_files -ne "yes" -and ($create_frame -ne "yes" -or $extract_audio_copy
 			$_prefix = ""
 		}
 		$_out = Get-CollisionKey (Get-CanonPath "$folder_destination$_dir$_name$_prefix.$_fmt")
+		if ($create_frame -eq "yes" -and $extract_audio_copy -ne 'yes') {
+			if ([int]$contact_sheet -gt 0) { $_name += '_sheet.png' }
+			$_out = Get-CollisionKey (Get-CanonPath "$folder_destination$_dir$_name")
+		}
 		if (-not $_cmap.ContainsKey($_out)) { $_cmap[$_out] = @() }
 		$_cmap[$_out] += $_f.FullName
 	}
@@ -1225,20 +1279,21 @@ function Encode-File {
 		}
 		# D7. Dry-run: спецрежим тоже только печатает команду, не создаёт файл.
 		if ($dry_run -eq "yes") {
-			$_cmdStr = "$ffmpeg -hide_banner -strict -2 -i `"$full_path`" -map 0:a:0 -vn -c:a copy `"$outAudio`" -y"
+			$_cmdStr = "$ffmpeg -hide_banner -xerror -strict -2 -i `"$full_path`" -map 0:a:0 -vn -c:a copy `"$outAudio`" -y"
 			Write-Host "[DRY-RUN] $_cmdStr"
 			Write-GUIProgress -FilePercent 100 -CurrentFile $file.Name -Command $_cmdStr
 			return
 		}
 		Log-Msg "INFO" "Извлечение аудио: $($file.Name)"
-		$_cmdStr = "$ffmpeg -hide_banner -strict -2 -i `"$full_path`" -map 0:a:0 -vn -c:a copy `"$outAudio`" -y"
+		$_cmdStr = "$ffmpeg -hide_banner -xerror -strict -2 -i `"$full_path`" -map 0:a:0 -vn -c:a copy `"$outAudio`" -y"
 		Write-GUIProgress -FilePercent 0 -CurrentFile $file.Name -Command $_cmdStr
 		# 2>&1 в конвейер: в hostless-runspace GUI stderr нативной команды иначе оседает
 		# в $ps.Streams.Error, и успешный прогон показывался как «Ошибка» с MessageBox.
 		$tmpAudio = Join-Path (Split-Path -Parent $outAudio) ('.ffconv-partial-' + [Guid]::NewGuid().ToString('N') + '.' + $ext)
 		try {
-			& $ffmpeg -nostdin -hide_banner -strict -2 -i $full_path -map 0:a:0 -vn -c:a copy $tmpAudio -y 2>&1 | ForEach-Object { Write-Host "$_" }
-			if ($LASTEXITCODE -ne 0 -or (Get-FileSize $tmpAudio) -le 0) { throw 'FFmpeg не создал аудиофайл' }
+			$inputError = $false
+			& $ffmpeg -nostdin -hide_banner -xerror -strict -2 -i $full_path -map 0:a:0 -vn -c:a copy $tmpAudio -y 2>&1 | ForEach-Object { Write-Host "$_"; if ("$_" -match 'partial file|Impossible to open|Error during demuxing|corrupt input packet|Packet corrupt|Error demuxing') { $inputError = $true } }
+			if ($inputError -or $LASTEXITCODE -ne 0 -or (Get-FileSize $tmpAudio) -le 0) { throw 'FFmpeg не создал аудиофайл' }
 			if (Test-Path -LiteralPath $outAudio -PathType Leaf) {
 				if ($overwrite_existing -ne 'yes' -or (Test-ExtractionInput $outAudio)) { throw "Цель занята: $outAudio" }
 				[IO.File]::Replace($tmpAudio, $outAudio, "$tmpAudio.bak")
@@ -1248,6 +1303,7 @@ function Encode-File {
 			}
 			Log-Msg "OK" "$($file.Name) -> $(Split-Path $outAudio -Leaf)"
 			$script:countOk++
+			Add-GUIResult $outAudio
 			$script:totalInBytes += $file.Length
 			$script:totalOutBytes += Get-FileSize $outAudio
 		} catch {
@@ -1260,6 +1316,14 @@ function Encode-File {
 		return
 	}
 
+	if ($create_frame -eq 'yes') {
+		$frameTarget = "$folder_destination$file_path$file_name"
+		if ([int]$contact_sheet -gt 0) { $frameTarget += '_sheet.png' }
+		if ($collision_outputs.ContainsKey((Get-CollisionKey (Get-CanonPath $frameTarget)))) {
+			$script:countFail++
+			return
+		}
+	}
 	if ($create_frame -eq "yes" -and [int]$contact_sheet -gt 0) {
 		$sheet = "$folder_destination$file_path${file_name}_sheet.png"
 		if ([IO.File]::Exists($sheet) -and $overwrite_existing -ne 'yes') {
@@ -1268,6 +1332,7 @@ function Encode-File {
 		}
 		if ($dry_run -eq 'yes') {
 			Write-Host "[DRY-RUN] Обзорный лист: $sheet ($contact_sheet кадров)"
+			Write-GUIProgress -Command "Обзорный лист: $full_path -> $sheet ($contact_sheet кадров)"
 			return
 		}
 		$tmpSheet = Get-PartialPath $sheet
@@ -1286,12 +1351,13 @@ function Encode-File {
 			} elseif ($IsMacOS -and [IO.File]::Exists('/System/Library/Fonts/Supplemental/Arial.ttf')) {
 				"fontfile='/System/Library/Fonts/Supplemental/Arial.ttf':"
 			} else { '' }
-			$filter = "fps=$rate,scale=256:144:force_original_aspect_ratio=decrease,pad=256:144:(ow-iw)/2:(oh-ih)/2,drawtext=${font}text='%{pts\:hms}':x=8:y=h-th-8:fontsize=16:fontcolor=white:box=1:boxcolor=black@0.7,tile=${cols}x${rows}:nb_frames=$contact_sheet"
+			$filter = "select='gte(t*$rate,selected_n)',scale=256:144:force_original_aspect_ratio=decrease,pad=256:144:(ow-iw)/2:(oh-ih)/2,drawtext=${font}text='%{pts\:hms}':x=8:y=h-th-8:fontsize=16:fontcolor=white:box=1:boxcolor=black@0.7,tile=${cols}x${rows}:nb_frames=$contact_sheet"
 			& $ffmpeg -nostdin -hide_banner -loglevel error -i $full_path -vf $filter -frames:v 1 -update 1 $tmpSheet -n 2>&1 | ForEach-Object { Write-Host "$_" }
 			if ($LASTEXITCODE -ne 0 -or (Get-FileSize $tmpSheet) -le 0 -or [IO.Directory]::Exists($sheet)) { throw 'FFmpeg не создал обзорный лист' }
 			Move-Item -LiteralPath $tmpSheet -Destination $sheet -Force -ErrorAction Stop
 			Log-Msg 'OK' "Обзорный лист: $sheet"
 			$script:countOk++
+			Add-GUIResult $sheet
 		} catch {
 			Log-Msg 'FAIL' "$($file.Name): $_"
 			$script:countFail++
@@ -1306,16 +1372,22 @@ function Encode-File {
 		$frame_done = "$frame_dir\.frames_complete"
 		# Готовность каталога кадров — по маркеру завершения, а не по факту существования:
 		# прерванный прогон оставлял частичный каталог, который молча пропускался.
-		if ((Test-Path -LiteralPath $frame_done) -and $overwrite_existing -ne "yes") {
-			$script:countSkip++
-			Write-GUIProgress -CurrentFile $file.Name
-			return
+		if ([IO.File]::Exists($frame_done) -and $overwrite_existing -ne "yes") {
+			$expected = [IO.File]::ReadAllText($frame_done).Trim()
+			$count = 0
+			while ([IO.File]::Exists((Join-Path $frame_dir ('{0}_{1:00000}.png' -f $file_name, ($count+1))))) { $count++ }
+			if ($count -gt 0 -and (!$expected -or $expected -eq "$count $frame_interval" -or ($expected -eq "$count" -and $frame_interval -eq 1))) {
+				$script:countSkip++
+				Write-GUIProgress -CurrentFile $file.Name
+				return
+			}
+			Log-Msg WARN "Неполный набор кадров или изменён интервал: $frame_dir"
 		}
 		# F-percent. `%` в имени файла ИЛИ в пути ломает image2-мультиплексор: после `%`
 		# он принимает только d/цифру/%. Удваиваем везде, кроме собственного счётчика.
 		$frame_out = Join-Path ($frame_dir -replace '%', '%%') (($file_name -replace '%', '%%') + "_%05d.png")
 		if ($dry_run -eq "yes") {
-			$_cmdStr = "$ffmpeg -hide_banner -strict -2 -i `"$full_path`" -r 1/1 `"$frame_out`""
+			$_cmdStr = "$ffmpeg -hide_banner -xerror -strict -2 -i `"$full_path`" -vf fps=1/${frame_interval}:start_time=0:round=up `"$frame_out`""
 			Write-Host "[DRY-RUN] $_cmdStr"
 			Write-GUIProgress -FilePercent 100 -CurrentFile $file.Name -Command $_cmdStr
 			return
@@ -1334,7 +1406,7 @@ function Encode-File {
 			$null = [IO.Directory]::CreateDirectory($stage)
 			$frame_out = Join-Path ($stage -replace '%', '%%') (($file_name -replace '%', '%%') + "_%05d.png")
 			Log-Msg "INFO" "Извлечение кадров: $full_path"
-			& $ffmpeg -nostdin -hide_banner -strict -2 -i $full_path -r 1/1 $frame_out 2>&1 | ForEach-Object { Write-Host "$_" }
+			& $ffmpeg -nostdin -hide_banner -xerror -strict -2 -i $full_path -vf fps=1/${frame_interval}:start_time=0:round=up $frame_out 2>&1 | ForEach-Object { Write-Host "$_" }
 			$frames = @(Get-ChildItem -LiteralPath $stage -File)
 			if ($LASTEXITCODE -ne 0 -or $frames.Count -eq 0) { throw 'FFmpeg не создал кадры' }
 			$null = [IO.Directory]::CreateDirectory($frame_dir)
@@ -1355,7 +1427,8 @@ function Encode-File {
 				}
 			}
 			Remove-Item -LiteralPath "$frame_dir\.frames_partial" -Force -ErrorAction SilentlyContinue
-			New-EmptyFileLiteral $frame_done
+			[IO.File]::WriteAllText($frame_done, "$($frames.Count) $frame_interval")
+			Add-GUIResult $frame_dir
 			Log-Msg "OK" "Кадры: $($file.Name)"
 			$script:countOk++
 		} catch {
@@ -1374,17 +1447,15 @@ function Encode-File {
 	if ($copy_codecs -eq "yes") { $current_format_out = $file.Extension.TrimStart('.') }
 	$out_base = "$folder_destination$file_path$file_name"
 
-	# F12. Выход не имеет права совпасть со входом. Проверка стоит ДО всего остального:
-	# ниже готовый выход при провале валидации удаляется как «битый», а при in==out
-	# этим «битым файлом» оказался бы сам оригинал — ещё до кодирования.
+	# Не разрешаем публикацию поверх любого входа, в том числе не выбранного в GUI.
 	# Суффикс " (part.N)" коллизию снимает, поэтому заранее известный суффикс
 	# ($part_suffix_known — режим [split] start) в сравнение включён. При [split] length
 	# число частей зависит от длительности и здесь ещё неизвестно, поэтому сверяем
 	# базовое имя — сознательный консерватизм: лучше отклонить файл, чем закодировать
 	# его поверх самого себя.
 	$canon_out = Get-CanonPath "$out_base$part_suffix_known.$current_format_out"
-	if ($canon_out.Equals((Get-CanonPath $full_path), $pathComparison)) {
-		Log-Msg "FAIL" "$($file.Name): выход совпадает с входом — файл пропущен (задайте другой destination, префикс или формат; при [split] length имя частей заранее неизвестно, поэтому in-place отклоняется)"
+	if ($inputPaths.ContainsKey((Get-CollisionKey $canon_out))) {
+		Log-Msg "FAIL" "$($file.Name): выход совпадает с входом $canon_out. Задайте другой destination."
 		$script:countFail++
 		Write-GUIProgress -CurrentFile $file.Name
 		return
@@ -1424,13 +1495,35 @@ function Encode-File {
 	$previousManifest = $manifest
 	if ($legacyManifest -and !(Test-Path -LiteralPath $manifest -PathType Leaf)) { $previousManifest = $legacyManifest }
 	$file_sig = "$settings_sig|fmt=$current_format_out|copy=$copy_codecs"
+	$subtitlePath = ''
+	$subtitleLang = 'rus'
+	$trackChoice = 'auto'
+	if ($copy_codecs -ne 'yes' -and $audio_only -ne 'yes' -and $audio_tracks -and $audio_tracks -ne 'auto') {
+		$trackChoice = $audio_tracks
+		if ($trackChoice -notmatch '^(all|[1-9][0-9]{0,3})$' -or $remote_active -eq 'yes') {
+			Log-Msg FAIL 'audio_tracks: выберите auto, all или номер от 1. На сервере поддерживается только auto.'
+			$script:countFail++
+			return
+		}
+		$file_sig += "|tracks=$trackChoice"
+	}
 	if ($video_subtitles_status -eq '+' -and $copy_codecs -ne 'yes' -and $audio_only -ne 'yes') {
-		foreach ($subtitleExt in @('srt', 'vtt')) {
-			$subtitlePath = Join-Path $file.DirectoryName "$input_stem.$subtitleExt"
-			if (Test-Path -LiteralPath $subtitlePath -PathType Leaf) {
-				$file_sig += "|sub=${subtitleExt}:$((Get-FileHash -LiteralPath $subtitlePath).Hash.ToLowerInvariant())"
-				break
-			}
+		foreach ($subtitleExt in @('srt','vtt')) {
+			$candidate = Join-Path $file.DirectoryName "$input_stem.$subtitleExt"
+			if ([IO.File]::Exists($candidate)) { $subtitlePath = $candidate; break }
+		}
+		if (!$subtitlePath) {
+			$pattern = '^' + [regex]::Escape($input_stem) + '\.([a-z]{2,3})(?:-[a-z0-9]+)*\.(srt|vtt)$'
+			$choices = @(Get-ChildItem -LiteralPath $file.DirectoryName -File | Where-Object { $_.Name -match $pattern })
+			if ($choices.Count -eq 1 -and $choices[0].Name -match $pattern) {
+				$subtitlePath = $choices[0].FullName
+				$lang = $Matches[1].ToLowerInvariant()
+				$languages = @{ru='rus'; en='eng'; kk='kaz'; de='deu'; fr='fra'; uk='ukr'; es='spa'; it='ita'; zh='zho'; ja='jpn'; pt='por'; ko='kor'}
+				$subtitleLang = if ($languages[$lang]) { $languages[$lang] } elseif ($lang.Length -eq 3) { $lang } else { 'und' }
+			} else { Log-Msg WARN "$($file.Name): субтитры не добавлены, найдено подходящих файлов: $($choices.Count)" }
+		}
+		if ($subtitlePath) {
+			$file_sig += "|sub=$([IO.Path]::GetFileName($subtitlePath)):$((Get-FileHash -LiteralPath $subtitlePath).Hash.ToLowerInvariant())"
 		}
 	}
 	if ($overwrite_existing -ne "yes" -and (Test-ManifestComplete $previousManifest $full_path $file_sig)) {
@@ -1481,13 +1574,8 @@ function Encode-File {
 				$script:countSkip++
 				Write-GUIProgress -CurrentFile $file.Name
 				return
-			} elseif ($dry_run -eq "yes") {
-				# D7. Dry-run обещает «только показать команды». Удаление битого выхода —
-				# мутация, и при холостом прогоне её быть не должно.
-				Log-Msg "WARN" "[DRY-RUN] битый файл был бы удалён: $out_base$part_suffix_known.$current_format_out"
 			} else {
-				Log-Msg "WARN" "Удаление битого файла: $out_base$part_suffix_known.$current_format_out"
-				Remove-Item -LiteralPath "$out_base$part_suffix_known.$current_format_out" -Force
+				Log-Msg "WARN" "Битый файл будет заменён только после успешной обработки: $canon_out"
 			}
 		}
 		# S11. overwrite_existing = no, но manifest этого входа обесценен (источник или
@@ -1567,7 +1655,11 @@ function Encode-File {
 		$convert_args += $video_settings_args
 		$convert_args += $set_video_bitrate_final
 		$convert_args += $audio_settings_args
-			$convert_args += @("-map_metadata", "0")  # сохранить глобальные теги источника
+		$convert_args += @("-map_metadata", "0")
+		if ($trackChoice -ne 'auto') {
+			$audioMap = if ($trackChoice -eq 'all') { '0:a?' } else { "0:a:$([int]$trackChoice-1)" }
+			$convert_args += @('-map','0:v:0?', '-map', $audioMap)
+		}
 	}
 
 	# Одна загрузка на исходный файл, задач — по одной на часть. Обнуление стоит
@@ -1684,8 +1776,10 @@ function Encode-File {
 			if ($i -gt 0 -and $bnd -le $num[$i-1]) { break }
 			$num += $bnd
 		}
-		if ($i -ge $maxParts) {
-			Log-Msg "WARN" "Достигнут предел $maxParts частей — хвост файла не обработан: $($file.Name)"
+		if ($start_coding_status -ne '+' -and $duration -gt $length_coding_value * $maxParts) {
+			Log-Msg FAIL "$($file.Name): более $maxParts частей. Задайте длину не менее $([Math]::Ceiling($duration / $maxParts)) с."
+			$script:countFail++
+			return
 		}
 		# Длительности = разности соседних границ. Последняя часть идёт ДО КОНЦА файла:
 		# фиксированный -t обрезал бы хвост, если граница сдвинулась к тишине назад.
@@ -1739,22 +1833,39 @@ function Encode-File {
 		}
 	}
 
-	# Готовые выходы копим, чтобы записать manifest одной транзакцией после цикла.
-	# $script:, а не локальные: публикацию результата ведёт Publish-EncodedResult,
-	# общая с удалённым путём, — из своей области видимости она локальные не увидит
-	# и счётчики молча терялись бы.
-	$script:produced = @()
+	# Один набор временных результатов на исходник.
 	$script:anyFail = $false
 	# Имена выходов всех частей — и при dry_run: по ним очистка D2 после цикла
 	# отличает выход прошлого прогона от только что пересозданного.
 	$plannedOutputs = @()
-
-	# F29. Размер входа засчитываем ОДИН раз на исходный файл. Раньше он прибавлялся
-	# на КАЖДУЮ часть, поэтому при разбиении на N частей вход суммировался N раз —
-	# сводка показывала завышенное сжатие. Выход при этом честно считается по частям.
-	$script:inReported = $false
+	$replaceable = New-CollisionMap
+	$owned = New-CollisionMap
+	if ([IO.File]::Exists($previousManifest)) {
+		$record = [IO.File]::ReadAllLines($previousManifest)
+		if ($record -contains 'state=complete' -and $record -contains "source=$full_path") {
+			foreach ($path in (Get-ManifestOutputs $previousManifest)) { $owned[(Get-CollisionKey (Get-CanonPath $path))] = $true }
+		}
+	}
+	for ($index = 1; $index -le $num.Count; $index++) {
+		$suffix = if ($num.Count -gt 1 -or $num[0] -ne 0) { " (part.$index)" } else { "" }
+		$target = "$out_base$suffix.$current_format_out"
+		$targetKey = Get-CollisionKey (Get-CanonPath $target)
+		$plannedOutputs += $target
+		if ($inputPaths.ContainsKey($targetKey) -or [IO.Directory]::Exists($target) -or
+			($num.Count -gt 1 -and $overwrite_existing -ne 'yes' -and [IO.File]::Exists($target) -and !$owned.ContainsKey($targetKey))) {
+			Log-Msg FAIL "${full_path}: конфликт выхода $target. Задайте отдельную папку назначения."
+			$script:countFail++
+			return
+		}
+		if ($overwrite_existing -eq 'yes' -or [IO.File]::Exists($target)) { $replaceable[$targetKey] = $true }
+	}
+	$script:pendingParts = [Collections.Generic.List[object]]::new()
+	$script:partCount = $num.Count
+	try {
 	$c = 1
 	foreach ($b in $num) {
+		if (Test-ConversionCancelled) { break }
+		$script:partIndex = $c - 1
 		$pref = ""
 		if ($num.Count -gt 1 -or $num[0] -ne 0) { $pref = " (part.$c)" }
 
@@ -1782,45 +1893,45 @@ function Encode-File {
 		$subtitles_args = @()
 		if ($video_subtitles_status -eq "+" -and $copy_codecs -ne "yes" -and $audio_only -ne "yes") {
 			$sub_found = $false
-			foreach ($ext in @("srt", "vtt")) {
-				if (-not $sub_found) {
-					# F32. Sidecar ищем по СТЕМУ входа: movie.srt рядом с movie.mp4.
-					$sub_file = "$folder_sources$file_path$input_stem.$ext"
-					if (Test-Path -LiteralPath $sub_file) {
-						if ($video_subtitles_value -eq "burn") {
-							# Апостроф — единственный символ, которого не спасают кавычки
-							# вокруг значения: внутри '…' backslash копируется буквально,
-							# а первая же ' закрывает строку. Разбор двухуровневый (граф
-							# фильтров → опции фильтра), поэтому экранирований два:
-							# уровень опций ' → \' и уровень графа ' → '\'' — вместе \'\''.
-							# Проверено на ffmpeg 8.1.2: и \' , и '\'' по отдельности дают
-							# «Unable to open …/its video». Паритет с .sh и .cmd.
-							$sub_escaped = $sub_file -replace '\\','/'
-							$sub_escaped = $sub_escaped.Replace("'", "\'\''")
-							$sub_escaped = $sub_escaped -replace ':','\:' -replace '\[','\[' -replace '\]','\]' -replace ';','\;' -replace '%','\%'
-							$sub_burned = $true
-							# subtitles — CPU-фильтр: на GPU-кадрах (hwaccel_output_format cuda/qsv)
-							# ffmpeg падает с "Impossible to convert between the formats". Скачиваем
-							# кадры в системную память перед прожигом. Проверено на RTX 5060 Ti.
-							if ($use_hw_accel -and ($current_vf_parts -notcontains "hwdownload")) {
-								$current_vf_parts.Add("hwdownload") | Out-Null
-								$current_vf_parts.Add("format=nv12") | Out-Null
-							}
-							if ($subtitles_style) {
-								$current_vf_parts.Add("subtitles='${sub_escaped}':force_style='${subtitles_style}'") | Out-Null
-							} else {
-								$current_vf_parts.Add("subtitles='${sub_escaped}'") | Out-Null
-							}
-						}
-						if ($video_subtitles_value -eq "meta") {
-							# -map 0 кладёт субтитры источника первыми: s:s:0 метил встроенную дорожку.
-							$subtitles_args = @("-i", $sub_file, "-c:s", $sub_meta_codec, "-metadata:s:s:$src_sub_streams", "language=rus")
-							$convert_args += @("-map", "0", "-map", "1")
-						}
-						$sub_found = $true
+			$sub_file = $subtitlePath
+			if ($sub_file) {
+				if ($video_subtitles_value -eq "burn") {
+					# Апостроф — единственный символ, которого не спасают кавычки
+					# вокруг значения: внутри '…' backslash копируется буквально,
+					# а первая же ' закрывает строку. Разбор двухуровневый (граф
+					# фильтров → опции фильтра), поэтому экранирований два:
+					# уровень опций ' → \' и уровень графа ' → '\'' — вместе \'\''.
+					# Проверено на ffmpeg 8.1.2: и \' , и '\'' по отдельности дают
+					# «Unable to open …/its video». Паритет с .sh и .cmd.
+					$sub_escaped = $sub_file -replace '\\','/'
+					$sub_escaped = $sub_escaped.Replace("'", "\'\''")
+					$sub_escaped = $sub_escaped -replace ':','\:' -replace '\[','\[' -replace '\]','\]' -replace ';','\;' -replace '%','\%'
+					$sub_burned = $true
+					# subtitles — CPU-фильтр: на GPU-кадрах (hwaccel_output_format cuda/qsv)
+					# ffmpeg падает с "Impossible to convert between the formats". Скачиваем
+					# кадры в системную память перед прожигом. Проверено на RTX 5060 Ti.
+					if ($use_hw_accel -and ($current_vf_parts -notcontains "hwdownload")) {
+						$current_vf_parts.Add("hwdownload") | Out-Null
+						$current_vf_parts.Add("format=nv12") | Out-Null
+					}
+					if ($subtitles_style) {
+						$current_vf_parts.Add("subtitles='${sub_escaped}':force_style='${subtitles_style}'") | Out-Null
+					} else {
+						$current_vf_parts.Add("subtitles='${sub_escaped}'") | Out-Null
 					}
 				}
+				if ($video_subtitles_value -eq "meta") {
+					if ($trackChoice -eq 'auto') { $convert_args += @("-map","0") }
+					else { $src_sub_streams = 0 }
+					$subtitles_args = @("-i", $sub_file, "-c:s", $sub_meta_codec, "-metadata:s:s:$src_sub_streams", "language=$subtitleLang")
+					$convert_args += @("-map", "1")
+				}
+				$sub_found = $true
 			}
+		}
+		if ($sub_burned) {
+			$ptsFilter = @($current_vf_parts | Where-Object { $_ -like 'setpts=*' })
+			foreach ($pts in $ptsFilter) { $current_vf_parts.Remove($pts); [void]$current_vf_parts.Add($pts) }
 		}
 
 		# Финализация фильтров
@@ -1831,11 +1942,10 @@ function Encode-File {
 		# copy_codecs несовместим с фильтрами
 		if ($copy_codecs -eq "yes") { $vf_args = @(); $af_args = @() }
 
-		$out_file = "$out_base$pref.$current_format_out"
-		$plannedOutputs += $out_file
+		$out_file = $plannedOutputs[$c-1]
 		# Сборка аргументов (A5 — без Split, через массив).
 		# -ss располагается ДО -i: fast seek по контейнеру вместо декодирования от 0.
-		$ffmpegArgs = @("-hide_banner", "-strict", "-2")
+		$ffmpegArgs = @("-hide_banner", "-nostats", "-xerror", "-strict", "-2")
 		$ffmpegArgs += $hw_decode_args
 		# F5: при прожиге субтитров input-side -ss сбивает PTS кадров → -ss на выход (ниже).
 		if ($b -gt 0 -and -not $sub_burned) { $ffmpegArgs += @("-ss", "$b") }
@@ -1960,6 +2070,7 @@ function Encode-File {
 
 		if ($partRemote -and $dry_run -eq 'yes') {
 			Invoke-RemoteDryRun $script:remoteUploadId $rMap.Op $rMap.Params $script:remoteSubId | Out-Null
+			Write-GUIProgress -Command "Сервер: $($rMap.Op) $full_path -> $out_file"
 			$partDone = $true
 		} elseif ($partRemote) {
 			# job_id живёт в sidecar рядом с upload_id: после падения клиента на фазе
@@ -2017,7 +2128,7 @@ function Encode-File {
 		# D7. Dry-run
 		} elseif ($dry_run -eq "yes") {
 			Write-Host "[DRY-RUN] $ffmpeg $($ffmpegArgs -join ' ')"
-			$_cmdStr = "$ffmpeg $($ffmpegArgs -join ' ')"
+			$_cmdStr = "$ffmpeg $($ffmpegArgs -join ' ')".Replace($out_tmp, $out_file)
 			Write-GUIProgress -FilePercent 100 -CurrentFile $file.Name -Command $_cmdStr
 		} else {
 			$subtitleTemp = $null
@@ -2040,7 +2151,7 @@ function Encode-File {
 				}
 			}
 			Log-Msg "INFO" "Кодирование: $($file.Name) -> $(Split-Path $out_file -Leaf)"
-			$_cmdStr = "$ffmpeg $($ffmpegArgs -join ' ')"
+			$_cmdStr = "$ffmpeg $($ffmpegArgs -join ' ')".Replace($out_tmp, $out_file)
 			Write-GUIProgress -FilePercent 0 -CurrentFile $file.Name -Command $_cmdStr
 
 			# J1. Запуск ffmpeg с прогресс-файлом
@@ -2065,11 +2176,6 @@ function Encode-File {
 			}) -join " "
 			# F08. stderr дренируем АСИНХРОННО в буфер, чтобы не было дедлока с
 			# чтением -progress temp-файла; на ошибке покажем последние строки.
-			$errBuf = New-Object System.Collections.ArrayList
-			$errHandler = {
-				if ($null -ne $EventArgs.Data) { [void]$Event.MessageData.Add($EventArgs.Data) }
-			}
-			$errSub = Register-ObjectEvent -InputObject $proc -EventName ErrorDataReceived -Action $errHandler -MessageData $errBuf
 			# try/finally вокруг всей жизни процесса. Ctrl+C в CLI останавливает конвейер
 			# PowerShell, но НЕ доходит до ffmpeg: он запущен с CreateNoWindow, то есть в
 			# собственной скрытой консоли, куда CTRL_C_EVENT родительской консоли не
@@ -2080,7 +2186,7 @@ function Encode-File {
 			$procDone = $false
 			try {
 			$proc.Start() | Out-Null
-			$proc.BeginErrorReadLine()
+				$stderrTask = $proc.StandardError.ReadToEndAsync()
 
 			# Обновляем прогресс в GUI-файл (если GUI) или Write-Progress (если CLI)
 			while (!$proc.HasExited) {
@@ -2120,10 +2226,11 @@ function Encode-File {
 				}
 			}
 
-			if (!$proc.HasExited) { $proc.WaitForExit() }
-			try { $proc.CancelErrorRead() } catch {}
-			if ($errSub) { Unregister-Event -SourceIdentifier $errSub.Name -ErrorAction SilentlyContinue; Remove-Job $errSub -Force -ErrorAction SilentlyContinue }
+			$proc.WaitForExit()
+			$errBuf = @($stderrTask.Result -split "\r?\n" | Where-Object { $_ })
 			$exitCode = $proc.ExitCode
+			$inputErrors = @($errBuf | Where-Object { $_ -match 'partial file|Impossible to open|Error during demuxing|corrupt input packet|Packet corrupt|Error demuxing' })
+			if ($inputErrors.Count) { $exitCode = 1; $errBuf = $inputErrors }
 			Remove-Item -LiteralPath $progressTempFile -Force -ErrorAction SilentlyContinue
 			if ($subtitleTemp) { Remove-Item -LiteralPath $subtitleTemp -Force -ErrorAction SilentlyContinue }
 			if (-not $guiProgressFile) { Write-Progress -Activity "Кодирование" -Completed }
@@ -2151,7 +2258,6 @@ function Encode-File {
 			} finally {
 				if (-not $procDone) {
 					try { if ($proc -and -not $proc.HasExited) { $proc.Kill() } } catch {}
-					if ($errSub) { Unregister-Event -SourceIdentifier $errSub.Name -ErrorAction SilentlyContinue; Remove-Job $errSub -Force -ErrorAction SilentlyContinue }
 					Remove-Item -LiteralPath $progressTempFile -Force -ErrorAction SilentlyContinue
 					if (Test-Path -LiteralPath $out_tmp) { Remove-Item -LiteralPath $out_tmp -Force -ErrorAction SilentlyContinue }
 				}
@@ -2165,13 +2271,20 @@ function Encode-File {
 	# готовый результат. Частичный успех manifest'а не получает намеренно.
 	if ($dry_run -eq "yes") {
 		if (-not $script:anyFail) { Remove-ManifestOutputs $oldOutputs $outputDirectory $full_path $current_format_out $plannedOutputs }
-	} elseif (-not $script:anyFail -and $script:produced.Count -gt 0) {
-		if (-not (Write-Manifest $manifest $full_path $file_sig $script:produced)) {
-			$script:anyFail = $true; $script:countFail++
+	} elseif (-not $script:anyFail -and !(Test-ConversionCancelled)) {
+		if ($script:pendingParts.Count -ne $plannedOutputs.Count -or !(Complete-Parts)) {
+			if (!(Test-ConversionCancelled)) { $script:countFail++ }
 			return
 		}
-		# D2/S11. Хвост прошлого прогона — только теперь, когда все части нового на
-		# месте: при провале любой части старые выходы не трогаются вовсе.
+		$script:totalInBytes += $file.Length
+		foreach ($part in $script:pendingParts) {
+			Log-Msg OK "$($file.Name) -> $($part.Path) ($($part.Time))"
+			$script:countOk++
+			$script:totalOutBytes += Get-FileSize $part.Path
+			Add-GUIResult $part.Path
+		}
+		Write-GUIProgress -FilePercent 100 -CurrentFile $file.Name
+		if (Test-ConversionCancelled) { return }
 		Remove-ManifestOutputs $oldOutputs $outputDirectory $full_path $current_format_out $plannedOutputs
 		if ($legacyManifest) {
 			try { [IO.File]::Delete($legacyManifest) }
@@ -2187,6 +2300,10 @@ function Encode-File {
 			Clear-RemoteUploadSidecar
 			$script:RemoteUploadSidecar = ''
 		}
+	}
+	} finally {
+		$script:partCount = 0
+		foreach ($part in $script:pendingParts) { Remove-Item -LiteralPath $part.Tmp -Force -ErrorAction SilentlyContinue }
 	}
 }
 
@@ -2243,7 +2360,8 @@ if ($remote_enabled -eq 'yes') {
 		# Preflight не прошёл — не трогаем ни одного файла. Отказать на сотом
 		# файле из двухсот дороже, чем на нулевом. Подробная причина уже
 		# напечатана preflight'ом ([ОШИБКА]-строки GUI собирает сам).
-		Write-GUIProgress -FilePercent 100 -CurrentFile "Ошибка" -State "failed" -ExitCode 1 -Message $(if ($script:RemotePreflightError) { "Удалённый бэкенд: $($script:RemotePreflightError)" } else { "Удалённый бэкенд: проверка службы конвертации не прошла" })
+		Write-Host "[ОШИБКА] Проверка службы не прошла. Локальная обработка не началась."
+		Write-GUIProgress -FilePercent 100 -CurrentFile "Ошибка" -State "failed" -ExitCode 1 -Message $(if ($script:RemotePreflightError) { "Локальная обработка не началась. Удалённый бэкенд: $($script:RemotePreflightError)" } else { "Локальная обработка не началась. Удалённый бэкенд: проверка службы конвертации не прошла" })
 		Pause-Prompt "Нажмите [Enter], чтобы выйти..."
 		exit 1
 	}
@@ -2351,7 +2469,9 @@ if ($asr_active -eq 'yes') {
 			# мерж оставлял файл в %TEMP% на каждом прогоне.
 			Remove-Item -LiteralPath $tmpFile -Force -ErrorAction SilentlyContinue
 		} elseif ($dry_run -eq "yes") {
-			Write-Host "[DRY-RUN] $ffmpeg -hide_banner -nostdin -strict -2 -f concat -safe 0 -i `"$tmpFile`" -c copy -map 0 -y `"$mergeTmp`""
+				$plan = "$ffmpeg -loglevel error -f concat -safe 0 -i [$($_mergeSorted.FullName -join ' | ')] -c copy -map 0 -> $mergeTarget"
+				Write-Host "[DRY-RUN] $plan"
+				Write-GUIProgress -Command $plan
 			Remove-Item -LiteralPath $tmpFile -Force
 		} else {
 			Log-Msg "INFO" "Объединение файлов -> $mergeTarget"
@@ -2359,8 +2479,9 @@ if ($asr_active -eq 'yes') {
 			# 2>&1 в конвейер: в hostless-runspace GUI stderr нативной команды иначе
 			# оседает в $ps.Streams.Error, и успешное объединение показывалось как
 			# «Ошибка» с MessageBox.
-			& $ffmpeg -hide_banner -nostdin -strict -2 -f concat -safe 0 -i $tmpFile -c copy -map 0 -y $mergeTmp 2>&1 | ForEach-Object { Write-Host "$_" }
-			$mergeRc = $LASTEXITCODE
+			$inputError = $false
+			& $ffmpeg -hide_banner -nostdin -loglevel error -strict -2 -f concat -safe 0 -i $tmpFile -c copy -map 0 -y $mergeTmp 2>&1 | ForEach-Object { Write-Host "$_"; if ("$_" -match 'partial file|Impossible to open|Error during demuxing|corrupt input packet|Packet corrupt|Error demuxing') { $inputError = $true } }
+			$mergeRc = if ($inputError) { 1 } else { $LASTEXITCODE }
 			# rc=0 сам по себе не гарантирует читаемый контейнер — валидируем тем же
 			# `-f null -`, что и обычные выходные файлы, и только потом подменяем цель.
 			$mergeOk = $false
@@ -2376,6 +2497,7 @@ if ($asr_active -eq 'yes') {
 				if ($mergeOk -and (Test-Path -LiteralPath $mergeTarget -PathType Leaf)) {
 					Log-Msg "OK" "Объединение файлов -> $mergeTarget"
 					$script:countOk++
+						Add-GUIResult $mergeTarget
 				} else {
 					Log-Msg "FAIL" "Объединение файлов: не удалось опубликовать результат (rename)"
 					if (Test-Path -LiteralPath $mergeTmp) { Remove-Item -LiteralPath $mergeTmp -Force -ErrorAction SilentlyContinue }
@@ -2413,7 +2535,7 @@ if (-not $guiProgressFile) {
 	# неотличима от «отработало и ничего не нашло по ошибке в пути», а GUI при
 	# этом показывает «Готово».
 	if (($format_files_in_list | Measure-Object).Count -eq 0) {
-		Write-Host ("  Входных файлов не найдено: в «{0}» нет файлов с расширениями из [files] format_files_in ({1})." -f $folder_sources, $format_files_in)
+		Write-Host ("  Входных файлов не найдено: в «{0}» нет файлов с расширениями из [other] format_files_in ({1})." -f $folder_sources, $format_files_in)
 	}
 	Write-Host ("  Опубликовано результатов: {0}" -f $script:countOk)
 	Write-Host ("  Пропущено:   {0} (уже существуют)" -f $script:countSkip)
@@ -2462,5 +2584,5 @@ if (-not $guiProgressFile) {
 # на сервере, и то, что он получил результат другим способом, обязано быть видно
 # и в автоматике, а не только в сводке на экране.
 if ($script:countFail -gt 0) { exit 1 }
-if ($script:countLocalFallback -gt 0) { exit 1 }
+if ($script:countLocalFallback -gt 0 -or (Test-ConversionCancelled)) { exit 1 }
 exit 0

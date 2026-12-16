@@ -98,6 +98,18 @@ assert_contains "смещение третьей" '"offset_seconds":2402,"respon
 assert_contains "шапка о частях" "# Частей: 3 по ≈00:20:01 — метки говорящих в разных частях независимы" "$(cat "$OUT/long.txt" 2>/dev/null)"
 
 # ══════════════════════════════════════════════════════════════
+suite "ASR: неполная пара защищена до отправки"
+for ext in txt asr.json; do
+    reset_dirs; ok_routes; : > "$IN/a.mp4"
+    printf manual > "$OUT/a.$ext"
+    run_asr
+    posts
+    assert_eq "одиночный $ext не изменён" manual "$(<"$OUT/a.$ext")"
+    assert_eq "одиночный $ext: нет отправки" 0 "$POSTS"
+    assert_eq "одиночный $ext: явный отказ" 1 "$RUN_RC"
+    if [ "$ext" = asr.json ]; then assert_contains "подсказка восстановления" "--asr-restore" "$RUN_OUT"; fi
+done
+
 suite "готовое пропускается; overwrite_existing = yes — пересчёт"
 # ══════════════════════════════════════════════════════════════
 reset_dirs; ok_routes; : > "$IN/a.mp4"

@@ -627,7 +627,8 @@ END {
 		for (j = 1; j <= NSK[p]; j++) {
 			sk = SK[p, j]
 			sst = ((pre "stages." sk ".status") in V) ? V[pre "stages." sk ".status"] : "?"
-			if (sst != "ok") bad = bad (bad == "" ? "" : ", ") tag sk "=" sst
+			if (sk == "diarize" && sst == "not_requested") offlabel = 1
+			else if (sst != "ok") bad = bad (bad == "" ? "" : ", ") tag sk "=" sst
 		}
 		for (j = 0; j < NW[p]; j++)
 			if ((pre "warnings." j) in V) WARN[++nwarn] = tag clean(V[pre "warnings." j])
@@ -661,6 +662,7 @@ END {
 		print "# Частей: " part " по ≈" ts(ENVIRON["ASR_R_PLEN"] + 0) " — метки говорящих в разных частях независимы" > out
 	}
 	print "# Сомнительных сегментов (confidence < " lowthr "): " low (low > 0 ? "; первые: " lowlist : "") > out
+	if (offlabel) print "# Разметка говорящих отключена" > out
 	if (bad != "") print "# Этапы с ошибкой: " bad > out
 	for (j = 1; j <= nwarn; j++) print "# Предупреждение: " WARN[j] > out
 	print "" > out
@@ -796,6 +798,11 @@ asr_file() {
 		put_result "skip"
 		return 0
 	fi
+	if [ "$overwrite_existing" != yes ] && { [ -e "$out_json" ] || [ -e "$out_txt" ]; }; then
+		log_msg FAIL "$name: неполная пара ASR. Файл сохранён. Для восстановления TXT из JSON используйте --asr-restore."
+		put_result fail
+		return 0
+	fi
 
 	# Длительность и звук — тот же разбор `ffmpeg -i`, что у конвертера.
 	local media_info audio_tracks=0
@@ -893,9 +900,9 @@ asr_file() {
 		return 0
 	fi
 	local backup_json="$ASR_TMP_JSON.bak" published=no
-	if [ ! -e "$out_json" ] || cp -p -- "$out_json" "$backup_json"; then
+	if [ ! -e "$out_json" ] || { [ "$overwrite_existing" = yes ] && cp -p -- "$out_json" "$backup_json"; }; then
 		if [ ! -d "$out_json" ] && mv -f -- "$ASR_TMP_JSON" "$out_json"; then
-			if [ ! -d "$out_txt" ] && mv -f -- "$ASR_TMP_TXT" "$out_txt"; then
+			if { [ "$overwrite_existing" = yes ] || [ ! -e "$out_txt" ]; } && [ ! -d "$out_txt" ] && mv -f -- "$ASR_TMP_TXT" "$out_txt"; then
 				published=yes
 			elif [ -f "$backup_json" ]; then
 				mv -f -- "$backup_json" "$out_json" || log_msg "FAIL" "Резервная копия JSON: $backup_json"

@@ -790,7 +790,10 @@ if ($dest_inside_source) {
 # --- J2. Счётчики ---
 $allBatchInputs = @($format_files_in_list)
 if ($selectedInputs) {
-	$format_files_in_list = @($format_files_in_list | Where-Object { $selectedInputs -contains $_.FullName })
+	# The worker enumerates the normalized source root, so normalize the selection too.
+	$selectedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+	foreach ($path in $selectedInputs) { [void]$selectedPaths.Add((Get-CanonPath $path)) }
+	$format_files_in_list = @($format_files_in_list | Where-Object { $selectedPaths.Contains($_.FullName) })
 }
 $script:totalFiles  = ($format_files_in_list | Measure-Object).Count
 $script:fileNum     = 0

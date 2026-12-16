@@ -156,7 +156,11 @@ switch ($Mode) {
     'extract' { $vars.extract_audio_copy = 'yes' }
     'frames'  { $vars.create_frame = 'yes' }
     'merge'   { $vars.merge_files = 'yes' }
-    'plan'    { $vars.dry_run = 'yes'; $vars.contact_sheet = '4'; $vars.selectedInputs = @((Join-Path $Work 'in\clip.mp4')) }
+    'plan' {
+        $vars.dry_run = 'yes'; $vars.contact_sheet = '4'
+        # Keep an alternate spelling of the same path, even on volumes without 8.3 names.
+        $vars.selectedInputs = @([IO.Path]::Combine($Work, 'in\.\clip.mp4'))
+    }
     'audio'   { $vars.audio_only = 'yes' }
     'asr'     { $vars.asr_enabled = 'yes'; $vars.contact_sheet = '1'; $vars.asr_endpoint = 'https://asr.example:30010'; $vars.asr_api_key = 'k' }
 }

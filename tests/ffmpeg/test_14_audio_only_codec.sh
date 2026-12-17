@@ -55,7 +55,10 @@ dump_audio_args() {
     export MOCK_FFMPEG_ENCODERS=""
     export MOCK_FFMPEG_LOG=/dev/null
     default_vars
+    # FFmpeg_Converter_script.sh читает audio_codec и выставляет переменные дампа.
+    # shellcheck disable=SC2034
     audio_codec=":+:$1"
+    # shellcheck disable=SC2154
     trap 'printf "%s\n" "${format_files_out:-}" "${set_audio_codec:-}" "${video_settings:-}" "${set_video_bitrate_final:-}" "${audio_settings:-}" >&3' EXIT
     source "$SCRIPT" > /dev/null 2>&1
 }

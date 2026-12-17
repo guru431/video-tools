@@ -48,6 +48,8 @@ run_script() {
     export MOCK_FFMPEG_LOG=/dev/null
     default_vars
     for ov in "$@"; do eval "$ov"; done
+    # Переменные дампа выставляет подключаемый FFmpeg_Converter_script.sh.
+    # shellcheck disable=SC2154
     trap 'printf "%s\n" "use_hw_accel=${use_hw_accel:-no}" "hw_accel_type=${hw_accel_type:-}" "set_video_codec=${set_video_codec:-}" "gpu_args=${gpu_args:-}" "crf_args=${crf_args:-}"' EXIT
     source "$SCRIPT"
 }

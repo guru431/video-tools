@@ -244,13 +244,14 @@ bash tests/run_tests.sh
 <details>
 <summary>Build the Windows apps and verify a release</summary>
 
+For a release, commit the source changes first and start with a clean working tree.
+
 ```powershell
-powershell -File ffmpeg\build_exe.ps1
-powershell -File yt-dlp\build_exe.ps1
 powershell -File tools\check_release.ps1
+powershell -File tools\check_release.ps1 -Verify
 ```
 
-The build uses a [pinned copy of ps2exe](tools/README.md). The release check runs the tests with `STRICT_SKIP=1`, builds the two Windows forms and writes the manifest. Run `powershell -File tools\make_icons.ps1` to regenerate the application icons before rebuilding. The optional [Rust build](yt-dlp/rust/README.md) has its own manifest.
+The first command runs the tests with `STRICT_SKIP=1`, builds both WinForms apps using a pinned copy of ps2exe and writes the manifest. Use `-Verify` on its own to check existing artifacts. See the [build guide](tools/README.md#check_releaseps1) for individual builds and [icon generation](tools/README.md#make_iconsps1). The optional [Rust build](yt-dlp/rust/README.md) has its own manifest.
 
 </details>
 

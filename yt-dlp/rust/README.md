@@ -59,8 +59,12 @@ cargo test --locked --manifest-path yt-dlp/rust/Cargo.toml
 python yt-dlp/rust/build.py
 ```
 
-Можно передать `--out` с каталогом результата. Сборка читает из исходника PowerShell
-только таблицы форматов. В ресурсы PE входят [значок загрузчика](../downloader.ico),
+Можно передать `--out` с каталогом результата. При изменении пресетов проверьте
+[build.rs](build.rs). Он извлекает `$formatPresets` и `$simpleBest` из
+[исходника PowerShell](../Downloading_from_YouTube_v22.ps1) и создаёт `formats.rs`
+в `OUT_DIR`. Меняйте исходные таблицы и сохраняйте формат, который разбирает сборщик.
+Скрипт PowerShell при этом не выполняется и не попадает в EXE.
+[build.py](build.py) добавляет в ресурсы PE [значок загрузчика](../downloader.ico),
 сведения о версии и манифест приложения Windows.
 
 Сборщик записывает EXE, файл SHA-256 и отдельный

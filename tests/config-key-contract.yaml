@@ -1,7 +1,7 @@
 # config-key-contract.yaml — машиночитаемый контракт покрытия ключей config.ini платформами.
 # Раньше intentional gaps (yt-dlp CMD, SH-only batch) были видны только при чтении grep-логики
 # теста. Здесь они явные. Проверяется tests/common/test_config_contract.sh:
-#   - каждый ключ из ffmpeg/config.ini и yt-dlp/config.ini.example покрыт правилом или исключением;
+#   - ключи из обоих config.ini.example проверяются вместе с test_config_keys.sh;
 #   - каждый ключ из списков sh_only реально читается в .sh;
 #   - yt-dlp CMD не парсит config.ini (санкционированное исключение).
 #

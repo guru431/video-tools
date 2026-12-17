@@ -2,7 +2,8 @@
 #
 #   .\tools\check_release.ps1              # тесты + сборка обоих EXE + манифест + сверка
 #   .\tools\check_release.ps1 -SkipTests   # без прогона тестов
-#   .\tools\check_release.ps1 -ManifestOnly # только (пере)генерация release-manifest.json
+#   .\tools\check_release.ps1 -ManifestOnly # перезапись проверенного манифеста без пересборки
+#   .\tools\check_release.ps1 -Verify       # только проверка, без записи
 #
 # Пишет release-manifest.json (провенанс: source commit, BuildVersion, ps2exe commit/SHA,
 # SHA256 каждого артефакта) и сверяет .sha256 sidecar'ы с текущими EXE.
@@ -136,9 +137,8 @@ try {
             if (-not $bash) {
                 throw "Git-for-Windows bash не найден (голый bash резолвится в WSL — иное окружение, STRICT_SKIP не отработает). Установите Git for Windows."
             }
-            # STRICT_SKIP=1 — как Windows CI: падаем, если ЦЕЛЫЙ CMD/PS1 suite пропущен
-            # (cmd/powershell недоступны). Без него release-гейт слабее CI: частичный прогон
-            # уходил бы зелёным. run_tests.sh вернёт rc=1 при полностью пропущенном suite'е.
+            # Как в Windows CI, каждый skip_required даёт провал, даже при
+            # частичном пропуске набора. Обычные skip остаются в отчёте.
             # Переменная живёт только на время прогона: $env: — это окружение ПРОЦЕССА,
             # и без восстановления она доставалась бы обеим сборкам ниже, а при запуске
             # из открытой консоли (.\tools\check_release.ps1) — и всей сессии после.

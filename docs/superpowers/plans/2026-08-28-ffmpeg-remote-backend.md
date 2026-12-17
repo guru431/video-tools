@@ -12,8 +12,9 @@
 > (GUI показывает оба поля и НЕ пишет конфиг — этого требует `test_16`); «отката нет
 > ни в одной задаче» (есть `[remote] on_failure = local`, явный и шумный).
 >
-> Действующее поведение описано в `CLAUDE.md` (раздел про удалённый бэкенд) и
-> `README.md`; спека — `docs/superpowers/specs/2026-08-28-ffmpeg-remote-backend-design.md`.
+> Действующее поведение описано в [ограничениях клиента](../../constraints.md#удалённый-бэкенд-remote)
+> и [README](../../../README.ru.md#документация). Исходный замысел — в
+> [спецификации](../specs/2026-08-28-ffmpeg-remote-backend-design.md).
 > Файл сохранён ради контекста решений, а не для исполнения.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

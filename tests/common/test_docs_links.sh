@@ -10,7 +10,7 @@
 #
 # Проверяем три вещи:
 #   1. ссылки Markdown и пути из HTML-шапок README указывают на существующее;
-#   2. inline-`код`, похожий на путь внутри репозитория, существует;
+#   2. пути в inline-коде и команды запуска из корня ссылаются на существующие файлы;
 #   3. имена EXE в .github/workflows/ci.yml и release-manifest.json совпадают
 #      с файлами на диске (там путь живёт вне markdown и потому мимо пунктов 1-2).
 # ============================================================
@@ -53,6 +53,7 @@ while IFS= read -r f; do docs+=("$f"); done < <(
     # рабочие процедуры (сборка, пробы антивируса, CI), и ссылка в никуда там стоит
     # ровно столько же, сколько в README. Раньше они не сканировались вовсе.
     find "$PROJECT_DIR/tools" -name '*.md' -type f 2>/dev/null
+    printf '%s\n' "$PROJECT_DIR/yt-dlp/rust/README.md"
     find "$PROJECT_DIR/.github" -name '*.md' -type f 2>/dev/null
 )
 
@@ -62,8 +63,10 @@ suite "Ссылки Markdown и HTML ведут на существующие ф
 broken_links=""
 for d in "${docs[@]}"; do
     [ -f "$d" ] || continue
-    if ! { : < "$d"; } 2>/dev/null; then
-        fail "документ читается: ${d#$PROJECT_DIR/}" "доступен" "отказ чтения"
+    # После прерванной записи файл может сохранить размер, но содержать одни NUL.
+    # Тогда grep не найдёт ни одной ссылки и проверка пройдёт впустую.
+    if ! { LC_ALL=C IFS= read -r -n 1 -d '' first_byte < "$d"; } 2>/dev/null || [ -z "$first_byte" ]; then
+        fail "документ читается: ${d#$PROJECT_DIR/}" "текст" "пуст, начинается с NUL или недоступен"
         continue
     fi
     dir="$(dirname "$d")"
@@ -84,23 +87,27 @@ done
 assert_empty "нет markdown-ссылок в никуда" "$broken_links"
 
 # ══════════════════════════════════════════════════════════════
-suite "пути в inline-коде документации существуют"
+suite "пути в inline-коде и командах документации существуют"
 # ══════════════════════════════════════════════════════════════
-# Ловим только то, что ЯВНО выглядит путём внутри репозитория: `каталог/файл.ext`
-# с известным расширением. Иначе в выборку попадут команды, ключи и regexp'ы.
+# Помимо `каталог/файл.ext` проверяем команды из корня проекта в тексте и блоках
+# кода. Иначе при переносе имени скрипта в команду теряется проверка версии.
 broken_paths=""
 for d in "${docs[@]}"; do
     [ -f "$d" ] && { : < "$d"; } 2>/dev/null || continue
     while IFS= read -r p; do
         [ -n "$p" ] || continue
+        p=${p##* }
+        p=${p//\\//}
+        p=${p#./}
         is_excluded "$p" && continue
         if [ ! -e "$PROJECT_DIR/$p" ]; then
             broken_paths="$broken_paths ${d#$PROJECT_DIR/}→$p"
         fi
-    done < <(grep -oE '`[a-z0-9_.-]+/[A-Za-z0-9_./-]+\.(sh|ps1|cmd|md|yaml|yml|json|ini|exe|py|txt)`' "$d" \
+    done < <(grep -oE -e '`[a-z0-9_.-]+/[A-Za-z0-9_./-]+\.(sh|ps1|cmd|md|yaml|yml|json|ini|exe|py|txt)`' \
+             -e '(^|`)(bash |python |[Pp]ower[Ss]hell([.]exe)? -File |\.\\)(ffmpeg|scripts|tests|tools|yt-dlp)[\\/][A-Za-z0-9_./\\-]+\.(sh|ps1|cmd|py)' "$d" \
              | tr -d '`' | sort -u)
 done
-assert_empty "нет ссылок на несуществующие файлы в inline-коде" "$broken_paths"
+assert_empty "нет ссылок на несуществующие файлы в inline-коде и командах" "$broken_paths"
 
 # ══════════════════════════════════════════════════════════════
 suite "имена EXE в CI и release-manifest совпадают с файлами"

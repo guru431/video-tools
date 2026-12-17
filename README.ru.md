@@ -242,13 +242,14 @@ bash tests/run_tests.sh
 <details>
 <summary>Сборка программ для Windows и проверка выпуска</summary>
 
+Для выпуска сначала зафиксируйте правки исходников. Запускайте сборку из чистого рабочего дерева.
+
 ```powershell
-powershell -File ffmpeg\build_exe.ps1
-powershell -File yt-dlp\build_exe.ps1
 powershell -File tools\check_release.ps1
+powershell -File tools\check_release.ps1 -Verify
 ```
 
-Сборка использует [закреплённую версию ps2exe](tools/README.md). Проверка выпуска запускает тесты с `STRICT_SKIP=1`, собирает обе программы на WinForms и записывает манифест. Для обновления значков перед пересборкой выполните `powershell -File tools\make_icons.ps1`. У [версии на Rust](yt-dlp/rust/README.md) отдельный манифест.
+Первая команда выполняет тесты с `STRICT_SKIP=1`, собирает обе программы на WinForms закреплённой версией ps2exe и записывает манифест. Для проверки готового выпуска достаточно команды с `-Verify`. В [руководстве по сборке](tools/README.md#check_releaseps1) описаны отдельная сборка каждой программы и [создание значков](tools/README.md#make_iconsps1). У [версии на Rust](yt-dlp/rust/README.md) отдельный манифест.
 
 </details>
 

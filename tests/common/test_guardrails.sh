@@ -428,7 +428,9 @@ done
 # и CLAUDE.md повторяли «1479/617/454/408», и эти числа устаревали при каждом новом
 # assert — ровно тот дефект, ради которого писалась проверка числа файлов выше.
 _stale_counts=""
-for _d in "$README_F" "$README_RU_F" "$TESTING_F" "$PROJECT_DIR/CLAUDE.md" "$PROJECT_DIR/AGENTS.md"; do
+# Части инструкций по тестам и выпуску живут в тематических справочниках.
+_guides=("$TESTING_F" "$PROJECT_DIR/docs/constraints.md" "$PROJECT_DIR/tools/README.md" "$PROJECT_DIR/yt-dlp/rust/README.md")
+for _d in "$README_F" "$README_RU_F" "${_guides[@]}" "$PROJECT_DIR/CLAUDE.md" "$PROJECT_DIR/AGENTS.md"; do
     [ -f "$_d" ] || continue
     if ! { : < "$_d"; } 2>/dev/null; then
         fail "документ читается: ${_d#$PROJECT_DIR/}" "доступен" "отказ чтения"
@@ -620,6 +622,8 @@ if [ -f "$CHK" ]; then
     assert_contains "зависимость: воркер ffmpeg"    "ffmpeg/FFmpeg_Converter_script.ps1"      "$chk"
     assert_contains "зависимость: клиент remote"    "ffmpeg/remote_client.ps1"                "$chk"
     assert_contains "зависимость: клиент asr"       "ffmpeg/asr_client.ps1"                   "$chk"
+    assert_contains "зависимость: пути состояния"   "ffmpeg/state_paths.ps1"                  "$chk"
+    assert_contains "зависимость: субтитры"         "ffmpeg/subtitle_window.ps1"              "$chk"
     assert_contains "зависимость: GUI yt-dlp"       "yt-dlp/Downloading_from_YouTube_v22.ps1" "$chk"
 
     # Проверка свежести обязана отказывать, когда git не ответил: пустой ответ
@@ -850,7 +854,7 @@ for _g in "$YT_GUI" "$GUI_PS1"; do
 done
 
 # ══════════════════════════════════════════════════════════════
-suite "PS1-воркер ffmpeg: без \$PSScriptRoot (GUI подаёт скрипт строкой)"
+suite "PS1-воркер ffmpeg: \$guiAppDir для строкового скрипта GUI"
 # ══════════════════════════════════════════════════════════════
 # GUI запускает воркер через PowerShell.AddScript(<строка>). У строкового скрипта
 # автоматическая $PSScriptRoot равна пустой строке И ПЕРЕКРЫВАЕТ значение, выставленное

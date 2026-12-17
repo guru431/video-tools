@@ -103,7 +103,7 @@ run_script --quality 720 "$FAKE_URL"
 # production-скрипта с моком занимает ~2 с и на этой Windows-машине. Пока ветка
 # существовала, любая регрессия ДО вызова yt-dlp (--config, load_config, parse_args,
 # build_format_args) давала pass=1..2 skip=5..6 fail=0 — зелёный suite на всех линиях
-# CI, а STRICT_SKIP считает только целиком пропущенные файлы. Тот же выбор уже сделан
+# CI, поскольку обычный skip допустим даже при STRICT_SKIP=1. Тот же выбор уже сделан
 # в tests/ffmpeg/test_07_integration.sh.
 if [ -f "$YTDLP_LOG" ]; then
     pass "mock yt-dlp был вызван"

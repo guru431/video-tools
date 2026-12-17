@@ -67,8 +67,8 @@ TOTAL_PASS=0
 TOTAL_FAIL=0
 TOTAL_SKIP=0
 SUITE_RESULTS=()
-# Suite, пропущенный ЦЕЛИКОМ (0 pass, 0 fail, >0 skip) — платформенный инструмент
-# недоступен (cmd/powershell). Именно это ловит STRICT_SKIP (см. конец файла).
+# Полностью пропущенные наборы выводим в отчёте. В строгом режиме
+# run_suite превращает в провалы только пропуски, отмеченные skip_required.
 SUITES_FULLY_SKIPPED=0
 FULLY_SKIPPED_NAMES=()
 

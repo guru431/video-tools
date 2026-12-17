@@ -21,7 +21,8 @@ import win32process
 
 APP = Path(__file__).resolve().parents[1]
 NAME = "_VideoConverterR_v22.exe"
-TITLE = "Video Converter (FFmpeg) v22"
+TITLE = "Video Converter (ffmpeg) v22"
+WINFORMS = "_VideoConverter_v22.exe"
 FIX = APP.parent / "tests" / "fixtures" / "asr"
 
 
@@ -130,8 +131,7 @@ def click(h, control):
     gui.PostMessage(gui.GetDlgItem(h, control), wc.BM_CLICK, 0, 0)
 
 
-@contextmanager
-def launch(exe, env):
+def test_desktop():
     desktop = f"ConverterR-test-{os.getpid()}"
     user = ctypes.windll.user32
     user.CreateDesktopW.restype = ctypes.c_void_p
@@ -140,13 +140,20 @@ def launch(exe, env):
         raise ctypes.WinError()
     startup = win32process.STARTUPINFO()
     startup.lpDesktop = desktop
+    return startup
+
+
+@contextmanager
+def launch(exe, env, startup):
     process, _, pid, _ = win32process.CreateProcess(
         str(exe), f'"{exe}"', None, None, False, wc.CREATE_UNICODE_ENVIRONMENT,
         env, str(exe.parent.parent), startup)
     try:
         h = wait(lambda: gui.FindWindow(None, TITLE), "no converter window")
         assert win32process.GetWindowThreadProcessId(h)[1] == pid
-        wait(lambda: gui.IsWindowVisible(h) and "ffmpeg:" in text(gui.GetDlgItem(h, 101)), "version")
+        wait(lambda: gui.IsWindowVisible(h) and any(
+            gui.GetWindowText(c).startswith("ffmpeg: ") and "определяется" not in gui.GetWindowText(c)
+            for c in children(h)), "version")
         yield h
         gui.PostMessage(h, wc.WM_CLOSE, 0, 0)
         assert win32event.WaitForSingleObject(process, 5000) == 0
@@ -157,38 +164,143 @@ def launch(exe, env):
             win32event.WaitForSingleObject(process, 5000)
 
 
+def children(h):
+    result = []
+    gui.EnumChildWindows(h, lambda child, _: result.append(child) or True, None)
+    return result
+
+
+def screenshot(h):
+    """Render the client area on the private desktop without using the clipboard."""
+    _, _, width, height = gui.GetClientRect(h)
+    dc = gui.GetDC(h)
+    mem = gui.CreateCompatibleDC(dc)
+    bitmap = gui.CreateCompatibleBitmap(dc, width, height)
+    old = gui.SelectObject(mem, bitmap)
+    try:
+        assert ctypes.windll.user32.PrintWindow(ctypes.c_void_p(h), ctypes.c_void_p(mem), 3)
+        buf = ctypes.create_string_buffer(width * height * 4)
+        n = ctypes.windll.gdi32.GetBitmapBits(ctypes.c_void_p(int(bitmap)), len(buf), buf)
+        assert n == len(buf) and buf.raw.count(buf.raw[0]) < n * 0.9
+        return width, height, buf.raw
+    finally:
+        gui.SelectObject(mem, old)
+        gui.DeleteObject(bitmap)
+        gui.DeleteDC(mem)
+        gui.ReleaseDC(h, dc)
+
+
+def reference_views(h, reference=None):
+    def control(prefix):
+        return next(c for c in children(h) if gui.GetWindowText(c).startswith(prefix))
+
+    def press(c):
+        point = win32api.MAKELONG(12, 9)
+        gui.PostMessage(c, wc.WM_LBUTTONDOWN, 1, point)
+        gui.PostMessage(c, wc.WM_LBUTTONUP, 0, point)
+
+    def capture(name, hwnd):
+        # A WinForms click may still be propagating enabled/disabled states
+        # across the form. Never use a transitional frame as the reference.
+        time.sleep(0.2)
+        frame = screenshot(hwnd)
+        for _ in range(12):
+            time.sleep(0.1)
+            sample = screenshot(hwnd)
+            if frame == sample:
+                break
+            frame = sample
+        else:
+            raise AssertionError(f"{name}: window has not settled")
+        if reference is not None:
+            width, height, pixels = reference[name]
+            assert (width, height) == frame[:2], (name, width, height, frame[:2])
+            # The edit caret can be in the opposite blink phase. Wait for
+            # a matching frame without masking the text or any other region.
+            for _ in range(12):
+                if frame[2] == pixels:
+                    break
+                time.sleep(0.1)
+                frame = screenshot(hwnd)
+            if frame[2] != pixels:
+                different = [i // 4 for i in range(0, len(pixels), 4)
+                             if pixels[i:i+3] != frame[2][i:i+3]]
+                if different:
+                    xs = [i % width for i in different]
+                    ys = [i // width for i in different]
+                    raise AssertionError(f"{name}: {len(different)} different pixels, "
+                                         f"x={min(xs)}..{max(xs)} y={min(ys)}..{max(ys)}")
+        return frame
+
+    assert gui.GetWindowText(h) == TITLE
+    views = {"main": capture("main", h)}
+    for label, name in [("Дополнительные настройки", "expanded"),
+                        ("Сохранить только аудио", "audio"),
+                        ("Без перекодирования", "copy"),
+                        ("Расшифровать вместо конвертации", "asr")]:
+        button = control(label)
+        press(button)
+        views[name] = capture(name, h)
+        assert views[name] != views["main"], name
+        press(button)
+        time.sleep(0.25)
+    for label, title in [("Наборы параметров", "Набор параметров кодирования"),
+                         ("Состав пакета", "Состав пакета")]:
+        press(control(label))
+        popup = wait(lambda: gui.FindWindow(None, title), title)
+        wait(lambda: gui.IsWindowVisible(popup), title)
+        views[title] = capture(title, popup)
+        gui.PostMessage(popup, wc.WM_CLOSE, 0, 0)
+        wait(lambda: gui.IsWindowEnabled(h), title)
+    return views
+
+
+def compare_windows(root, exe, env, startup):
+    legacy = root / WINFORMS
+    shutil.copyfile(APP / WINFORMS, legacy)
+    with launch(legacy, env, startup) as h:
+        reference = reference_views(h)
+    with launch(exe, env, startup) as h:
+        reference_views(h, reference)
+    print("WinForms and Rust client areas match")
+
+
 def exercise(root, exe, env, video):
     config = exe.parent / "config.ini"
     config.write_text("[folders]\nsource=in\ndestination=gui\n[video]\nresolution=+160x96\n"
                       "[remote]\napi_key=hidden-test\n[asr]\napi_key=hidden-test\n", encoding="utf-8")
     before = config.read_bytes()
-    with launch(exe, env) as h:
+    startup = test_desktop()
+    compare_windows(root, exe, env, startup)
+    with launch(exe, env, startup) as main:
+        h = gui.GetDlgItem(main, 100)
         ctrl = lambda i: gui.GetDlgItem(h, i)
-        assert "не найден" not in text(ctrl(101)), text(ctrl(101))
+        assert "не найден" not in text(gui.GetDlgItem(main, 101))
         for i in (156, 163):
             assert gui.GetWindowLong(ctrl(i), wc.GWL_STYLE) & wc.ES_PASSWORD
         click(h, 109)
         batch = wait(lambda: gui.FindWindow(None, "Состав пакета"), "no batch")
         wait(lambda: "Выбрано 1" in text(gui.GetDlgItem(batch, 11)), "no selection")
         click(batch, 15)
-        wait(lambda: gui.IsWindowEnabled(h), "batch still active")
+        wait(lambda: gui.IsWindowEnabled(main), "batch still active")
         click(h, 111)
         profile = wait(lambda: gui.FindWindow(None, "Набор параметров кодирования"), "no profiles")
         gui.SendMessage(gui.GetDlgItem(profile, 10), wc.WM_SETTEXT, 0, "Тест")
         click(profile, 12)
-        wait(lambda: gui.IsWindowEnabled(h), "profile still active")
+        wait(lambda: gui.IsWindowEnabled(main), "profile still active")
         saved = (root / "cache" / "FFmpegConverter" / "profiles.json").read_text(encoding="utf-8")
         assert "hidden-test" not in saved and "Тест" in saved
         click(h, 134)
         click(h, 113)
         wait(lambda: gui.IsWindowEnabled(ctrl(115)), "GUI conversion result")
-        assert "Готово: 1" in text(ctrl(121)) and "ffmpeg" in text(ctrl(122))
+        assert text(ctrl(117)) == "Готово" and text(ctrl(119)) == "Файлов: 1 / 1"
+        assert text(ctrl(121)) == "OK: 1   Ошибки: 0   Пропущено: 0" and "ffmpeg" in text(ctrl(122))
         assert (root / "gui" / video.parent.name / (video.stem + ".m4a")).exists()
-        click(h, 116)
+        gui.PostMessage(main, wc.WM_COMMAND, 116, 0)
         log = wait(lambda: gui.FindWindow(None, "Журнал обработки"), "no log")
         assert "Записано" in text(gui.GetDlgItem(log, 10))
         click(log, 11)
-        wait(lambda: gui.IsWindowEnabled(h), "log still active")
+        wait(lambda: gui.IsWindowEnabled(main), "log still active")
         # Stop must reach the server and leave the previous result untouched.
         with ThreadingHTTPServer(("127.0.0.1", 0), Service) as server:
             server.caps = 200
@@ -199,15 +311,15 @@ def exercise(root, exe, env, video):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 click(h, 134)
-                wait(lambda: gui.IsWindowEnabled(ctrl(152)), "remote controls")
+                wait(lambda: gui.IsWindowEnabled(ctrl(210)), "video controls")
                 click(h, 152)
                 gui.SendMessage(ctrl(155), wc.WM_SETTEXT, 0, f"http://127.0.0.1:{server.server_port}/v1")
                 gui.SendMessage(ctrl(156), wc.WM_SETTEXT, 0, "test-only")
                 click(h, 113)
-                wait(lambda: "Ожидание карты" in text(ctrl(121)), "remote job")
+                wait(lambda: "Ожидание карты" in text(ctrl(117)), "remote job")
                 click(h, 114)
                 wait(lambda: gui.IsWindowEnabled(ctrl(113)), "cancel")
-                assert "Остановлено" in text(ctrl(117)) and server.cancelled == 1
+                assert text(ctrl(117)) == "Отменено" and server.cancelled == 1
                 assert not list((root / "gui").rglob(".ffconv-partial-*"))
                 assert not (root / "gui" / video.parent.name / video.name).exists()
             finally:

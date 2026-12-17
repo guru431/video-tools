@@ -1,7 +1,6 @@
 mod native;
 use crate::{
     config::*,
-    doctor,
     media::{self, Info, string},
     run::{Event, Work},
     state, wide,
@@ -24,7 +23,11 @@ use windows_sys::Win32::{
     UI::{Controls::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
-const TITLE: &str = "Video Converter (FFmpeg) v22";
+const TITLE: &str = "Video Converter (ffmpeg) v22";
+const SOURCE_CAPTION: &str = "Источник — вся папка с подпапками";
+const PROFILE_TITLE: &str = "Набор параметров кодирования";
+const BATCH_TITLE: &str = "Состав пакета";
+const PANEL: i32 = 100;
 const VERSION: i32 = 101;
 const UPDATE: i32 = 102;
 const DOCTOR: i32 = 103;
@@ -83,6 +86,19 @@ const ASR_ENDPOINT: i32 = 162;
 const ASR_KEY: i32 = 163;
 const HW_STATUS: i32 = 164;
 const RESTORE: i32 = 165;
+const KEEP_EXT: i32 = 166;
+const FORMATS: i32 = 167;
+const STYLE: i32 = 168;
+const PATHS: i32 = 169;
+const OPTIONS: i32 = 170;
+const ENCODING: i32 = 171;
+const PLAYBACK: i32 = 172;
+const SPLIT: i32 = 173;
+const SERVER: i32 = 174;
+const SPEECH: i32 = 175;
+const PROGRESS_BOX: i32 = 176;
+const COMMAND_LABEL: i32 = 177;
+const LABEL: i32 = 300;
 const ACODEC: i32 = 200;
 const CHANNELS: i32 = 202;
 const ABIT: i32 = 204;
@@ -104,27 +120,27 @@ const FIELDS: &[(i32, &str, &str, &[&str])] = &[
     (
         ACODEC,
         "audio.codec",
-        "Кодек",
+        "Аудио кодек:",
         &["aac", "libmp3lame", "libopus", "libvorbis", "flac"],
     ),
     (
         CHANNELS,
         "audio.channels",
-        "Каналы",
+        "Каналы:",
         &["1 - Mono", "2 - Stereo"],
     ),
-    (ABIT, "audio.bitrate", "Кбит/с", &[]),
-    (RATE, "audio.sampling_rate", "Частота, Гц", &[]),
+    (ABIT, "audio.bitrate", "Аудио битрейт:", &[]),
+    (RATE, "audio.sampling_rate", "Дискретизация:", &[]),
     (
         NORM,
         "audio.normalize",
-        "Нормализация",
+        "Нормализация:",
         &["loudnorm", "dynaudnorm"],
     ),
     (
         VCODEC,
         "video.codec",
-        "Кодек",
+        "Видео кодек:",
         &[
             "libx264",
             "libx265",
@@ -135,14 +151,12 @@ const FIELDS: &[(i32, &str, &str, &[&str])] = &[
             "hevc_nvenc",
             "av1_nvenc",
             "h264_qsv",
-            "hevc_qsv",
-            "av1_qsv",
         ],
     ),
     (
         RES,
         "video.resolution",
-        "Разрешение",
+        "Разрешение:",
         &[
             "1920x1080",
             "1280x720",
@@ -154,36 +168,31 @@ const FIELDS: &[(i32, &str, &str, &[&str])] = &[
             "480x360",
         ],
     ),
-    (VBIT, "video.bitrate", "Кбит/с", &[]),
-    (FPS, "video.framerate", "Кадры/с", &[]),
-    (QUALITY, "video.quality", "CRF / CQ", &[]),
+    (VBIT, "video.bitrate", "Видео битрейт:", &[]),
+    (FPS, "video.framerate", "Кадры/с:", &[]),
+    (QUALITY, "video.quality", "Качество (CRF):", &[]),
     (
         ROTATE,
         "video.rotation",
-        "Поворот",
-        &[
-            "1 - По часовой",
-            "2 - Против часовой",
-            "0 - С отражением",
-            "3 - С отражением",
-        ],
+        "Поворот:",
+        &["1 - По часовой", "2 - Против часовой"],
     ),
     (
         SUB,
         "video.subtitles",
-        "Субтитры",
+        "Субтитры:",
         &["burn - На видео", "meta - Дорожкой"],
     ),
     (
         CONTAINER,
         "video.container",
-        "Контейнер",
+        "Контейнер:",
         &["mp4", "mkv", "webm", "avi", "ts"],
     ),
-    (SPEED, "speed.playback_speed", "Скорость", &[]),
-    (THREADS, "performance.threads", "Потоки", &[]),
-    (FROM, "split.start", "Начало", &[]),
-    (LENGTH, "split.length", "Длина", &[]),
+    (SPEED, "speed.playback_speed", "Скорость:", &[]),
+    (THREADS, "performance.threads", "Потоки ffmpeg:", &[]),
+    (FROM, "split.start", "Начало (чч:мм:сс):", &[]),
+    (LENGTH, "split.length", "", &[]),
 ];
 const FLAGS: &[(i32, &str)] = &[
     (OVERWRITE, "options.overwrite_existing"),
@@ -193,6 +202,7 @@ const FLAGS: &[(i32, &str)] = &[
     (REMOTE, "remote.enabled"),
     (ASR, "asr.enabled"),
     (DIAR, "asr.diarize"),
+    (KEEP_EXT, "other.save_old_extension"),
 ];
 const TEXTS: &[(i32, &str)] = &[
     (SIL_DUR, "split.silence_duration"),
@@ -206,6 +216,8 @@ const TEXTS: &[(i32, &str)] = &[
     (ASR_TRACK, "asr.audio_track"),
     (ASR_ENDPOINT, "asr.endpoint"),
     (ASR_KEY, "asr.api_key"),
+    (FORMATS, "other.format_files_in"),
+    (STYLE, "other.subtitles_style"),
 ];
 const UNSET: &str = "не задано";
 const GPU_NAMES: &[&str] = &["Без ускорения", "NVIDIA (NVENC)", "Intel (QSV)"];
@@ -225,54 +237,78 @@ pub fn error(s: &str) {
     }
 }
 
-fn field(w: &Window, c: &Config, id: i32, x: i32, y: i32, label_width: i32, width: i32) {
-    let &(_, k, label, options) = FIELDS.iter().find(|f| f.0 == id).unwrap();
-    let enabled = c.flag(k).is_some() && !(id == VBIT && c.flag("video.quality").is_some());
-    w.check(id, label, enabled, x, y, label_width);
-    let val = c.val(k);
-    let v = if id == LENGTH || id == FROM {
-        val.replace('-', ":")
-    } else {
-        val.into()
+// WinForms v22 uses a fixed header and a scrollable panel at (10, 36).
+// Coordinates below are relative to that panel. Each encoder setting has a
+// separate caption and checkbox, so disabling the value leaves the switch live.
+fn encoding_field(w: &Window, c: &Config, id: i32, y: i32) {
+    let &(_, key, label, options) = FIELDS.iter().find(|f| f.0 == id).unwrap();
+    let (x, width, toggle, input) = match id {
+        ACODEC..=NORM => (18, 95, 115, 120),
+        VCODEC..=QUALITY => (275, 98, 375, 120),
+        _ => (532, 88, 622, 130),
     };
+    w.caption(LABEL + id, label, [x, y, width, 16], REG);
+    w.check(id, "", c.flag(key).is_some(), [toggle, y, 18, 18]);
+    let value = c.val(key);
     if options.is_empty() {
-        w.edit(id + 1, &v, x + label_width, y, width)
+        w.edit(id + 1, value, toggle + 20, y, input)
     } else {
-        w.combo(id + 1, options, &v, id == RES, x + label_width, y, width)
+        w.combo(
+            id + 1,
+            options,
+            value,
+            matches!(id, NORM | RES),
+            toggle + 20,
+            y,
+            input,
+        )
     }
 }
-fn form(w: &Window, c: &Config) {
-    w.text(VERSION, "Проверяю FFmpeg…", 14, 14, 267);
-    w.button(UPDATE, "Проверить обновления", [289, 8, 182, 28]);
-    w.button(DOWNLOAD, "Скачать FFmpeg", [477, 8, 145, 28]);
-    w.visible(DOWNLOAD, false);
-    w.button(DOCTOR, "Проверить окружение", [632, 8, 202, 28]);
-    for (id, name, key, y) in [
-        (SRC, "Источник", "folders.source", 45),
-        (DEST, "Назначение", "folders.destination", 76),
-    ] {
-        w.label(name, 14, y + 3, 100);
-        let path = if c.get(key).is_empty() {
+
+fn form(top: &Window, w: &Window, c: &Config) {
+    top.caption(VERSION, "ffmpeg: определяется...", [20, 13, 390, 18], SEGOE);
+    top.color(VERSION, 0x696969);
+    top.caption(DOWNLOAD, "", [415, 13, 130, 18], SEGOE);
+    top.push(UPDATE, "Проверить обновления", [550, 10, 240, 22], SMALL_UI);
+
+    let folder = |key| {
+        if c.get(key).is_empty() {
             String::new()
         } else {
             string(&c.path(key))
-        };
-        w.edit(id, &path, 114, y, 534);
-        w.button(id + 2, "…", [654, y, 37, 24])
-    }
-    w.button(FILES, "Состав пакета…", [698, 44, 136, 26]);
-    w.button(PROFILE, "Наборы…", [698, 75, 136, 26]);
-    w.text(SELECTION, "Вся папка с подпапками", 114, 104, 550);
-    w.group("Режим и обработка", [12, 125, 822, 114]);
-    for ((key, _, label), (id, x, y, width)) in MODES.iter().zip([
-        (MERGE, 26, 146, 170),
-        (EXTRACT, 203, 146, 280),
-        (FRAMES, 26, 175, 148),
-        (COPY, 489, 146, 185),
-        (AUDIO, 689, 146, 133),
-    ]) {
-        w.check(id, label, c.on(key), x, y, width)
-    }
+        }
+    };
+    w.caption(SELECTION, SOURCE_CAPTION, [10, 8, 740, 16], SEGOE);
+    w.edit(SRC, &folder("folders.source"), 10, 26, 544);
+    w.push(FILES, "Состав пакета…", [559, 26, 140, 23], SEGOE);
+    w.push(BROWSE_SRC, "Обзор", [705, 26, 75, 23], SEGOE);
+    w.caption(
+        LABEL + DEST,
+        "Выберите папку для сохранения готовых файлов:",
+        [10, 56, 600, 15],
+        SEGOE,
+    );
+    w.edit(DEST, &folder("folders.destination"), 10, 74, 690);
+    w.push(BROWSE_DST, "Обзор", [705, 74, 75, 23], SEGOE);
+
+    w.check(
+        AUDIO,
+        "Сохранить только аудио",
+        c.on("options.audio_only"),
+        [18, 124, 185, 20],
+    );
+    w.check(
+        MERGE,
+        "Объединить файлы",
+        c.on("options.merge_files"),
+        [218, 124, 160, 20],
+    );
+    w.check(
+        FRAMES,
+        "Кадры",
+        c.on("options.create_frame"),
+        [398, 124, 76, 20],
+    );
     let sheet = c.get("options.contact_sheet") != "0";
     w.combo(
         FRAME_MODE,
@@ -283,9 +319,9 @@ fn form(w: &Window, c: &Config) {
             "PNG каждые N с"
         },
         false,
-        177,
-        175,
-        157,
+        475,
+        122,
+        152,
     );
     w.edit(
         FRAME_VALUE,
@@ -294,32 +330,123 @@ fn form(w: &Window, c: &Config) {
         } else {
             "options.frame_interval"
         }),
-        341,
-        175,
-        53,
+        630,
+        122,
+        49,
     );
-    w.button(ESTIMATE, "Оценить", [401, 174, 90, 25]);
-    field(w, c, THREADS, 515, 175, 82, 56);
-    field(w, c, SPEED, 666, 175, 89, 61);
-    for (id, title, x, width, k) in [
+    w.push(ESTIMATE, "Сколько?", [682, 121, 88, 23], REG);
+    w.check(
+        COPY,
+        "Без перекодирования",
+        c.on("options.copy_codecs"),
+        [18, 146, 185, 20],
+    );
+    w.check(
+        THREADS,
+        "Потоки ffmpeg:",
+        c.flag("performance.threads").is_some(),
+        [218, 146, 120, 20],
+    );
+    w.edit(THREADS + 1, c.val("performance.threads"), 343, 146, 35);
+    w.check(
+        EXTRACT,
+        "Извлечь аудио (без перекодирования)",
+        c.on("options.extract_audio_copy"),
+        [398, 146, 270, 20],
+    );
+    w.check(
+        DRY,
+        "Предпросмотр команд",
+        c.on("other.dry_run"),
+        [18, 168, 165, 20],
+    );
+    w.check(
+        LOGGING,
+        "Логирование",
+        c.on("other.enable_log"),
+        [218, 168, 120, 20],
+    );
+    w.check(ASPECT, "Сохранять пропорции", c.keep(), [398, 168, 175, 20]);
+    w.check(
+        OVERWRITE,
+        "Перезаписывать существующие",
+        c.overwrite(),
+        [578, 168, 197, 20],
+    );
+
+    w.caption(0, "GPU ускорение:", [18, 192, 90, 16], REG);
+    let gpu = match c.flag("gpu.hw_accel") {
+        Some("nvidia") => 1,
+        Some("intel") => 2,
+        _ => 0,
+    };
+    w.combo(GPU, GPU_NAMES, GPU_NAMES[gpu], false, 110, 190, 140);
+    for (id, key, label, items, x, dx, width) in [
         (
-            OVERWRITE,
-            "Перезаписывать существующие",
-            26,
-            265,
-            "options.overwrite_existing",
+            PRESET,
+            "gpu.preset",
+            "Пресет:",
+            if gpu == 2 { QSV } else { PRESETS },
+            260,
+            50,
+            90,
         ),
-        (DRY, "Пробный запуск", 304, 167, "other.dry_run"),
-        (LOGGING, "Запись лога", 492, 135, "other.enable_log"),
+        (
+            TUNE,
+            "gpu.tune",
+            "Tune:",
+            &[UNSET, "hq", "ll", "ull", "lossless"][..],
+            407,
+            42,
+            70,
+        ),
+        (
+            RC,
+            "gpu.rc",
+            "RC:",
+            &[UNSET, "vbr", "cbr", "constqp"][..],
+            525,
+            30,
+            70,
+        ),
     ] {
-        w.check(id, title, c.on(k), x, 205, width)
+        w.caption(LABEL + id, label, [x, 192, dx - 2, 16], REG);
+        w.combo(
+            id,
+            items,
+            c.flag(key).unwrap_or(UNSET),
+            false,
+            x + dx,
+            190,
+            width,
+        );
     }
-    w.button(MORE, "Дополнительно…", [637, 203, 179, 26]);
-    w.group("Аудио", [12, 244, 268, 202]);
-    for (i, id) in [ACODEC, CHANNELS, ABIT, RATE, NORM].iter().enumerate() {
-        field(w, c, *id, 25, 267 + i as i32 * 29, 126, 116)
+    w.caption(HW_STATUS, "", [18, 214, 750, 14], REG);
+
+    for column in [
+        &[ACODEC, CHANNELS, ABIT, RATE, NORM][..],
+        &[VCODEC, RES, VBIT, FPS, QUALITY],
+        &[ROTATE, SUB, CONTAINER],
+    ] {
+        for (row, &id) in column.iter().enumerate() {
+            encoding_field(w, c, id, 258 + row as i32 * 22)
+        }
     }
-    w.label("Дорожки", 26, 416, 93);
+
+    w.check(
+        SPEED,
+        "Скорость:",
+        c.flag("speed.playback_speed").is_some(),
+        [18, 388, 80, 18],
+    );
+    w.edit(SPEED + 1, c.val("speed.playback_speed"), 102, 388, 55);
+    w.caption(
+        LABEL + SPEED,
+        "1 = норма, 2 = вдвое быстрее",
+        [168, 390, 166, 16],
+        REG,
+    );
+    w.caption(LABEL + TRACK, "Звук видео:", [342, 390, 84, 18], REG);
     w.combo(
         TRACK,
         &["Авто", "Все", "1", "2"],
@@ -329,191 +456,175 @@ fn form(w: &Window, c: &Config) {
             s => s,
         },
         true,
-        151,
-        412,
-        116,
+        426,
+        387,
+        98,
     );
-    w.group("Видео", [290, 244, 544, 202]);
-    for (i, id) in [VCODEC, RES, ROTATE, SUB].iter().enumerate() {
-        field(w, c, *id, 304, 267 + i as i32 * 29, 111, 161)
-    }
-    for (i, id) in [FPS, VBIT, QUALITY, CONTAINER].iter().enumerate() {
-        field(w, c, *id, 595, 267 + i as i32 * 29, 110, 111)
-    }
-    w.check(ASPECT, "Сохранять пропорции", c.keep(), 304, 382, 200);
-    w.text(HW_STATUS, "", 505, 386, 312);
-    w.combo(
-        GPU,
-        GPU_NAMES,
-        match c.flag("gpu.hw_accel") {
-            Some("nvidia") => GPU_NAMES[1],
-            Some("intel") => GPU_NAMES[2],
-            _ => GPU_NAMES[0],
-        },
-        false,
-        304,
-        412,
-        127,
+    w.push(
+        PROFILE,
+        "Наборы параметров кодирования…",
+        [537, 385, 230, 25],
+        REG,
     );
-    for (id, k, label, items, x, width) in [
-        (
-            PRESET,
-            "gpu.preset",
-            "Preset",
-            if w.index(GPU) == 2 { QSV } else { PRESETS },
-            437,
-            87,
-        ),
-        (
-            TUNE,
-            "gpu.tune",
-            "Tune",
-            &[UNSET, "hq", "ll", "ull", "lossless"][..],
-            575,
-            87,
-        ),
-        (
-            RC,
-            "gpu.rc",
-            "RC",
-            &[UNSET, "vbr", "cbr", "constqp"][..],
-            707,
-            87,
-        ),
-    ] {
-        let dx = match id {
-            RC => 23,
-            TUNE => 39,
-            _ => 45,
-        };
-        w.label(label, x, 415, dx);
-        w.combo(
-            id,
-            items,
-            c.flag(k).unwrap_or(UNSET),
-            false,
-            x + dx,
-            412,
-            width,
-        )
-    }
-    w.group("Фрагмент и нарезка", [12, 451, 822, 87]);
-    field(w, c, FROM, 25, 473, 80, 87);
+
+    w.caption(0, "Начало (чч:мм:сс):", [18, 438, 130, 16], REG);
+    w.check(
+        FROM,
+        "",
+        c.flag("split.start").is_some(),
+        [150, 438, 18, 18],
+    );
+    w.edit(FROM + 1, c.val("split.start"), 170, 438, 80);
     w.combo(
         LENGTH_MODE,
         &["Длительность", "До"],
         "Длительность",
         false,
-        203,
-        473,
-        129,
+        263,
+        437,
+        159,
     );
-    field(w, c, LENGTH, 343, 473, 71, 85);
+    w.check(
+        LENGTH,
+        "",
+        c.flag("split.length").is_some(),
+        [430, 438, 18, 18],
+    );
+    w.edit(LENGTH + 1, c.val("split.length"), 450, 438, 80);
     w.check(
         SILENT,
-        "По тишине",
+        "Разрезать по тишине",
         c.on("split.split_by_silence"),
-        519,
-        473,
-        110,
+        [18, 462, 145, 18],
     );
-    w.edit(SIL_DUR, c.get("split.silence_duration"), 632, 473, 51);
-    w.label("с", 687, 476, 19);
-    w.edit(SIL_DB, c.get("split.silence_threshold"), 713, 473, 103);
-    w.text(CLIP, "", 26, 505, 787);
-    w.group("Служба конвертации", [12, 543, 822, 86]);
+    w.caption(0, "Мин. тишина (сек):", [170, 464, 115, 16], REG);
+    w.edit(SIL_DUR, c.get("split.silence_duration"), 287, 462, 45);
+    w.caption(0, "Порог тишины:", [340, 464, 86, 16], REG);
+    w.edit(SIL_DB, c.get("split.silence_threshold"), 426, 462, 55);
+    w.caption(CLIP, "", [18, 486, 750, 34], REG);
+
     w.check(
         REMOTE,
         "Считать на сервере",
         c.on("remote.enabled"),
-        25,
-        564,
-        175,
+        [18, 548, 300, 18],
     );
-    w.label("Устройство", 235, 568, 99);
+    w.caption(0, "Считать:", [330, 550, 60, 16], REG);
     w.combo(
         PREFER,
         &["auto", "gpu", "cpu"],
         c.get("remote.prefer"),
         false,
-        334,
-        564,
-        108,
+        392,
+        547,
+        90,
     );
-    w.label("Ждать карту, с", 501, 568, 133);
-    w.edit(WAIT, c.get("remote.wait_timeout"), 634, 564, 182);
-    w.group("Распознавание речи вместо конвертации", [12, 634, 822, 86]);
-    w.check(ASR, "Распознавать", c.on("asr.enabled"), 25, 655, 132);
-    w.label("Язык", 165, 658, 44);
+    w.caption(0, "Ждать карту, сек:", [498, 550, 126, 16], REG);
+    w.edit(WAIT, c.get("remote.wait_timeout"), 626, 547, 70);
+    w.caption(0, "Адрес:", [18, 579, 52, 16], REG);
+    w.edit(ENDPOINT, c.get("remote.endpoint"), 72, 576, 400);
+    w.caption(0, "Ключ:", [480, 579, 44, 16], REG);
+    w.edit(KEY, c.get("remote.api_key"), 528, 576, 200);
+
+    w.check(
+        ASR,
+        "Расшифровать вместо конвертации",
+        c.on("asr.enabled"),
+        [18, 644, 262, 18],
+    );
+    w.caption(0, "Язык:", [290, 646, 40, 16], REG);
     w.combo(
         LANG,
         &["ru", "en"],
         c.get("asr.language"),
-        true,
-        209,
-        655,
-        70,
+        false,
+        332,
+        643,
+        56,
     );
     w.check(
         DIAR,
-        "Разметка говорящих",
+        "Размечать говорящих",
         c.on("asr.diarize"),
-        295,
-        655,
-        181,
+        [402, 644, 150, 18],
     );
-    w.label("Число", 480, 659, 51);
-    w.edit(PEOPLE, c.get("asr.num_speakers"), 535, 655, 45);
-    w.label("Дорожка", 595, 659, 73);
-    w.edit(ASR_TRACK, c.get("asr.audio_track"), 668, 655, 45);
-    w.button(RESTORE, "Из JSON…", [721, 654, 95, 25]);
-    for (id, key, pwd, api, y) in [
-        (ENDPOINT, "remote.endpoint", KEY, "remote.api_key", 594),
-        (ASR_ENDPOINT, "asr.endpoint", ASR_KEY, "asr.api_key", 685),
-    ] {
-        w.label("Адрес", 25, y + 3, 58);
-        w.edit(id, c.get(key), 85, y, 421);
-        w.label("Ключ", 519, y + 3, 52);
-        w.edit(pwd, c.get(api), 570, y, 246)
-    }
-    w.button(RESULTS, "Папка результата", [12, 730, 180, 34]);
-    w.child(
+    w.caption(0, "Сколько говорящих:", [558, 646, 114, 16], REG);
+    w.edit(PEOPLE, c.get("asr.num_speakers"), 674, 643, 40);
+    w.caption(0, "Адрес:", [18, 673, 52, 16], REG);
+    w.edit(ASR_ENDPOINT, c.get("asr.endpoint"), 72, 670, 274);
+    w.caption(0, "Ключ:", [354, 673, 44, 16], REG);
+    w.edit(ASR_KEY, c.get("asr.api_key"), 398, 670, 194);
+    w.caption(0, "№ дорожки:", [600, 673, 105, 18], REG);
+    w.edit(ASR_TRACK, c.get("asr.audio_track"), 705, 670, 55);
+
+    w.check(
+        KEEP_EXT,
+        "Оставлять старое расширение файла в названии",
+        c.on("other.save_old_extension"),
+        [18, 720, 400, 18],
+    );
+    w.caption(LABEL + FORMATS, "Формат файлов:", [18, 744, 100, 16], REG);
+    w.edit(FORMATS, c.get("other.format_files_in"), 120, 744, 648);
+    w.caption(LABEL + STYLE, "Стиль субтитров:", [18, 768, 100, 16], REG);
+    w.edit(STYLE, c.get("other.subtitles_style"), 120, 768, 648);
+
+    w.push(RESULTS, "Папка результата", [10, 724, 154, 30], SEGOE);
+    w.push(
         START,
-        "BUTTON",
         "Начать перекодирование",
-        [202, 730, 291, 34],
-        WS_TABSTOP | BS_OWNERDRAW as u32,
-        BOLD,
+        [174, 724, 260, 30],
+        START_FONT,
     );
-    w.button(STOP, "Остановить", [503, 730, 163, 34]);
-    w.button(LOG, "Журнал…", [676, 730, 158, 34]);
+    w.push(STOP, "Остановить", [446, 724, 170, 30], STOP_FONT);
+    w.push(DOCTOR, "Проверить окружение", [630, 724, 150, 30], REG);
     w.enable(RESULTS, false);
     w.enable(STOP, false);
-    w.text(CURRENT, "Текущий файл", 14, 775, 433);
-    w.text(TOTAL, "Всего файлов", 14, 800, 433);
-    for (id, y) in [(PROGRESS, 774), (OVERALL, 799)] {
-        w.child(id, "msctls_progress32", "", [450, y, 384, 18], 0, REG);
+    w.caption(CURRENT, "", [18, 776, 750, 16], LARGE);
+    w.caption(TOTAL, "", [18, 818, 750, 16], LARGE);
+    for (id, y) in [(PROGRESS, 796), (OVERALL, 838)] {
+        w.child(
+            id,
+            "msctls_progress32",
+            "",
+            [18, y, 750, 18],
+            WS_TABSTOP,
+            REG,
+        );
     }
-    w.text(STATUS, "Готов к работе", 14, 825, 817);
-    w.label("Команда", 14, 853, 78);
+    w.caption(STATUS, "", [18, 862, 750, 16], REG);
+    w.caption(COMMAND_LABEL, "Команда:", [18, 882, 60, 16], REG);
     w.child(
         COMMAND,
         "EDIT",
         "",
-        [92, 849, 742, 24],
+        [78, 880, 690, 20],
         (ES_AUTOHSCROLL | ES_READONLY) as u32 | WS_TABSTOP,
-        REG,
+        MONO,
     );
+    // Place the borders behind all tab stops so a repaint or a click on the
+    // expanded section never covers the fields inside it.
+    w.group(OPTIONS, "Опции", 106, 128);
+    w.group(ENCODING, "Настройки кодирования", 240, 130);
+    w.group(PLAYBACK, "Скорость воспроизведения", 374, 42);
+    w.group(SPLIT, "Настройки разреза файлов", 420, 106);
+    w.group(SERVER, "Сервер конвертации", 530, 92);
+    w.group(SPEECH, "Распознавание речи (ASR)", 626, 72);
+    w.group(MORE, COLLAPSED, 702, 18);
+    w.group(PROGRESS_BOX, "Прогресс", 758, 168);
+    layout(top, w, false);
 }
 pub fn run() -> Result<()> {
     let mut c = Config::load(env::current_exe()?.parent().unwrap().into())?;
     prepare_choices(&mut c);
-    init(&c.base)?;
-    let w = Window::new(null_mut(), TITLE, 846, 885)?;
-    form(&w, &c);
-    w.show();
+    let _graphics = init(&c.base)?;
+    let top = Window::new(null_mut(), TITLE, 820, 1022)?;
+    let w = panel(&top)?;
+    form(&top, &w, &c);
+    sync(&w, 0);
+    top.show();
     w.focus(SRC);
-    event_loop(w, c)
+    w.send(SRC, EM_SETSEL, 0, -1);
+    event_loop(top, w, c)
 }
 
 mod dialog;
@@ -522,7 +633,6 @@ fn prepare_choices(c: &mut Config) {
     for (key, pattern, default) in [
         ("audio.codec", r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$", "aac"),
         ("audio.channels", r"^0*[1-9][0-9]*$", "2"),
-        ("audio.normalize", "^(loudnorm|dynaudnorm)$", "loudnorm"),
         ("video.codec", r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$", "libx264"),
         ("video.rotation", "^[0-3]$", "2"),
         ("video.subtitles", "^(meta|burn)$", "burn"),
@@ -561,7 +671,7 @@ fn prepare_choices(c: &mut Config) {
             };
             c.set(key, format!("{sign}{default}"));
             c.warnings.push(format!(
-                "{key} — недопустимое значение. В форме выбрано {default}"
+                "WARN: {key} — недопустимое значение, в форме выбрано {default}"
             ));
         } else if let Some((_, _, _, items)) = FIELDS.iter().find(|f| f.1 == key)
             && !items
@@ -585,73 +695,56 @@ fn length(w: &Window) -> Result<String> {
     }
 }
 fn sync(w: &Window, changed: i32) {
-    if (MERGE..=AUDIO).contains(&changed) && w.checked(changed) {
-        for id in MERGE..=AUDIO {
+    if matches!(changed, COPY | AUDIO | EXTRACT) && w.checked(changed) {
+        for id in [COPY, AUDIO, EXTRACT] {
             if id != changed {
                 w.mark(id, false)
             }
         }
     }
-    if changed == VBIT && w.checked(VBIT) {
-        w.mark(QUALITY, false)
-    }
-    if w.checked(QUALITY) {
+    let encode = !w.checked(COPY) && !w.checked(EXTRACT);
+    let video = encode && !w.checked(AUDIO);
+    if video && w.checked(QUALITY) {
         w.mark(VBIT, false)
     }
-    let asr = w.checked(ASR);
-    let files = !asr && !w.checked(MERGE) && !w.checked(EXTRACT) && !w.checked(FRAMES);
-    let sound = files && !w.checked(COPY);
-    let video = sound && !w.checked(AUDIO);
-    let gpu = w.index(GPU);
-    for id in MERGE..=AUDIO {
-        w.enable(id, !asr)
-    }
     for &(id, _, _, _) in FIELDS {
-        let on = match id {
-            FROM | LENGTH | THREADS => files,
-            ACODEC..=NORM | SPEED => sound,
-            _ => video,
-        };
-        w.enable(id, on);
-        w.enable(
-            id + 1,
-            on && !(id == VBIT && w.checked(QUALITY) || id == QUALITY && w.checked(VBIT)),
-        );
+        if !(ACODEC..=CONTAINER).contains(&id) {
+            continue;
+        }
+        let enabled = if id <= NORM { encode } else { video };
+        let edit =
+            enabled && !(id == VBIT && w.checked(QUALITY) || id == QUALITY && w.checked(VBIT));
+        w.enable(id, enabled);
+        w.enable(id + 1, edit);
+        w.color(LABEL + id, if edit { 0 } else { 0xc8c8c8 });
     }
-    for id in [ASPECT, TRACK, GPU] {
-        w.enable(id, video)
+    for id in [SPEED, SPEED + 1, GPU, ASPECT] {
+        w.enable(id, encode)
     }
+    for id in [ENCODING, PLAYBACK, LABEL + SPEED, LABEL + TRACK, PROFILE] {
+        w.color(id, if encode { 0 } else { 0xc8c8c8 })
+    }
+    let gpu = w.index(GPU);
     for id in [PRESET, TUNE, RC] {
-        w.enable(id, video && gpu > 0 && (gpu == 1 || id == PRESET))
+        let visible = gpu == 1 || gpu == 2 && id == PRESET;
+        w.visible(id, visible);
+        w.visible(LABEL + id, visible);
     }
-    for id in [FRAME_MODE, FRAME_VALUE, ESTIMATE] {
-        w.enable(id, !asr)
-    }
-    for id in [SILENT, SIL_DUR, SIL_DB] {
-        w.enable(id, files)
-    }
-    w.enable(LENGTH_MODE, files && w.checked(FROM));
+    w.enable(LENGTH_MODE, w.checked(FROM));
     if !w.checked(FROM) {
         w.send(LENGTH_MODE, CB_SETCURSEL, 0, 0);
     }
-    for id in [REMOTE, PREFER, WAIT, ENDPOINT, KEY] {
-        w.enable(id, video)
-    }
-    w.set(
-        START,
-        if asr {
-            "Начать распознавание"
-        } else {
-            "Начать перекодирование"
-        },
-    );
     let hint = if w.checked(FROM) && w.checked(LENGTH) {
         match length(w) {
-            Ok(len) => format!("Начало {}    •    Длительность {len}", w.get(FROM + 1)),
-            Err(e) => e.to_string(),
+            Ok(len) if !len.is_empty() => format!(
+                "Начало {}    •    Длительность {}",
+                w.get(FROM + 1),
+                len.replace('-', ":")
+            ),
+            _ => "Укажите конец позже начала в формате чч:мм:сс.".into(),
         }
     } else {
-        "Для нарезки включите только длину. Для одного фрагмента укажите начало и длительность или конец.".into()
+        "Для нарезки на части включите только длительность. Для одного фрагмента включите начало и задайте длительность или конец.".into()
     };
     w.set(CLIP, &hint);
 }
@@ -748,10 +841,11 @@ enum Notice {
     Gpu(String, String, Result<String>),
     Estimate(Result<String>),
 }
-fn probe(w: &Window, c: &Config, send: &Sender<Notice>) {
+fn probe(top: &Window, c: &Config, send: &Sender<Notice>) {
+    top.set(VERSION, "ffmpeg: определяется...");
+    top.color(VERSION, 0x696969);
     let tx = send.clone();
     let ff = c.ff.clone();
-    w.enable(UPDATE, false);
     thread::spawn(move || {
         let s = media::version(&ff, &AtomicBool::new(false)).unwrap_or_default();
         let _ = tx.send(Notice::Version(s));
@@ -759,14 +853,34 @@ fn probe(w: &Window, c: &Config, send: &Sender<Notice>) {
 }
 fn gpu_probe(w: &Window, c: &Config, send: &Sender<Notice>) {
     w.set(HW_STATUS, "");
-    let Ok(next) = snapshot(w, c) else { return };
+    let mut next = c.clone();
     if w.index(GPU) == 0 || !next.ff.is_file() {
         return;
     }
     let name = w.get(GPU);
     let codec = w.get(VCODEC + 1);
+    // The form probes the family shown by the combo, even when the
+    // checkbox is off. The encoder still uses the actual checked settings.
+    next.set(
+        "gpu.hw_accel",
+        if w.index(GPU) == 1 {
+            "+nvidia"
+        } else {
+            "+intel"
+        },
+    );
+    let shown = codec.to_ascii_lowercase();
+    next.set(
+        "video.codec",
+        if shown.contains("x265") || shown.contains("hevc") {
+            "+libx265"
+        } else if shown.contains("av1") {
+            "+libsvtav1"
+        } else {
+            "+libx264"
+        },
+    );
     let tx = send.clone();
-    w.set(HW_STATUS, "Проверяю аппаратный кодек…");
     thread::spawn(move || {
         let _ = tx.send(Notice::Gpu(
             name,
@@ -798,7 +912,9 @@ fn updates(c: &Config, current: &str) -> Result<(String, bool)> {
             "-q",
             "-fsS",
             "--max-time",
-            "10",
+            "8",
+            "--user-agent",
+            "ffmpeg-gui/1.0",
             "https://www.gyan.dev/ffmpeg/builds/release-version",
         ],
         12,
@@ -808,9 +924,10 @@ fn updates(c: &Config, current: &str) -> Result<(String, bool)> {
     let version = s.trim();
     let latest = numeric_version(version).context("Неизвестный ответ сервера")?;
     Ok(match numeric_version(current) {
-        Some(v) if v >= latest => ("Обновлений нет".into(), false),
+        Some(v) if v >= latest => (format!("актуально ({version})"), false),
         Some(_) => (format!("Скачать {version}"), true),
-        None => (format!("Релиз {version}"), true),
+        None if current.is_empty() => (format!("Скачать {version}"), true),
+        None => (format!("релиз {version}"), true),
     })
 }
 fn estimate(c: &Config) -> Result<String> {
@@ -845,6 +962,10 @@ fn estimate(c: &Config) -> Result<String> {
 
 struct App {
     w: Window,
+    top: Window,
+    expanded: bool,
+    update_available: bool,
+    current_file: String,
     c: Config,
     version: String,
     send: Sender<Notice>,
@@ -861,18 +982,34 @@ impl App {
     fn launch(&mut self) -> Result<()> {
         let w = &self.w;
         let mut job = snapshot(w, &self.c)?;
+        if w.get(SRC).trim().is_empty() || !job.src().is_dir() {
+            w.alert(
+                "Ошибка",
+                &format!("Папка источника не найдена:\n{}", w.get(SRC)),
+                MB_ICONERROR,
+            );
+            return Ok(());
+        }
         job.validate()?;
         if job.mode() != Mode::Asr {
             let modes: Vec<_> = MODES
                 .iter()
                 .filter(|(k, _, _)| job.on(k))
-                .map(|(_, _, s)| *s)
+                .map(|(_, mode, s)| match mode {
+                    Mode::Merge => "объединение файлов",
+                    Mode::Extract => "извлечение аудио без перекодирования",
+                    Mode::Frames => "извлечение кадров",
+                    Mode::Copy => "копирование кодеков",
+                    Mode::Audio => "только аудио",
+                    _ => *s,
+                })
                 .collect();
             if modes.len() > 1
                 && !w.alert(
                     "Конфликт режимов",
                     &format!(
-                        "Включено несколько режимов. Применить только «{}»?",
+                        "Включено несколько взаимоисключающих режимов:\n\n  - {}\n\nБудет применён только «{}», остальные проигнорированы.\n\nПродолжить?",
+                        modes.join("\n  - "),
                         modes[0]
                     ),
                     MB_YESNO | MB_ICONWARNING,
@@ -888,7 +1025,7 @@ impl App {
                 && w.alert(
                     "ASR",
                     &format!(
-                        "Включить в этот запуск дополнительные записи WAV, FLAC и Opus ({extra})?"
+                        "Включить записи диктофона в этот запуск? Дополнительных WAV, FLAC и Opus: {extra}."
                     ),
                     MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
                 )
@@ -906,15 +1043,16 @@ impl App {
         self.dest = job.dest();
         self.index = 0;
         self.count = 0;
-        w.set(CURRENT, "Подготовка…");
-        w.set(STATUS, "Проверка настроек и инструментов");
+        self.current_file.clear();
+        w.set(CURRENT, "Запуск...");
+        w.set(TOTAL, "");
+        w.set(STATUS, "");
         w.set(COMMAND, "");
         for id in [PROGRESS, OVERALL] {
             w.send(id, PBM_SETPOS, 0, 0);
         }
-        for id in [START, RESULTS, FILES, MORE, PROFILE, RESTORE, LOG] {
-            w.enable(id, false)
-        }
+        w.enable(START, false);
+        w.enable(RESULTS, false);
         w.enable(STOP, true);
         let send = self.events.clone();
         thread::spawn(move || {
@@ -929,13 +1067,17 @@ impl App {
         match id {
             SRC => {
                 self.c.selected.clear();
-                w.set(SELECTION, "Вся папка с подпапками")
+                w.set(SELECTION, SOURCE_CAPTION)
             }
-            BROWSE_SRC => w.choose_folder(SRC),
-            BROWSE_DST => w.choose_folder(DEST),
+            BROWSE_SRC => w.choose_folder(SRC, Some("Select source folder")),
+            BROWSE_DST => w.choose_folder(DEST, Some("Select destination folder")),
             MORE => {
-                dialog::more(w, &mut self.c)?;
-                probe(w, &self.c, &self.send)
+                self.expanded = !self.expanded;
+                layout(&self.top, w, self.expanded)
+            }
+            PATHS => {
+                dialog::paths(w, &mut self.c)?;
+                probe(&self.top, &self.c, &self.send)
             }
             PROFILE => {
                 dialog::profiles(w)?;
@@ -981,19 +1123,29 @@ impl App {
                     preset = "p5"
                 }
                 w.items(PRESET, if intel { QSV } else { PRESETS }, preset);
-                gpu_probe(w, &self.c, &self.send);
+                let info = match w.index(GPU) {
+                    1 => {
+                        "Кодеки автоматически заменяются: libx264->h264_nvenc, libx265->hevc_nvenc, libsvtav1->av1_nvenc"
+                    }
+                    2 => {
+                        "Кодеки автоматически заменяются: libx264->h264_qsv, libx265->hevc_qsv, libsvtav1->av1_qsv"
+                    }
+                    _ => "",
+                };
+                w.color(HW_STATUS, 0);
+                w.set(HW_STATUS, info);
                 sync(w, id)
             }
-            id if id == VCODEC + 1 => gpu_probe(w, &self.c, &self.send),
             DOCTOR => {
                 w.alert(
                     "Проверка окружения",
-                    &doctor(&snapshot(w, &self.c)?),
+                    &dialog::environment(w, &self.c),
                     MB_ICONINFORMATION,
                 );
             }
             UPDATE => {
-                w.enable(UPDATE, false);
+                self.top.enable(UPDATE, false);
+                self.top.set(UPDATE, "Запрос...");
                 let tx = self.send.clone();
                 let version = self.version.clone();
                 let c = self.c.clone();
@@ -1001,7 +1153,9 @@ impl App {
                     let _ = tx.send(Notice::Update(updates(&c, &version)));
                 });
             }
-            DOWNLOAD => w.open("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"),
+            DOWNLOAD if self.update_available => {
+                w.open("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip")
+            }
             RESTORE => {
                 if let Some(path) = w.select_file("Данные ASR\0*.asr.json\0\0") {
                     let txt = crate::asr::restore(&path)?;
@@ -1044,7 +1198,6 @@ impl App {
     fn cancel(&self) {
         if let Some(stop) = &self.stop {
             stop.store(true, Ordering::Release);
-            self.w.set(STATUS, "Остановка…");
             self.w.enable(STOP, false)
         }
     }
@@ -1053,25 +1206,45 @@ impl App {
         match n {
             Notice::Version(v) => {
                 self.version = v;
-                w.set(
+                self.top.color(
+                    VERSION,
+                    if self.version.is_empty() {
+                        0x2222b2
+                    } else {
+                        0x006400
+                    },
+                );
+                self.top.set(
                     VERSION,
                     &format!(
                         "ffmpeg: {}",
                         if self.version.is_empty() {
-                            "не найден"
+                            "не найден в PATH"
                         } else {
                             &self.version
                         }
                     ),
                 );
-                w.enable(UPDATE, true);
-                gpu_probe(w, &self.c, &self.send)
+                if !self.version.is_empty() {
+                    gpu_probe(w, &self.c, &self.send)
+                }
             }
             Notice::Gpu(name, codec, r) if name == w.get(GPU) && codec == w.get(VCODEC + 1) => {
                 match r {
-                    Ok(n) => w.set(HW_STATUS, &format!("{n} доступен")),
+                    Ok(_) => (),
                     Err(_) => {
-                        w.set(HW_STATUS, "GPU недоступен. Выбран CPU");
+                        let hardware = if w.index(GPU) == 1 {
+                            "NVIDIA NVENC"
+                        } else {
+                            "Intel QSV"
+                        };
+                        w.color(HW_STATUS, 0x2222b2);
+                        w.set(
+                            HW_STATUS,
+                            &format!(
+                                "{hardware} недоступен (нет GPU/драйвера) — переключено на CPU"
+                            ),
+                        );
                         w.send(GPU, CB_SETCURSEL, 0, 0);
                         sync(w, 0)
                     }
@@ -1079,15 +1252,30 @@ impl App {
             }
             Notice::Gpu(..) => (),
             Notice::Update(r) => {
-                w.enable(UPDATE, true);
-                let (s, on) = r?;
-                w.set(DOWNLOAD, &s);
-                w.visible(DOWNLOAD, true);
-                w.enable(DOWNLOAD, on)
+                self.top.enable(UPDATE, true);
+                self.top.set(UPDATE, "Проверить обновления");
+                self.update_available = false;
+                match r {
+                    Ok((s, on)) => {
+                        self.update_available = on;
+                        self.top
+                            .color(DOWNLOAD, if on { 0xe16941 } else { 0x808080 });
+                        self.top.set(DOWNLOAD, &s);
+                    }
+                    Err(e) => {
+                        self.top.color(DOWNLOAD, 0x2222b2);
+                        self.top.set(DOWNLOAD, "ошибка запроса");
+                        self.top.alert(
+                            "Ошибка проверки обновлений",
+                            &e.to_string(),
+                            MB_ICONWARNING,
+                        );
+                    }
+                }
             }
             Notice::Estimate(r) => {
                 w.enable(ESTIMATE, true);
-                w.alert("Оценка кадров", &r?, MB_ICONINFORMATION);
+                w.alert("Оценка", &r?, MB_OK);
             }
         }
         Ok(())
@@ -1100,13 +1288,25 @@ impl App {
             Event::File(i, count, name) => {
                 self.index = i;
                 self.count = count;
+                if i == 1 {
+                    w.set(STATUS, &counts(0, 0, 0))
+                }
                 w.set(CURRENT, &name);
+                self.current_file = name;
                 w.set(TOTAL, &format!("Файл {i} из {count}"));
                 w.send(PROGRESS, PBM_SETPOS, 0, 0);
                 w.send(OVERALL, PBM_SETPOS, 100 * (i - 1) / count, 0);
             }
+            Event::Counts(ok, fail, skip) => w.set(STATUS, &counts(ok, fail, skip)),
             Event::Progress(phase, n) => {
-                w.set(STATUS, &format!("{phase}   {n}%"));
+                if self.current_file.is_empty() {
+                    w.set(CURRENT, &phase);
+                } else if matches!(phase.as_str(), "FFmpeg" | "Обработано" | "Часть 1/1")
+                {
+                    w.set(CURRENT, &self.current_file);
+                } else {
+                    w.set(CURRENT, &format!("{} · {phase}", self.current_file));
+                }
                 w.send(PROGRESS, PBM_SETPOS, n as usize, 0);
                 if let Some(total) =
                     (100 * self.index.saturating_sub(1) + n as usize).checked_div(self.count)
@@ -1116,40 +1316,49 @@ impl App {
             }
             Event::Done(result) => {
                 let stopped = self.stop.take().is_some_and(|s| s.load(Ordering::Acquire));
-                for id in [START, FILES, MORE, PROFILE, RESTORE, LOG] {
-                    w.enable(id, true)
-                }
+                w.enable(START, true);
                 w.enable(STOP, false);
-                let mut failed = false;
-                let message = match result {
+                w.set(TOTAL, &format!("Файлов: {} / {}", self.index, self.count));
+                w.send(
+                    PROGRESS,
+                    PBM_SETPOS,
+                    if self.count > 0 { 100 } else { 0 },
+                    0,
+                );
+                let mut error = None;
+                let heading = match result {
                     Ok(s) => {
-                        failed = !s.success();
-                        let text = s.text();
-                        self.results = s.results;
-                        if !failed {
-                            w.send(OVERALL, PBM_SETPOS, 100, 0);
+                        let mut report = counts(s.ok, s.failed, s.skipped);
+                        if s.fallback > 0 {
+                            report += &format!("   Локально после сбоя службы: {}", s.fallback)
                         }
-                        text
+                        w.set(STATUS, &report);
+                        if s.failed > 0 {
+                            error = Some(format!("Файлов с ошибками: {}", s.failed));
+                            "Ошибка"
+                        } else if self.count == 0 {
+                            "Входных файлов нет"
+                        } else {
+                            self.results = s.results;
+                            w.send(OVERALL, PBM_SETPOS, 100, 0);
+                            if s.fallback > 0 {
+                                "Готово с локальной обработкой"
+                            } else {
+                                "Готово"
+                            }
+                        }
                     }
-                    Err(_) if stopped => "Остановлено".into(),
+                    Err(_) if stopped => "Отменено",
                     Err(e) => {
-                        failed = true;
-                        format!("{e:#}")
+                        error = Some(format!("{e:#}"));
+                        "Ошибка"
                     }
                 };
                 w.enable(RESULTS, !self.results.is_empty());
-                w.set(
-                    CURRENT,
-                    if stopped {
-                        "Остановлено"
-                    } else if failed {
-                        "Завершено с ошибками"
-                    } else {
-                        "Готово"
-                    },
-                );
-                w.set(STATUS, &message);
-                if failed && !self.closing {
+                w.set(CURRENT, heading);
+                if let Some(message) = error
+                    && !self.closing
+                {
                     let reason = self
                         .log
                         .iter()
@@ -1158,14 +1367,22 @@ impl App {
                         .cloned()
                         .unwrap_or_default();
                     self.log.push(message.clone());
-                    w.alert(TITLE, &format!("{message}\n{reason}"), MB_ICONERROR);
+                    w.alert(
+                        "Ошибка скрипта",
+                        &format!("{message}\n{reason}"),
+                        MB_ICONERROR,
+                    );
                 }
             }
         }
     }
 }
 
-fn event_loop(mut w: Window, c: Config) -> Result<()> {
+fn counts(ok: usize, fail: usize, skip: usize) -> String {
+    format!("OK: {ok}   Ошибки: {fail}   Пропущено: {skip}")
+}
+
+fn event_loop(top: Window, mut w: Window, c: Config) -> Result<()> {
     let (send, rx) = mpsc::channel();
     let (events, worker) = mpsc::channel();
     w.tooltips(&[
@@ -1182,21 +1399,20 @@ fn event_loop(mut w: Window, c: Config) -> Result<()> {
             DRY,
             "Показать план без создания результатов. Включённые службы проверяются по сети.",
         ),
-        (
-            RESTORE,
-            "Восстановить отсутствующий TXT из .asr.json без сети.",
-        ),
         (SILENT, "Сдвигать границы частей к ближайшим паузам."),
         (FROM + 1, "чч:мм:сс"),
         (LENGTH + 1, "чч:мм:сс"),
     ]);
-    sync(&w, 0);
-    probe(&w, &c, &send);
+    probe(&top, &c, &send);
     if !c.warnings.is_empty() {
-        w.alert("Настройки", &c.warnings.join("\n"), MB_ICONWARNING);
+        w.alert("config.ini", &c.warnings.join("\n"), MB_ICONWARNING);
     }
     let mut app = App {
         w,
+        top,
+        expanded: false,
+        update_available: false,
+        current_file: String::new(),
         c,
         version: String::new(),
         send,
@@ -1210,7 +1426,7 @@ fn event_loop(mut w: Window, c: Config) -> Result<()> {
         count: 0,
     };
     unsafe {
-        let h = app.w.h;
+        let h = app.top.h;
         SetTimer(h, 1, 80, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -1225,11 +1441,21 @@ fn event_loop(mut w: Window, c: Config) -> Result<()> {
                 }
                 ACTION if msg.hwnd == h && !app.closing => {
                     if let Err(e) = app.action(msg.wParam as i32) {
-                        app.w.alert(TITLE, &format!("{e:#}"), MB_ICONWARNING);
+                        let title = match msg.wParam as i32 {
+                            START => "Проверка настроек",
+                            PROFILE => "Наборы",
+                            FILES => BATCH_TITLE,
+                            ESTIMATE => "Оценка",
+                            _ => TITLE,
+                        };
+                        app.w.alert(title, &format!("{e:#}"), MB_ICONWARNING);
                     }
                 }
+                WM_KEYDOWN if msg.wParam == b'L' as usize && GetKeyState(VK_CONTROL as i32) < 0 => {
+                    PostMessageW(h, ACTION, LOG as usize, 0);
+                }
                 WM_TIMER if msg.hwnd == h => {
-                    if !app.w.minimized() || app.closing {
+                    if !app.top.minimized() || app.closing {
                         for n in rx.try_iter() {
                             if let Err(e) = app.notice(n) {
                                 app.w.alert(TITLE, &format!("{e:#}"), MB_ICONWARNING);

@@ -59,14 +59,14 @@ pub fn scroll(h: HWND, bar: i32, code: i32, pos: i32) {
 
 pub struct Window {
     pub h: HWND,
-    fonts: [HFONT; 5],
+    fonts: Vec<HFONT>,
     tips: Vec<Vec<u16>>,
 }
 impl Drop for Window {
     fn drop(&mut self) {
         unsafe {
             DestroyWindow(self.h);
-            for font in self.fonts {
+            for &font in &self.fonts {
                 DeleteObject(font);
             }
         }
@@ -74,33 +74,40 @@ impl Drop for Window {
 }
 impl Window {
     pub fn from_handle(h: HWND, face: &str) -> Self {
+        Self::with_fonts(
+            h,
+            &[
+                (face, -13, 400),
+                (face, -13, 700),
+                ("Consolas", -12, 400),
+                (face, -11, 400),
+                ("Consolas", -11, 400),
+            ],
+        )
+    }
+    pub fn with_fonts(h: HWND, fonts: &[(&str, i32, i32)]) -> Self {
         unsafe {
-            let fonts = [
-                (-13, 400, false),
-                (-13, 700, false),
-                (-12, 400, true),
-                (-11, 400, false),
-                (-11, 400, true),
-            ]
-            .map(|(height, weight, mono)| {
-                let name = if mono { "Consolas" } else { face };
-                CreateFontW(
-                    height,
-                    0,
-                    0,
-                    0,
-                    weight,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET as u32,
-                    0,
-                    0,
-                    0,
-                    0,
-                    wide(name).as_ptr(),
-                )
-            });
+            let fonts = fonts
+                .iter()
+                .map(|&(name, height, weight)| {
+                    CreateFontW(
+                        height,
+                        0,
+                        0,
+                        0,
+                        weight,
+                        0,
+                        0,
+                        0,
+                        DEFAULT_CHARSET as u32,
+                        0,
+                        0,
+                        0,
+                        0,
+                        wide(name).as_ptr(),
+                    )
+                })
+                .collect();
             Self {
                 h,
                 fonts,
@@ -224,7 +231,7 @@ impl Window {
             }
         }
     }
-    pub fn choose_folder(&self, field: i32) {
+    pub fn choose_folder(&self, field: i32, title: Option<&str>) {
         unsafe extern "system" fn select(h: HWND, msg: u32, _p: isize, data: isize) -> i32 {
             if msg == BFFM_INITIALIZED {
                 unsafe {
@@ -235,9 +242,13 @@ impl Window {
         }
         unsafe {
             let path = wide(&self.get(field));
+            let title = title.map(wide);
             let info = BROWSEINFOW {
                 hwndOwner: self.h,
-                ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX,
+                lpszTitle: title.as_ref().map_or(null(), |t| t.as_ptr()),
+                ulFlags: BIF_RETURNONLYFSDIRS
+                    | BIF_NEWDIALOGSTYLE
+                    | if title.is_none() { BIF_EDITBOX } else { 0 },
                 lpfn: Some(select),
                 lParam: path.as_ptr() as _,
                 ..Default::default()

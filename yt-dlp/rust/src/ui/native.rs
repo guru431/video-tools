@@ -407,7 +407,7 @@ impl Window {
         }
     }
     pub fn browse_folder(&self) {
-        self.choose_folder(FOLDER)
+        self.choose_folder(FOLDER, None)
     }
     pub fn popup(&self, pos: isize, retry: bool, files: &[PathBuf]) -> usize {
         unsafe {

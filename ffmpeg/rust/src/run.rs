@@ -70,6 +70,7 @@ pub enum Event {
     Log(String),
     Command(String),
     File(usize, usize, String),
+    Counts(usize, usize, usize),
     Progress(String, u32),
     Done(Result<Summary>),
 }
@@ -382,6 +383,7 @@ impl Work {
                     }
                 }
             }
+            let _ = self.tx.send(Event::Counts(sum.ok, sum.failed, sum.skipped));
             self.progress("Обработано", 100);
         }
         sum.fallback = self.fallback.get();

@@ -1,31 +1,83 @@
 use super::*;
 use serde_json::{Value, json};
 
-pub fn more(parent: &Window, c: &mut Config) -> Result<()> {
-    let w = Window::new(parent.h, "Дополнительные настройки", 730, 207)?;
-    for (i, (label, value)) in [
-        ("FFmpeg", string(&c.ff)),
-        ("Форматы входа", c.get("other.format_files_in").into()),
-        ("Стиль субтитров", c.get("other.subtitles_style").into()),
-        ("Файл журнала", c.get("other.log_file").into()),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let y = 14 + 32 * i as i32;
-        w.label(label, 12, y + 4, 134);
-        w.edit(10 + i as i32, value, 151, y, if i == 0 { 505 } else { 565 });
+pub fn environment(w: &Window, c: &Config) -> String {
+    let remote = w.checked(REMOTE);
+    let asr = w.checked(ASR);
+    let mut lines = vec![format!("Каталог приложения: {}\n", c.base.display())];
+    lines.push(if c.ff.is_file(){ format!("ffmpeg:  есть — {}",c.ff.display()) }
+        else if remote{"ffmpeg:  НЕТ — тонкий клиент: считает служба. Локально недоступны проверка результата и определение длительности.".into()}
+        else{"ffmpeg:  НЕТ — конвертация невозможна. Положите ffmpeg.exe рядом с приложением или добавьте в PATH.".into()});
+    if remote {
+        let endpoint = w.get(ENDPOINT);
+        let ep = endpoint.trim();
+        lines.push(if ep.is_empty() {
+            "Адрес:   НЕ ЗАДАН — заполните поле адреса службы.".into()
+        } else if !valid("/v[0-9]+$", ep) {
+            format!("Адрес:   {ep} — БЕЗ версии API (/v1). Вероятен HTTP 404 на /capabilities.")
+        } else {
+            format!("Адрес:   {ep}")
+        });
+        lines.push(
+            if !w.get(KEY).trim().is_empty() || !c.get("remote.api_key_command").is_empty() {
+                "Ключ:    задан (значение не показываем)"
+            } else {
+                "Ключ:    НЕ ЗАДАН — служба откажет на первом запросе."
+            }
+            .into(),
+        );
+        if !c.curl.is_file() {
+            lines.push("curl:    НЕТ — служба конвертации недоступна.".into())
+        }
     }
+    if asr {
+        lines.push(if c.curl.is_file() {
+            format!("curl:    есть — {}", c.curl.display())
+        } else {
+            "curl:    НЕТ — распознавание речи не работает вовсе.".into()
+        });
+        let ep = w.get(ASR_ENDPOINT);
+        lines.push(if ep.trim().is_empty() {
+            "ASR:     адрес НЕ ЗАДАН — заполните поле адреса сервера распознавания.".into()
+        } else {
+            format!("ASR:     {}", ep.trim())
+        });
+        lines.push(
+            if !w.get(ASR_KEY).trim().is_empty() || !c.get("asr.api_key_command").is_empty() {
+                "Ключ ASR: задан (значение не показываем)"
+            } else {
+                "Ключ ASR: НЕ ЗАДАН — сервер откажет на первом запросе."
+            }
+            .into(),
+        );
+    }
+    let mut folders = c.clone();
+    folders.set("folders.source", w.get(SRC));
+    folders.set("folders.destination", w.get(DEST));
+    lines.push(format!(
+        "\nИсточник:   {}{}",
+        w.get(SRC),
+        if !w.get(SRC).is_empty() && folders.src().is_dir() {
+            ""
+        } else {
+            "   ← каталога НЕТ"
+        }
+    ));
+    lines.push(format!("Назначение: {}", w.get(DEST)));
+    if !w.get(DEST).is_empty() {
+        lines.push(state::report(&folders).unwrap_or_else(|e| format!("Хранилище состояния: {e}")))
+    }
+    lines.join("\n")
+}
+
+pub fn paths(parent: &Window, c: &mut Config) -> Result<()> {
+    let w = Window::new(parent.h, "Пути к FFmpeg и журналу", 730, 123)?;
+    w.label("FFmpeg", 12, 18, 134);
+    w.edit(10, &string(&c.ff), 151, 14, 505);
     w.button(14, "…", [661, 13, 55, 25]);
-    w.check(
-        15,
-        "Сохранять исходное расширение в имени файла",
-        c.on("other.save_old_extension"),
-        14,
-        143,
-        432,
-    );
-    w.button(16, "Применить", [554, 159, 162, 31]);
+    w.label("Файл журнала", 12, 50, 134);
+    w.edit(13, c.get("other.log_file"), 151, 46, 565);
+    w.button(16, "Применить", [554, 79, 162, 31]);
     w.modal(parent, |id| {
         match id {
             14 => {
@@ -41,10 +93,7 @@ pub fn more(parent: &Window, c: &mut Config) -> Result<()> {
                 } else {
                     c.base.join(name)
                 };
-                c.set("other.format_files_in", w.get(11));
-                c.set("other.subtitles_style", w.get(12));
                 c.set("other.log_file", w.get(13));
-                c.set("other.save_old_extension", yes(w.checked(15)));
                 return Ok(true);
             }
             _ => (),
@@ -53,32 +102,51 @@ pub fn more(parent: &Window, c: &mut Config) -> Result<()> {
     })
 }
 
+fn format_size(bytes: u64) -> String {
+    use windows_sys::Win32::Globalization::GetNumberFormatEx;
+    let value = format!("{:.2}", bytes as f64 / 1048576.);
+    let mut localized = [0u16; 64];
+    let n = unsafe {
+        GetNumberFormatEx(
+            std::ptr::null(),
+            0,
+            wide(&value).as_ptr(),
+            std::ptr::null(),
+            localized.as_mut_ptr(),
+            localized.len() as i32,
+        )
+    };
+    if n > 0 {
+        String::from_utf16_lossy(&localized[..n as usize - 1])
+    } else {
+        value
+    }
+}
+
 pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
     let files = state::inputs(c, true)?;
     ensure!(
         !files.is_empty(),
         "Нет файлов с расширениями из format_files_in"
     );
-    let w = Window::new(parent.h, "Состав пакета", 744, 480)?;
-    w.label(
-        "Щелчок по строке ставит или снимает отметку. Выделенные строки войдут в пакет.",
-        13,
-        10,
-        718,
-    );
+    let w = Window::new(parent.h, BATCH_TITLE, 700, 452)?;
     w.child(
-        10,
+        BATCH_LIST,
         "LISTBOX",
         "",
-        [13, 35, 718, 231],
+        [12, 12, 676, 244],
         WS_TABSTOP
             | WS_VSCROLL
             | WS_HSCROLL
-            | (LBS_MULTIPLESEL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
+            | (LBS_MULTIPLESEL
+                | LBS_NOTIFY
+                | LBS_NOINTEGRALHEIGHT
+                | LBS_OWNERDRAWFIXED
+                | LBS_HASSTRINGS) as u32,
         REG,
     );
     let mut sizes = vec![];
-    let mut width = 710;
+    let mut width = 0;
     let mut ordinary = c.clone();
     ordinary.set("asr.enabled", "no");
     let normal: std::collections::HashSet<_> =
@@ -86,31 +154,31 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
     for (i, p) in files.iter().enumerate() {
         let name = string(p.strip_prefix(c.src())?);
         width = width.max(name.chars().count() * 10);
-        w.send(10, LB_ADDSTRING, 0, wide(&name).as_ptr() as _);
+        w.send(BATCH_LIST, LB_ADDSTRING, 0, wide(&name).as_ptr() as _);
         let on = if c.selected.is_empty() {
             normal.contains(p)
         } else {
             c.selected.contains(p)
         };
-        w.send(10, LB_SETSEL, on as usize, i as _);
+        w.send(BATCH_LIST, LB_SETSEL, on as usize, i as _);
         sizes.push(state::size(p))
     }
-    w.send(10, LB_SETHORIZONTALEXTENT, width, 0);
-    w.text(11, "", 13, 274, 715);
+    w.send(BATCH_LIST, LB_SETHORIZONTALEXTENT, width, 0);
+    w.caption(11, "", [12, 267, 660, 22], REG);
     w.child(
         12,
         "EDIT",
-        "Выберите файл, чтобы увидеть номера и языки аудиодорожек.",
-        [13, 302, 718, 113],
+        "Выберите строку, чтобы увидеть номера и языки аудиодорожек.",
+        [12, 292, 676, 92],
         WS_VSCROLL | WS_TABSTOP | (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32,
         REG,
     );
-    w.button(13, "Снять отметки", [13, 432, 136, 32]);
-    w.button(14, "Вся папка", [157, 432, 133, 32]);
-    w.button(15, "Только отмеченные", [535, 432, 196, 32]);
+    w.push(13, "Снять отметки", [12, 404, 138, 30], REG);
+    w.push(14, "Вся папка", [160, 404, 145, 30], REG);
+    w.push(15, "Только отмеченные", [500, 404, 188, 30], REG);
     let selected = || -> Vec<usize> {
         let mut ids = vec![0i32; files.len()];
-        let n = w.send(10, LB_GETSELITEMS, ids.len(), ids.as_mut_ptr() as _);
+        let n = w.send(BATCH_LIST, LB_GETSELITEMS, ids.len(), ids.as_mut_ptr() as _);
         ids.into_iter()
             .take(n.max(0) as usize)
             .map(|i| i as usize)
@@ -121,10 +189,10 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
         w.set(
             11,
             &format!(
-                "Выбрано {} из {}    •    {:.2} МиБ",
+                "Выбрано {} из {}    •    {} МиБ",
                 chosen.len(),
                 files.len(),
-                chosen.iter().map(|&i| sizes[i]).sum::<u64>() as f64 / 1048576.
+                format_size(chosen.iter().map(|&i| sizes[i]).sum())
             ),
         );
     };
@@ -132,18 +200,15 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
     let mut choice = None;
     w.modal(parent, |id| {
         match id {
-            10 => {
+            BATCH_LIST => {
                 update();
-                if let Some(p) = files.get(w.send(10, LB_GETCARETINDEX, 0, 0) as usize) {
+                if let Some(p) = files.get(w.send(BATCH_LIST, LB_GETCARETINDEX, 0, 0) as usize) {
                     let tracks = Info::probe(c, p, &AtomicBool::new(false))?.tracks;
                     let mut lines = vec![format!(
                         "Звук видео: {}    •    ASR: №{}",
                         parent.get(TRACK),
                         parent.get(ASR_TRACK)
                     )];
-                    if tracks.is_empty() {
-                        lines.push("Звуковые дорожки не найдены".into())
-                    }
                     for (i, t) in tracks.iter().enumerate() {
                         lines.push(format!("№{}   {t}", i + 1))
                     }
@@ -151,7 +216,7 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
                 }
             }
             13 => {
-                w.send(10, LB_SETSEL, 0, -1);
+                w.send(BATCH_LIST, LB_SETSEL, 0, -1);
                 update()
             }
             14 => {
@@ -174,7 +239,7 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
     if let Some(paths) = choice {
         c.selected = paths;
         if c.selected.is_empty() {
-            parent.set(SELECTION, "Вся папка с подпапками")
+            parent.set(SELECTION, SOURCE_CAPTION)
         } else {
             parent.set(SELECTION, &w.get(11))
         }
@@ -252,26 +317,20 @@ pub fn profiles(parent: &Window) -> Result<()> {
     } else {
         vec![]
     };
-    let w = Window::new(parent.h, "Набор параметров кодирования", 420, 115)?;
+    let w = Window::new(parent.h, PROFILE_TITLE, 400, 105)?;
     let names: Vec<_> = list.iter().filter_map(|v| v["Name"].as_str()).collect();
-    w.combo(
-        10,
-        &names,
-        names.first().copied().unwrap_or(""),
-        true,
-        14,
-        15,
-        392,
-    );
-    w.button(11, "Применить", [14, 62, 185, 34]);
-    w.button(12, "Сохранить как…", [220, 62, 186, 34]);
+    w.combo(10, &names, "", true, 12, 14, 376);
+    w.push(12, "Сохранить как…", [211, 58, 177, 32], REG);
+    w.push(11, "Применить", [12, 58, 175, 32], REG);
     w.modal(parent, |id| {
         if !matches!(id, 11 | 12) {
             return Ok(false);
         }
         let name = w.get(10);
         let name = name.trim();
-        ensure!(!name.is_empty(), "Введите имя набора");
+        if name.is_empty() {
+            return Ok(true);
+        }
         let existing = list.iter().position(|v| {
             v["Name"]
                 .as_str()
@@ -286,7 +345,7 @@ pub fn profiles(parent: &Window) -> Result<()> {
             let entry = profile_data(parent, name);
             if let Some(i) = existing {
                 if !w.alert(
-                    TITLE,
+                    "Наборы",
                     &format!("Заменить набор «{name}»?"),
                     MB_YESNO | MB_ICONQUESTION,
                 ) {

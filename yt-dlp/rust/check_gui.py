@@ -18,6 +18,7 @@ import win32api
 import win32con as wc
 import win32event
 import win32gui as gui
+import win32job
 import win32process
 
 APP = Path(__file__).resolve().parents[1]
@@ -200,8 +201,11 @@ def exercise_winforms(hwnd, url, dest):
 
 @contextmanager
 def launch(exe, env, startup):
-    process, _, pid, _ = win32process.CreateProcess(
-        str(exe), f'"{exe}"', None, None, False, wc.CREATE_UNICODE_ENVIRONMENT,
+    flags = wc.CREATE_UNICODE_ENVIRONMENT
+    if exe.name == NAME:
+        flags |= wc.CREATE_SUSPENDED
+    process, thread, pid, _ = win32process.CreateProcess(
+        str(exe), f'"{exe}"', None, None, False, flags,
         env, str(exe.parent.parent), startup)
 
     def form():
@@ -211,9 +215,16 @@ def launch(exe, env, startup):
         return None
 
     try:
+        if exe.name == NAME:
+            # Start counting before the GUI runs. TotalProcesses includes children that already exited.
+            job = win32job.CreateJobObject(None, f"DownloaderR-startup-{pid}")
+            win32job.AssignProcessToJobObject(job, process)
+            win32process.ResumeThread(thread)
         hwnd = wait(form, "no application window")
         if exe.name == NAME:
             wait(lambda: gui.IsWindowEnabled(gui.GetDlgItem(hwnd, 102)), "version check")
+            counts = win32job.QueryInformationJobObject(job, win32job.JobObjectBasicAccountingInformation)
+            assert counts["TotalProcesses"] == 1, f"Unexpected processes at startup: {counts}"
         yield hwnd
         gui.PostMessage(hwnd, wc.WM_CLOSE, 0, 0)
         assert win32event.WaitForSingleObject(process, 5000) == 0
@@ -270,9 +281,13 @@ def check(root):
     downloader = tools / "yt-dlp.exe"
     shutil.copyfile(external_tool(downloader.name), downloader)
     with launch(exe, env, startup) as hwnd:
-        assert control_text(hwnd, 101) not in ("yt-dlp: н/д", "yt-dlp: ...")
+        version = control_text(hwnd, 101)
+    assert version == "yt-dlp: " + run_tool(downloader, "--version").decode().strip(), version
 
     local = base / downloader.name
+    local.write_bytes(b"no version resource")
+    with launch(exe, env, startup) as hwnd:
+        assert control_text(hwnd, 101) == "yt-dlp: н/д"
     shutil.copyfile(downloader, local)
     for name in ("ffmpeg.exe", "ffprobe.exe"):
         shutil.copyfile(external_tool(name), base / name)

@@ -27,8 +27,7 @@ pub const CYAN: u32 = 0xffff00;
 pub const GRAY: u32 = 0x696969;
 
 pub enum Event {
-    Ready(Box<Tools>),
-    Version(String),
+    Ready(Box<Tools>, Option<String>),
     Update(Result<(String, String)>),
     Log(String, u32),
     Progress(usize),

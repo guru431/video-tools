@@ -1,12 +1,5 @@
 mod native;
-use crate::{
-    config::*,
-    jobs::*,
-    process::{command, execute},
-    tools::*,
-    translate::Mix,
-    wide,
-};
+use crate::{config::*, jobs::*, process::command, tools::*, translate::Mix, wide};
 use anyhow::{Result, ensure};
 use native::*;
 use std::{
@@ -795,16 +788,14 @@ impl App {
         for _ in 0..150 {
             let Ok(event) = self.rx.try_recv() else { break };
             match event {
-                Event::Ready(tools) => {
+                Event::Ready(tools, version) => {
                     self.tools = Some(*tools);
+                    self.version = version.unwrap_or_else(|| "н/д".into());
+                    self.w.set(VERSION, &format!("yt-dlp: {}", self.version));
+                    self.w.enable(CHECK, true);
                     self.w.enable(DOCTOR, true);
                     self.progress();
                     self.controls();
-                }
-                Event::Version(v) => {
-                    self.version = v;
-                    self.w.set(VERSION, &format!("yt-dlp: {}", self.version));
-                    self.w.enable(CHECK, true);
                 }
                 Event::Update(result) => {
                     self.w.enable(CHECK, true);
@@ -1081,21 +1072,8 @@ pub fn run() -> Result<()> {
     }
     thread::spawn(move || {
         let tools = Tools::load(base);
-        let mut cmd = command(&tools.paths[DLP]);
-        cmd.current_dir(&tools.base).arg("--version");
-        if tx.send(Event::Ready(Box::new(tools))).is_err() {
-            return;
-        }
-        let mut version = String::new();
-        let _ = execute(&mut cmd, &AtomicBool::new(false), 20, |err, s| {
-            if !err {
-                version = s.trim().into()
-            }
-        });
-        if version.is_empty() {
-            version = "н/д".into()
-        }
-        let _ = tx.send(Event::Version(version));
+        let version = tools.yt_dlp_version();
+        let _ = tx.send(Event::Ready(Box::new(tools), version));
     });
     app.pump();
     Ok(())

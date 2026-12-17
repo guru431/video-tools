@@ -41,6 +41,7 @@ bash tests/ffmpeg/test_30_rust.sh      # Конвертер на Rust для Win
 | `tests/config-key-contract.yaml` | Контракт ключей `config.ini` ↔ реальность |
 
 Тесты [конвертера](../ffmpeg/rust/README.md) и [загрузчика](../yt-dlp/rust/README.md) на Rust входят в полный уровень на Windows с Cargo.
+Сквозные проверки обеих программ сверяют контрольную сумму в заголовке PE через Windows ImageHlp.
 Конвертер проверяет соответствие настроек, команды FFmpeg, откат при сбое публикации,
 порядок полей запроса и побайтовое совпадение расшифровок с [фикстурами ASR](fixtures/asr/).
 Для сквозной проверки конвертера используйте `python ffmpeg/rust/check_gui.py`

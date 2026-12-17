@@ -1,9 +1,11 @@
 """Build the Windows GUI with its icon, version and application manifest."""
 from pathlib import Path
-from ctypes import WinDLL, WinError, c_void_p, c_wchar_p, c_int, c_uint, c_ushort
+from ctypes import (WinDLL, WinError, POINTER, addressof, byref, c_char, c_int,
+                    c_uint, c_ushort, c_void_p, c_wchar_p)
 import argparse
 import hashlib
 import json
+import mmap
 import os
 import struct
 import subprocess
@@ -16,6 +18,9 @@ update = kernel.UpdateResourceW
 update.argtypes = [c_void_p, c_void_p, c_void_p, c_ushort, c_void_p, c_uint]
 end = kernel.EndUpdateResourceW
 end.argtypes = [c_void_p, c_int]
+checksum_mapped_file = WinDLL("imagehlp", use_last_error=True).CheckSumMappedFile
+checksum_mapped_file.argtypes = [c_void_p, c_uint, POINTER(c_uint), POINTER(c_uint)]
+checksum_mapped_file.restype = c_void_p
 
 
 def align(data):
@@ -83,6 +88,16 @@ def resources(path, product, tool, icon_file):
         raise WinError()
 
 
+def pe_checksum(image):
+    base = addressof(c_char.from_buffer(image))
+    stored, computed = c_uint(), c_uint()
+    header = checksum_mapped_file(base, len(image), byref(stored), byref(computed))
+    if not header:
+        raise WinError()
+    # PE signature (4), COFF header (20), then 64 bytes to OptionalHeader.CheckSum.
+    return header - base + 4 + 20 + 64, stored.value, computed.value
+
+
 def build(here, product, tool):
     app = here.parent
     name = f"_Video{product}R_v22.exe"
@@ -97,6 +112,10 @@ def build(here, product, tool):
         exe = Path(stage) / name
         exe.write_bytes(target.read_bytes())
         resources(exe, product, tool, app / f"{product.lower()}.ico")
+        with exe.open("r+b") as stream, mmap.mmap(stream.fileno(), 0) as image:
+            offset, _, computed = pe_checksum(image)
+            struct.pack_into("<I", image, offset, computed)
+            image.flush()
         with exe.open("rb") as stream:
             sha = hashlib.file_digest(stream, "sha256").hexdigest()
         manifest = {"file": name, "sha256": sha, "version": "22.0.0.0"}

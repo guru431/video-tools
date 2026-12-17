@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import functools
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import shutil
@@ -22,6 +23,9 @@ import win32job
 import win32process
 
 APP = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP.parent / "tools"))
+from rust_build import pe_checksum
+
 NAME = "_VideoDownloaderR_v22.exe"
 WINFORMS = "_VideoDownloader_v22.exe"
 USER = ctypes.windll.user32
@@ -269,6 +273,9 @@ def check(root):
         env.pop(key, None)
     exe = base / NAME
     shutil.copyfile(APP / NAME, exe)
+    with exe.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_COPY) as image:
+        _, stored, computed = pe_checksum(image)
+        assert stored == computed, f"{NAME}: PE checksum {stored:#x} != {computed:#x}"
     manifest = json.loads((APP / NAME).with_suffix(".manifest.json").read_text())
     assert checksum(exe) == manifest["sha256"]
     assert "tools" not in manifest

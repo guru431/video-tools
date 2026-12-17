@@ -81,7 +81,7 @@ The apps and scripts check their own folder first, then `PATH`. To share one FFm
 2. **To convert**, choose a source and a separate output folder. Use **Состав пакета…** (Batch contents) to inspect files, then **Только отмеченные** (Selected only) to limit the run. Click **Начать перекодирование** (Start conversion).
 3. **To download**, paste a URL and press Enter, or use **Вставить список** (Paste list) for one link per line. Choose a folder and quality, then click **Начать загрузку** (Start download). Right-click a finished item to find the saved files.
 
-An optional [native Rust downloader for Windows x64](yt-dlp/rust/README.md) uses the same settings and external tools. Build it locally with `python yt-dlp/rust/build.py` using Python 3.11+ and Rust with Cargo.
+The native Windows x64 [converter](ffmpeg/rust/README.md) and [downloader](yt-dlp/rust/README.md) in Rust read the same settings and run external tools. Build them locally with `python ffmpeg/rust/build.py` and `python yt-dlp/rust/build.py` using Python 3.11+ and Rust with Cargo. The converter uses `curl.exe` for service requests.
 
 ### Command line
 
@@ -124,7 +124,7 @@ powershell -File yt-dlp\Downloading_from_YouTube_v22.ps1
 .\yt-dlp\Downloading_from_YouTube_v22.cmd
 ```
 
-The CMD downloader prompts for settings and ignores `config.ini`. The CMD converter supports basic local jobs. Use Bash or PowerShell for silence detection, audio track selection, contact sheets, remote encoding and transcription. Only Bash supports `parallel_files` and channel batches.
+The CMD downloader prompts for settings and ignores `config.ini`. The CMD converter supports basic local jobs. Use Bash, PowerShell or the Rust converter for silence detection, audio track selection, contact sheets, remote encoding and transcription. Only Bash supports `parallel_files` and channel batches.
 
 </details>
 
@@ -179,7 +179,7 @@ Remove `--dry-run` to download the matching channels. Use `--batch` without a UR
 
 | Topic | Reference |
 | --- | --- |
-| Conversion and transcription | [Converter settings](ffmpeg/config.ini.example) · [Sample transcript](tests/fixtures/asr/basic.txt) |
+| Conversion and transcription | [Converter settings](ffmpeg/config.ini.example) · [Sample transcript](tests/fixtures/asr/basic.txt) · [Rust edition](ffmpeg/rust/README.md) |
 | Downloads | [Downloader settings](yt-dlp/config.ini.example) · [Channels](yt-dlp/channels.txt.example) · [Rust edition](yt-dlp/rust/README.md) |
 | How the tools work | [Platform differences and design decisions](docs/constraints.md) · [Build notes](tools/README.md) |
 | Contributing | [Development](#development) · [Testing guide](tests/TESTING.md) · [Release manifest](release-manifest.json) |
@@ -251,7 +251,7 @@ powershell -File tools\check_release.ps1
 powershell -File tools\check_release.ps1 -Verify
 ```
 
-The first command runs the tests with `STRICT_SKIP=1`, builds both WinForms apps using a pinned copy of ps2exe and writes the manifest. Use `-Verify` on its own to check existing artifacts. See the [build guide](tools/README.md#check_releaseps1) for individual builds and [icon generation](tools/README.md#make_iconsps1). The optional [Rust build](yt-dlp/rust/README.md) has its own manifest.
+The first command runs the tests with `STRICT_SKIP=1`, builds both WinForms apps using a pinned copy of ps2exe and writes the manifest. Use `-Verify` on its own to check existing artifacts. See the [build guide](tools/README.md#check_releaseps1) for individual builds and [icon generation](tools/README.md#make_iconsps1). Each optional Rust build has its own manifest.
 
 </details>
 
@@ -265,13 +265,14 @@ ffmpeg/
 ├── FFmpeg_Converter_run_win_v22.ps1    # Windows GUI
 ├── FFmpeg_Converter_script.*           # Conversion and file handling
 ├── remote_client.* and asr_client.*    # Optional service clients
+├── rust/                               # Windows x64 converter
 └── state_paths.* and subtitle_window.ps1
 yt-dlp/
 ├── config.ini.example and channels.txt.example
 ├── Downloading_from_YouTube_v22.*      # Bash, CMD and Windows GUI
 └── rust/                               # Optional Windows x64 app
 tests/
-├── ffmpeg/                             # 29 test files
+├── ffmpeg/                             # 30 test files
 ├── yt-dlp/                             # 16 test files
 └── common/                             # 11 files
 ```
@@ -279,12 +280,12 @@ tests/
 The converter launchers read `config.ini` and pass enabled and disabled values to the worker as `:+:value` and `:-:value`. The downloader keeps its command construction in each entry point. The Bash test runner uses mock programs and reports the totals for your platform.
 
 ```bash
-bash tests/run_tests.sh ffmpeg   # 29 files
+bash tests/run_tests.sh ffmpeg   # 30 files
 bash tests/run_tests.sh yt-dlp   # 16 files
 bash tests/run_tests.sh common   # 11 files
 ```
 
-### FFmpeg tests (29 files)
+### FFmpeg tests (30 files)
 
 | File | Coverage |
 | --- | --- |
@@ -317,6 +318,7 @@ bash tests/run_tests.sh common   # 11 files
 | `test_27_asr_parity` | Identical transcription plans, arguments and text |
 | `test_28_asr_integration` | Bash transcription and interrupted output writes |
 | `test_29_asr_ps1_integration` | PowerShell transcription, GUI cancellation and CLI exit codes |
+| `test_30_rust` | Rust converter, FFmpeg commands, manifests, service requests and transcripts |
 
 ### yt-dlp tests (16 files)
 

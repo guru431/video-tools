@@ -16,6 +16,14 @@ yt-dlp/vot-cli-live.exe
 /yt-dlp/_VideoDownloaderR_v22.exe
 /yt-dlp/_VideoDownloaderR_v22.exe.sha256
 /yt-dlp/_VideoDownloaderR_v22.manifest.json
+/ffmpeg/rust/target/
+/ffmpeg/.build-rust-*/
+/ffmpeg/_VideoConverterR_v22.exe
+/ffmpeg/_VideoConverterR_v22.exe.sha256
+/ffmpeg/_VideoConverterR_v22.manifest.json
+/tools/__pycache__/
+/ffmpeg/rust/__pycache__/
+/yt-dlp/rust/__pycache__/
 
 # Local config with secrets (proxy credentials, cookies path, etc).
 # Template committed as yt-dlp/config.ini.example

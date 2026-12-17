@@ -14,6 +14,11 @@
   Пути `source`, `destination` и `log_file` в INI отсчитываются от каталога скрипта.
   За расположение состояния в SH и PowerShell отвечают `state_paths.*`, за работу
   с фрагментами субтитров в PowerShell — [subtitle_window.ps1](../ffmpeg/subtitle_window.ps1).
+  [Версия на Rust](../ffmpeg/rust/README.md) использует тот же INI, профили WinForms
+  и манифесты v1. При изменении значений по умолчанию проверяйте [build.rs](../ffmpeg/rust/build.rs).
+  Сетевые обращения выполняет внешний curl, ключ передаётся по stdin. Обе программы
+  на Rust используют [общий запуск процессов](../tools/rust/process.rs),
+  [элементы Win32](../tools/rust/window.rs) и [сборку ресурсов PE](../tools/rust_build.py).
 - **Загрузчик.** В [yt-dlp/](../yt-dlp/) у каждого `Downloading_from_YouTube_v22.*`
   свой запуск. [Настройки](../yt-dlp/config.ini.example) папки загрузки и файла cookies
   задаются относительно приложения или скрипта, путь архива — относительно папки

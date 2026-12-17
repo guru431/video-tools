@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use std::{
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::Path,
     process::{Child, Command, Stdio},
@@ -68,12 +68,25 @@ pub fn execute(
     cmd: &mut Command,
     stop: &AtomicBool,
     timeout: u64,
+    line: impl FnMut(bool, &str),
+) -> Result<i32> {
+    execute_with_input(cmd, stop, timeout, None, line)
+}
+
+pub fn execute_with_input(
+    cmd: &mut Command,
+    stop: &AtomicBool,
+    timeout: u64,
+    input: Option<&[u8]>,
     mut line: impl FnMut(bool, &str),
 ) -> Result<i32> {
     if stop.load(Ordering::Acquire) {
         bail!("Остановлено")
     }
     let start = Instant::now();
+    if input.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
     let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -85,6 +98,13 @@ pub fn execute(
             )
         })?;
     let tree = Tree::attach(&child);
+    if let Some(data) = input {
+        let mut stdin = child.stdin.take().unwrap();
+        let data = data.to_owned();
+        thread::spawn(move || {
+            let _ = stdin.write_all(&data);
+        });
+    }
     let (tx, rx) = mpsc::sync_channel(256);
     let pipes: [Box<dyn Read + Send>; 2] = [
         Box::new(child.stdout.take().unwrap()),

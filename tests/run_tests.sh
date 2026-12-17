@@ -335,6 +335,7 @@ FFMPEG_TESTS=(
     "$TESTS_DIR/ffmpeg/test_27_asr_parity.sh"
     "$TESTS_DIR/ffmpeg/test_28_asr_integration.sh"
     "$TESTS_DIR/ffmpeg/test_29_asr_ps1_integration.sh"
+    "$TESTS_DIR/ffmpeg/test_30_rust.sh"
 )
 
 YTDLP_TESTS=(

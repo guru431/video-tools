@@ -1,15 +1,14 @@
+#[path = "../../../../tools/rust/window.rs"]
+mod window;
 use super::*;
 use std::ptr::null;
+pub use window::*;
 use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::{Com::*, DataExchange::*, LibraryLoader::*, Memory::*},
-    UI::{Controls::Dialogs::*, Shell::*},
+    UI::Controls::Dialogs::*,
 };
-pub const ACTION: u32 = WM_APP + 1;
 pub const MENU: u32 = WM_APP + 2;
-pub const CLOSED: u32 = WM_APP + 3;
-pub const REG: usize = 0;
-pub const BOLD: usize = 1;
 pub const MONO: usize = 2;
 pub const SMALL: usize = 3;
 pub const CMD_FONT: usize = 4;
@@ -28,51 +27,6 @@ struct CharFormat {
     charset: u8,
     family: u8,
     face: [u16; 32],
-}
-
-fn text(hwnd: HWND) -> String {
-    unsafe {
-        let mut buf = vec![0; GetWindowTextLengthW(hwnd) as usize + 1];
-        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
-        String::from_utf16_lossy(&buf[..n as usize])
-    }
-}
-fn set(hwnd: HWND, s: &str) {
-    unsafe {
-        SetWindowTextW(hwnd, wide(s).as_ptr());
-    }
-}
-
-fn scroll(h: HWND, bar: i32, code: i32, pos: i32) {
-    unsafe {
-        let mut si = SCROLLINFO {
-            cbSize: size_of::<SCROLLINFO>() as _,
-            fMask: SIF_ALL,
-            ..Default::default()
-        };
-        if GetScrollInfo(h, bar, &mut si) == 0 {
-            return;
-        }
-        let old = si.nPos;
-        si.nPos = match code {
-            SB_LINEUP => old - 24,
-            SB_LINEDOWN => old + 24,
-            SB_PAGEUP => old - si.nPage as i32,
-            SB_PAGEDOWN => old + si.nPage as i32,
-            SB_THUMBTRACK | SB_THUMBPOSITION => pos,
-            SB_TOP => 0,
-            SB_BOTTOM => si.nMax,
-            _ => return,
-        };
-        si.fMask = SIF_POS;
-        let delta = old - SetScrollInfo(h, bar, &si, 1);
-        let (x, y) = if bar == SB_VERT {
-            (0, delta)
-        } else {
-            (delta, 0)
-        };
-        ScrollWindow(h, x, y, null(), null());
-    }
 }
 
 unsafe extern "system" fn window_proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
@@ -227,22 +181,6 @@ pub fn init(base: &Path) -> Result<()> {
     Ok(())
 }
 
-pub struct Window {
-    pub h: HWND,
-    fonts: [HFONT; 5],
-    tips: Vec<Vec<u16>>,
-}
-impl Drop for Window {
-    fn drop(&mut self) {
-        unsafe {
-            DestroyWindow(self.h);
-            for font in self.fonts {
-                DeleteObject(font);
-            }
-        }
-    }
-}
-
 impl Window {
     pub fn new(parent: HWND, title: &str) -> Result<Self> {
         unsafe {
@@ -314,87 +252,11 @@ impl Window {
                     }
                 }
             }
-            let fonts = [
-                (-13, 400, false),
-                (-13, 700, false),
-                (-12, 400, true),
-                (-11, 400, false),
-                (-11, 400, true),
-            ]
-            .map(|(height, weight, mono)| {
-                let name = if mono {
-                    "Consolas"
-                } else {
-                    "Microsoft Sans Serif"
-                };
-                CreateFontW(
-                    height,
-                    0,
-                    0,
-                    0,
-                    weight,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET as u32,
-                    0,
-                    0,
-                    0,
-                    0,
-                    wide(name).as_ptr(),
-                )
-            });
-            Ok(Self {
-                h,
-                fonts,
-                tips: Vec::new(),
-            })
+            Ok(Self::from_handle(h, "Microsoft Sans Serif"))
         }
-    }
-    pub fn show(&self) {
-        unsafe {
-            ShowWindow(self.h, SW_SHOW);
-            UpdateWindow(self.h);
-        }
-    }
-    pub fn id(&self, id: i32) -> HWND {
-        unsafe { GetDlgItem(self.h, id) }
-    }
-    pub fn get(&self, id: i32) -> String {
-        text(self.id(id))
-    }
-    pub fn set(&self, id: i32, value: &str) {
-        set(self.id(id), value)
     }
     pub fn title(&self, value: &str) {
         set(self.h, value)
-    }
-    pub fn send(&self, id: i32, msg: u32, w: usize, l: isize) -> isize {
-        unsafe { SendMessageW(self.id(id), msg, w, l) }
-    }
-    pub fn focus(&self, id: i32) {
-        unsafe {
-            SetFocus(self.id(id));
-        }
-    }
-    pub fn enable(&self, id: i32, on: bool) {
-        unsafe {
-            EnableWindow(self.id(id), on as i32);
-        }
-    }
-    pub fn visible(&self, id: i32, on: bool) {
-        unsafe {
-            ShowWindow(self.id(id), if on { SW_SHOW } else { SW_HIDE });
-        }
-    }
-    pub fn checked(&self, id: i32) -> bool {
-        self.send(id, BM_GETCHECK, 0, 0) == 1
-    }
-    pub fn index(&self, id: i32) -> usize {
-        self.send(id, CB_GETCURSEL, 0, 0).max(0) as usize
-    }
-    pub fn minimized(&self) -> bool {
-        unsafe { IsIconic(self.h) != 0 }
     }
     pub fn highlight(&self, id: i32) {
         unsafe {
@@ -408,48 +270,6 @@ impl Window {
                 SetFocus(field);
             }
         }
-    }
-    pub fn alert(&self, title: &str, body: &str, style: u32) -> bool {
-        unsafe { MessageBoxW(self.h, wide(body).as_ptr(), wide(title).as_ptr(), style) == IDYES }
-    }
-    pub fn child(
-        &self,
-        id: i32,
-        class: &str,
-        label: &str,
-        [x, y, w, h]: [i32; 4],
-        flags: u32,
-        font: usize,
-    ) -> HWND {
-        unsafe {
-            let border = if matches!(class, "EDIT" | "LISTBOX" | "RICHEDIT50W") {
-                WS_EX_CLIENTEDGE
-            } else {
-                0
-            };
-            let child = CreateWindowExW(
-                border,
-                wide(class).as_ptr(),
-                wide(label).as_ptr(),
-                WS_CHILD | WS_VISIBLE | flags,
-                x,
-                y,
-                w,
-                h,
-                self.h,
-                id as _,
-                GetModuleHandleW(null()),
-                null(),
-            );
-            SendMessageW(child, WM_SETFONT, self.fonts[font] as usize, 1);
-            child
-        }
-    }
-    pub fn label(&self, label: &str, x: i32, y: i32, w: i32) {
-        self.child(0, "STATIC", label, [x + 2, y, w - 2, 20], 0, REG);
-    }
-    pub fn button(&self, id: i32, label: &str, rect: [i32; 4]) {
-        self.child(id, "BUTTON", label, rect, WS_TABSTOP, REG);
     }
     pub fn edit(&self, id: i32, value: &str, x: i32, y: i32, w: i32) {
         let flags = ES_AUTOHSCROLL | if id == PASS { ES_PASSWORD } else { 0 };
@@ -501,38 +321,6 @@ impl Window {
                 })
         };
         self.combo(id, &options, index, x, y, w);
-    }
-    pub fn tooltips(&mut self, values: &[(i32, &str)]) {
-        unsafe {
-            let tip = CreateWindowExW(
-                WS_EX_TOPMOST,
-                wide("tooltips_class32").as_ptr(),
-                null(),
-                WS_POPUP | TTS_ALWAYSTIP,
-                0,
-                0,
-                0,
-                0,
-                self.h,
-                null_mut(),
-                GetModuleHandleW(null()),
-                null(),
-            );
-            SendMessageW(tip, TTM_SETMAXTIPWIDTH, 0, 570);
-            for (id, s) in values {
-                let mut value = wide(s);
-                let info = TTTOOLINFOW {
-                    cbSize: size_of::<TTTOOLINFOW>() as _,
-                    uFlags: TTF_IDISHWND | TTF_SUBCLASS,
-                    hwnd: self.h,
-                    uId: self.id(*id) as usize,
-                    lpszText: value.as_mut_ptr(),
-                    ..Default::default()
-                };
-                self.tips.push(value);
-                SendMessageW(tip, TTM_ADDTOOLW, 0, &info as *const _ as _);
-            }
-        }
     }
     pub fn log_box(&self) {
         self.child(
@@ -619,47 +407,7 @@ impl Window {
         }
     }
     pub fn browse_folder(&self) {
-        unsafe extern "system" fn select(h: HWND, msg: u32, _p: isize, data: isize) -> i32 {
-            if msg == BFFM_INITIALIZED {
-                unsafe {
-                    SendMessageW(h, BFFM_SETSELECTIONW, 1, data);
-                }
-            }
-            0
-        }
-        unsafe {
-            let path = wide(&self.get(FOLDER));
-            let info = BROWSEINFOW {
-                hwndOwner: self.h,
-                ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX,
-                lpfn: Some(select),
-                lParam: path.as_ptr() as _,
-                ..Default::default()
-            };
-            let item = SHBrowseForFolderW(&info);
-            if !item.is_null() {
-                let mut buf = [0u16; 260];
-                if SHGetPathFromIDListW(item, buf.as_mut_ptr()) != 0 {
-                    self.set(
-                        FOLDER,
-                        String::from_utf16_lossy(&buf).trim_end_matches('\0'),
-                    );
-                }
-                CoTaskMemFree(item.cast());
-            }
-        }
-    }
-    pub fn open(&self, target: &str) {
-        unsafe {
-            ShellExecuteW(
-                self.h,
-                wide("open").as_ptr(),
-                wide(target).as_ptr(),
-                null(),
-                null(),
-                SW_SHOWNORMAL,
-            );
-        }
+        self.choose_folder(FOLDER)
     }
     pub fn popup(&self, pos: isize, retry: bool, files: &[PathBuf]) -> usize {
         unsafe {

@@ -54,6 +54,7 @@ while IFS= read -r f; do docs+=("$f"); done < <(
     # ровно столько же, сколько в README. Раньше они не сканировались вовсе.
     find "$PROJECT_DIR/tools" -name '*.md' -type f 2>/dev/null
     printf '%s\n' "$PROJECT_DIR/yt-dlp/rust/README.md"
+    printf '%s\n' "$PROJECT_DIR/ffmpeg/rust/README.md"
     find "$PROJECT_DIR/.github" -name '*.md' -type f 2>/dev/null
 )
 
@@ -138,7 +139,7 @@ while IFS= read -r exe; do
     rel="${exe#$PROJECT_DIR/}"
     # The optional Rust GUI has its own manifest. External tools can be
     # replaced independently and must not be pinned by the GUI build.
-    if [ "$rel" = "yt-dlp/_VideoDownloaderR_v22.exe" ]; then
+    if [ "$rel" = "yt-dlp/_VideoDownloaderR_v22.exe" ] || [ "$rel" = "ffmpeg/_VideoConverterR_v22.exe" ]; then
         rust_manifest=$(<"${exe%.exe}.manifest.json")
         if command -v sha256sum >/dev/null 2>&1; then
             digest=$(sha256sum < "$exe")

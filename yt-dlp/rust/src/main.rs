@@ -2,6 +2,7 @@
 mod config;
 mod jobs;
 mod plan;
+#[path = "../../../tools/rust/process.rs"]
 mod process;
 #[cfg(test)]
 mod tests;

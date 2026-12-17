@@ -106,6 +106,48 @@ fn draw_text(dc: HDC, id: i32, s: &[u16], r: RECT, ink: u32, horizontal: i32, ve
     }
 }
 
+// Owner-drawn labels and buttons need a screen-compatible bitmap to retain
+// subpixel smoothing when Windows asks them to paint to an offscreen DC.
+fn draw_buffered_text(
+    dc: HDC,
+    id: i32,
+    s: &[u16],
+    r: RECT,
+    ink: u32,
+    horizontal: i32,
+    vertical: i32,
+) {
+    if s.len() <= 1 {
+        return;
+    }
+    unsafe {
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        let screen = GetDC(null_mut());
+        let memory = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, w, h);
+        ReleaseDC(null_mut(), screen);
+        let previous = SelectObject(memory, bitmap);
+        if !previous.is_null() && BitBlt(memory, 0, 0, w, h, dc, r.left, r.top, SRCCOPY) != 0 {
+            let rect = RECT {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
+            };
+            draw_text(memory, id, s, rect, ink, horizontal, vertical);
+            BitBlt(dc, r.left, r.top, w, h, memory, 0, 0, SRCCOPY);
+        } else {
+            draw_text(dc, id, s, r, ink, horizontal, vertical);
+        }
+        if !previous.is_null() {
+            SelectObject(memory, previous);
+        }
+        DeleteObject(bitmap);
+        DeleteDC(memory);
+    }
+}
+
 // CheckedListBox has independent checks and a single highlighted row.
 fn draw_file(d: &DRAWITEMSTRUCT) {
     if d.itemID == u32::MAX {
@@ -227,7 +269,7 @@ fn draw(d: &DRAWITEMSTRUCT) {
             if disabled {
                 let mut shadow = r;
                 OffsetRect(&mut shadow, 1, 1);
-                draw_text(dc, id, &s, shadow, GetSysColor(COLOR_BTNHIGHLIGHT), 1, 1);
+                draw_buffered_text(dc, id, &s, shadow, GetSysColor(COLOR_BTNHIGHLIGHT), 1, 1);
                 ink = GetSysColor(COLOR_BTNSHADOW);
             }
             if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
@@ -235,7 +277,7 @@ fn draw(d: &DRAWITEMSTRUCT) {
                 InflateRect(&mut focus, -3, -3);
                 DrawFocusRect(dc, &focus);
             }
-            draw_text(dc, id, &s, r, ink, 1, 1);
+            draw_buffered_text(dc, id, &s, r, ink, 1, 1);
         } else {
             if matches!(id, OPTIONS..=PROGRESS_BOX | MORE) {
                 let mut border = r;
@@ -266,7 +308,7 @@ fn draw(d: &DRAWITEMSTRUCT) {
                     DT_LEFT | DT_NOPREFIX | DT_SINGLELINE | DT_NOCLIP,
                 );
             } else {
-                draw_text(dc, id, &s, r, ink, 0, 0);
+                draw_buffered_text(dc, id, &s, r, ink, 0, 0);
             }
         }
         SelectObject(dc, old);

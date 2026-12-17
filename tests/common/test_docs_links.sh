@@ -69,8 +69,12 @@ for d in "${docs[@]}"; do
         fail "документ читается: ${d#$PROJECT_DIR/}" "текст" "пуст, начинается с NUL или недоступен"
         continue
     fi
-    dir="$(dirname "$d")"
+    dir="${d%/*}"
     while IFS= read -r target; do
+        case "$target" in
+            ']('*) target="${target:2:${#target}-3}" ;;
+            *) target="${target#*\"}"; target="${target%\"}" ;;
+        esac
         [ -n "$target" ] || continue
         # Внешние ссылки и якоря внутри страницы не наше дело.
         case "$target" in http*|mailto:*|\#*|'') continue ;; esac
@@ -81,8 +85,7 @@ for d in "${docs[@]}"; do
         if [ ! -e "$dir/$target" ]; then
             broken_links="$broken_links ${d#$PROJECT_DIR/}→$target"
         fi
-    done < <(grep -oE '\]\([^)]+\)|(href|src)="[^"]+"' "$d" |
-        sed -e 's/^](//' -e 's/)$//' -e 's/^href="//' -e 's/^src="//' -e 's/"$//')
+    done < <(grep -oE '\]\([^)]+\)|(href|src)="[^"]+"' "$d")
 done
 assert_empty "нет markdown-ссылок в никуда" "$broken_links"
 
@@ -97,6 +100,7 @@ for d in "${docs[@]}"; do
     while IFS= read -r p; do
         [ -n "$p" ] || continue
         p=${p##* }
+        p=${p//\`/}
         p=${p//\\//}
         p=${p#./}
         is_excluded "$p" && continue
@@ -105,7 +109,7 @@ for d in "${docs[@]}"; do
         fi
     done < <(grep -oE -e '`[a-z0-9_.-]+/[A-Za-z0-9_./-]+\.(sh|ps1|cmd|md|yaml|yml|json|ini|exe|py|txt)`' \
              -e '(^|`)(bash |python |[Pp]ower[Ss]hell([.]exe)? -File |\.\\)(ffmpeg|scripts|tests|tools|yt-dlp)[\\/][A-Za-z0-9_./\\-]+\.(sh|ps1|cmd|py)' "$d" \
-             | tr -d '`' | sort -u)
+             | sort -u)
 done
 assert_empty "нет ссылок на несуществующие файлы в inline-коде и командах" "$broken_paths"
 

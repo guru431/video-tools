@@ -32,7 +32,7 @@ EMPTY_DIR=$(mktemp -d /tmp/test_f06_XXXXXX)
 default_vars() {
     folder_sources="$EMPTY_DIR"; folder_destination="$EMPTY_DIR"
     ffmpeg="$TESTS_DIR/mocks/ffmpeg"
-    audio_codec=":+:aac"; audio_number_channels=":+:2"; audio_bitrate=":+:128"
+    audio_number_channels=":+:2"; audio_bitrate=":+:128"
     audio_sampling_rate=":+:44100"; audio_normalize=":-:loudnorm"
     # video_bitrate включён — проверяем что в audio_only режиме он НЕ даёт -b:v
     video_codec=":+:libx264"; video_resolution=":-:1280x720"; video_bitrate=":+:2000"
@@ -48,100 +48,90 @@ default_vars() {
     copy_codecs="no"; extract_audio_copy="no"
 }
 
-run_script() {
-    local dump
-    dump=$(mktemp_suffix /tmp/test_f06_dump_ .txt)
-    (
-        export PATH="$TESTS_DIR/mocks:$PATH"
-        export MOCK_FFMPEG_ENCODERS=""
-        default_vars
-        for ov in "$@"; do eval "$ov"; done
-        _dump() {
-            {
-                echo "format_files_out=${format_files_out:-}"
-                echo "audio_codec_arg=${set_audio_codec:-}"
-                echo "video_settings=${video_settings:-}"
-                echo "video_bitrate_final=${set_video_bitrate_final:-}"
-                echo "audio_settings=${audio_settings:-}"
-            } > "$1"
-        }
-        # Путь дампа передаём АРГУМЕНТОМ через строку trap (раскрывается здесь и сейчас),
-        # а не читаем $dump внутри хендлера: bash 3.2 (системный на macOS) сбрасывает
-        # local-контекст вызывающей функции ДО запуска EXIT-трапа, и $dump там пуст.
-        # shellcheck disable=SC2064
-        trap "_dump '$dump'" EXIT
-        source "$SCRIPT" > /dev/null 2>&1
-    ) < /dev/null
-    cat "$dump"
-    rm -f "$dump"
+dump_audio_args() {
+    # Сохраняем stdout для дампа: production вызывает exit даже на пустом входе.
+    exec 3>&1 < /dev/null
+    export PATH="$TESTS_DIR/mocks:$PATH"
+    export MOCK_FFMPEG_ENCODERS=""
+    export MOCK_FFMPEG_LOG=/dev/null
+    default_vars
+    audio_codec=":+:$1"
+    trap 'printf "%s\n" "${format_files_out:-}" "${set_audio_codec:-}" "${video_settings:-}" "${set_video_bitrate_final:-}" "${audio_settings:-}" >&3' EXIT
+    source "$SCRIPT" > /dev/null 2>&1
 }
 
-# Значения ключа из дампа: все строки «ключ=…», часть после первого «=» — как
-# прежний `echo | grep | cut`, но без трёх процессов на каждое чтение.
-getv() { local l; while IFS= read -r l; do case "$l" in "$2="*) printf '%s\n' "${l#*=}" ;; esac; done <<< "$1"; }
+run_case() {
+    {
+        IFS= read -r FORMAT
+        IFS= read -r AUDIO_CODEC_ARG
+        IFS= read -r VIDEO_SETTINGS
+        IFS= read -r VIDEO_BITRATE
+        IFS= read -r AUDIO_SETTINGS
+    } <<< "$(dump_audio_args "$1")"
+}
 
 # ══════════════════════════════════════════════════════════════
 suite "F06: aac → m4a / -c:a aac (НЕ форсированный mp3)"
 # ══════════════════════════════════════════════════════════════
 
-OUT=$(run_script 'audio_codec=":+:aac"')
-assert_eq "aac: format=m4a"     "m4a"      "$(getv "$OUT" format_files_out)"
-assert_eq "aac: -c:a aac"       "-c:a aac" "$(getv "$OUT" audio_codec_arg)"
-assert_eq "aac: video_settings=-vn"  "-vn" "$(getv "$OUT" video_settings)"
-assert_empty "aac: НЕТ -b:v в audio_only"  "$(getv "$OUT" video_bitrate_final)"
-assert_not_contains "aac: audio_settings без -b:v"  "-b:v"  "$(getv "$OUT" audio_settings)"
+run_case aac
+assert_eq "aac: format=m4a"     "m4a"      "$FORMAT"
+assert_eq "aac: -c:a aac"       "-c:a aac" "$AUDIO_CODEC_ARG"
+assert_eq "aac: video_settings=-vn"  "-vn" "$VIDEO_SETTINGS"
+assert_empty "aac: НЕТ -b:v в audio_only"  "$VIDEO_BITRATE"
+assert_not_contains "aac: audio_settings без -b:v"  "-b:v"  "$AUDIO_SETTINGS"
 
 # ══════════════════════════════════════════════════════════════
 suite "F06: libmp3lame / mp3 → mp3 / -c:a libmp3lame"
 # ══════════════════════════════════════════════════════════════
 
-OUT=$(run_script 'audio_codec=":+:libmp3lame"')
-assert_eq "libmp3lame: format=mp3"        "mp3"             "$(getv "$OUT" format_files_out)"
-assert_eq "libmp3lame: -c:a libmp3lame"   "-c:a libmp3lame" "$(getv "$OUT" audio_codec_arg)"
+run_case libmp3lame
+assert_eq "libmp3lame: format=mp3"        "mp3"             "$FORMAT"
+assert_eq "libmp3lame: -c:a libmp3lame"   "-c:a libmp3lame" "$AUDIO_CODEC_ARG"
 
-OUT=$(run_script 'audio_codec=":+:mp3"')
-assert_eq "mp3: format=mp3"        "mp3"             "$(getv "$OUT" format_files_out)"
-assert_eq "mp3: -c:a libmp3lame"   "-c:a libmp3lame" "$(getv "$OUT" audio_codec_arg)"
+run_case mp3
+assert_eq "mp3: format=mp3"        "mp3"             "$FORMAT"
+assert_eq "mp3: -c:a libmp3lame"   "-c:a libmp3lame" "$AUDIO_CODEC_ARG"
 
 # ══════════════════════════════════════════════════════════════
 suite "F06: opus / libopus → opus / -c:a libopus"
 # ══════════════════════════════════════════════════════════════
 
-OUT=$(run_script 'audio_codec=":+:libopus"')
-assert_eq "libopus: format=opus"    "opus"        "$(getv "$OUT" format_files_out)"
-assert_eq "libopus: -c:a libopus"   "-c:a libopus" "$(getv "$OUT" audio_codec_arg)"
+run_case libopus
+assert_eq "libopus: format=opus"    "opus"        "$FORMAT"
+assert_eq "libopus: -c:a libopus"   "-c:a libopus" "$AUDIO_CODEC_ARG"
 
-OUT=$(run_script 'audio_codec=":+:opus"')
-assert_eq "opus: format=opus"    "opus"         "$(getv "$OUT" format_files_out)"
-assert_eq "opus: -c:a libopus"   "-c:a libopus" "$(getv "$OUT" audio_codec_arg)"
+run_case opus
+assert_eq "opus: format=opus"    "opus"         "$FORMAT"
+assert_eq "opus: -c:a libopus"   "-c:a libopus" "$AUDIO_CODEC_ARG"
 
 # ══════════════════════════════════════════════════════════════
 suite "F06: flac → flac / -c:a flac"
 # ══════════════════════════════════════════════════════════════
 
-OUT=$(run_script 'audio_codec=":+:flac"')
-assert_eq "flac: format=flac"   "flac"      "$(getv "$OUT" format_files_out)"
-assert_eq "flac: -c:a flac"     "-c:a flac" "$(getv "$OUT" audio_codec_arg)"
+run_case flac
+assert_eq "flac: format=flac"   "flac"      "$FORMAT"
+assert_eq "flac: -c:a flac"     "-c:a flac" "$AUDIO_CODEC_ARG"
 
 # ══════════════════════════════════════════════════════════════
 suite "F06: libvorbis / vorbis → ogg / -c:a libvorbis"
 # ══════════════════════════════════════════════════════════════
 
-OUT=$(run_script 'audio_codec=":+:libvorbis"')
-assert_eq "libvorbis: format=ogg"     "ogg"           "$(getv "$OUT" format_files_out)"
-assert_eq "libvorbis: -c:a libvorbis" "-c:a libvorbis" "$(getv "$OUT" audio_codec_arg)"
+run_case libvorbis
+assert_eq "libvorbis: format=ogg"     "ogg"           "$FORMAT"
+assert_eq "libvorbis: -c:a libvorbis" "-c:a libvorbis" "$AUDIO_CODEC_ARG"
 
-OUT=$(run_script 'audio_codec=":+:vorbis"')
-assert_eq "vorbis: format=ogg"     "ogg"            "$(getv "$OUT" format_files_out)"
-assert_eq "vorbis: -c:a libvorbis" "-c:a libvorbis" "$(getv "$OUT" audio_codec_arg)"
+run_case vorbis
+assert_eq "vorbis: format=ogg"     "ogg"            "$FORMAT"
+assert_eq "vorbis: -c:a libvorbis" "-c:a libvorbis" "$AUDIO_CODEC_ARG"
 
 # ══════════════════════════════════════════════════════════════
 suite "F06: неизвестный/unset codec → mp3 / -c:a libmp3lame (fallback)"
 # ══════════════════════════════════════════════════════════════
 
-OUT=$(run_script 'audio_codec=":+:somethingweird"')
-assert_eq "unknown: format=mp3"        "mp3"             "$(getv "$OUT" format_files_out)"
-assert_eq "unknown: -c:a libmp3lame"   "-c:a libmp3lame" "$(getv "$OUT" audio_codec_arg)"
+run_case somethingweird
+assert_eq "unknown: format=mp3"        "mp3"             "$FORMAT"
+assert_eq "unknown: -c:a libmp3lame"   "-c:a libmp3lame" "$AUDIO_CODEC_ARG"
 
 rm -rf "$EMPTY_DIR"
 summary

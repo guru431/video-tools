@@ -40,53 +40,47 @@ default_vars() {
 
 run_script() {
     local encoders="$1"; shift
-    local dump
-    dump=$(mktemp_suffix /tmp/test_dump_ .txt)
-    (
-        export PATH="$TESTS_DIR/mocks:$PATH"
-        export MOCK_FFMPEG_ENCODERS="$encoders"
-        default_vars
-        for ov in "$@"; do eval "$ov"; done
-        _dump() {
-            {
-                echo "use_hw_accel=${use_hw_accel:-no}"
-                echo "hw_accel_type=${hw_accel_type:-}"
-                echo "set_video_codec=${set_video_codec:-}"
-                echo "gpu_args=${gpu_args:-}"
-                echo "crf_args=${crf_args:-}"
-                echo "hw_decode_args=${hw_decode_args:-}"
-            } > "$1"
-        }
-        # Путь дампа передаём АРГУМЕНТОМ через строку trap (раскрывается здесь и сейчас),
-        # а не читаем $dump внутри хендлера: bash 3.2 (системный на macOS) сбрасывает
-        # local-контекст вызывающей функции ДО запуска EXIT-трапа, и $dump там пуст.
-        # shellcheck disable=SC2064
-        trap "_dump '$dump'" EXIT
-        # Вывод скрипта — в дамп следом за переменными: тесты предупреждений
-        # проверяют его текст (getv читает только строки «ключ=…»).
-        source "$SCRIPT" > "$dump.out" 2>&1
-    ) < /dev/null
-    cat "$dump" "$dump.out"; rm -f "$dump" "$dump.out"
+    # run_script вызывается через $(...), поэтому exit из production и trap
+    # остаются в подоболочке. stdout содержит и предупреждения, и дамп.
+    exec < /dev/null 2>&1
+    export PATH="$TESTS_DIR/mocks:$PATH"
+    export MOCK_FFMPEG_ENCODERS="$encoders"
+    export MOCK_FFMPEG_LOG=/dev/null
+    default_vars
+    for ov in "$@"; do eval "$ov"; done
+    trap 'printf "%s\n" "use_hw_accel=${use_hw_accel:-no}" "hw_accel_type=${hw_accel_type:-}" "set_video_codec=${set_video_codec:-}" "gpu_args=${gpu_args:-}" "crf_args=${crf_args:-}"' EXIT
+    source "$SCRIPT"
 }
 
-# Значения ключа из дампа: все строки «ключ=…», часть после первого «=» — как
-# прежний `echo | grep | cut`, но без трёх процессов на каждое чтение.
-getv() { local l; while IFS= read -r l; do case "$l" in "$2="*) printf '%s\n' "${l#*=}" ;; esac; done <<< "$1"; }
+read_dump_value() {
+    local line
+    DUMP_VALUE=""
+    while IFS= read -r line; do
+        case "$line" in
+            "$1="*) DUMP_VALUE="${line#*=}"; return ;;
+        esac
+    done <<< "$OUT"
+}
+
+assert_gpu_var() {
+    read_dump_value "$3"
+    assert_eq "$1" "$2" "$DUMP_VALUE"
+}
 
 # ══════════════════════════════════════════════════════════════
 suite "GPU NVIDIA: замена кодека"
 # ══════════════════════════════════════════════════════════════
 
 OUT=$(run_script "nvenc" 'hw_accel=":+:nvidia"' 'video_codec=":+:libx264"')
-assert_eq "nvidia: use_hw_accel=yes"       "yes"       "$(getv "$OUT" use_hw_accel)"
-assert_eq "nvidia: hw_accel_type=nvidia"   "nvidia"    "$(getv "$OUT" hw_accel_type)"
-assert_eq "nvidia: libx264 → h264_nvenc"   "h264_nvenc" "$(getv "$OUT" set_video_codec)"
+assert_gpu_var "nvidia: use_hw_accel=yes" "yes" use_hw_accel
+assert_gpu_var "nvidia: hw_accel_type=nvidia" "nvidia" hw_accel_type
+assert_gpu_var "nvidia: libx264 → h264_nvenc" "h264_nvenc" set_video_codec
 
 OUT=$(run_script "nvenc" 'hw_accel=":+:nvidia"' 'video_codec=":+:libx265"')
-assert_eq "nvidia: libx265 → hevc_nvenc"  "hevc_nvenc"  "$(getv "$OUT" set_video_codec)"
+assert_gpu_var "nvidia: libx265 → hevc_nvenc" "hevc_nvenc" set_video_codec
 
 OUT=$(run_script "nvenc" 'hw_accel=":+:nvidia"' 'video_codec=":+:libsvtav1"')
-assert_eq "nvidia: libsvtav1 → av1_nvenc"  "av1_nvenc"  "$(getv "$OUT" set_video_codec)"
+assert_gpu_var "nvidia: libsvtav1 → av1_nvenc" "av1_nvenc" set_video_codec
 
 # ══════════════════════════════════════════════════════════════
 suite "GPU NVIDIA: параметры качества"
@@ -96,8 +90,8 @@ OUT=$(run_script "nvenc" \
     'hw_accel=":+:nvidia"' 'video_codec=":+:libx264"' \
     'video_quality=":+:28"' 'gpu_preset=":+:p5"' 'gpu_tune=":+:hq"' 'gpu_rc=":+:vbr"')
 
-GP=$(getv "$OUT" gpu_args)
-CR=$(getv "$OUT" crf_args)
+read_dump_value gpu_args; GP=$DUMP_VALUE
+read_dump_value crf_args; CR=$DUMP_VALUE
 # F6: флаг качества выбирается по суффиксу энкодера и живёт в crf_args (nvenc → -cq);
 # gpu_args держит только preset/tune/rc. Итоговая команда содержит -cq в любом случае.
 assert_contains "nvidia: -cq 28 (crf_args)"  "-cq 28"     "$CR"
@@ -111,15 +105,15 @@ suite "GPU Intel QSV: замена кодека"
 # ══════════════════════════════════════════════════════════════
 
 OUT=$(run_script "qsv" 'hw_accel=":+:intel"' 'video_codec=":+:libx264"')
-assert_eq "intel: use_hw_accel=yes"    "yes"       "$(getv "$OUT" use_hw_accel)"
-assert_eq "intel: hw_accel_type=intel" "intel"     "$(getv "$OUT" hw_accel_type)"
-assert_eq "intel: libx264 → h264_qsv"  "h264_qsv"  "$(getv "$OUT" set_video_codec)"
+assert_gpu_var "intel: use_hw_accel=yes" "yes" use_hw_accel
+assert_gpu_var "intel: hw_accel_type=intel" "intel" hw_accel_type
+assert_gpu_var "intel: libx264 → h264_qsv" "h264_qsv" set_video_codec
 
 OUT=$(run_script "qsv" 'hw_accel=":+:intel"' 'video_codec=":+:libx265"')
-assert_eq "intel: libx265 → hevc_qsv"  "hevc_qsv"  "$(getv "$OUT" set_video_codec)"
+assert_gpu_var "intel: libx265 → hevc_qsv" "hevc_qsv" set_video_codec
 
 OUT=$(run_script "qsv" 'hw_accel=":+:intel"' 'video_codec=":+:libsvtav1"')
-assert_eq "intel: libsvtav1 → av1_qsv"  "av1_qsv"  "$(getv "$OUT" set_video_codec)"
+assert_gpu_var "intel: libsvtav1 → av1_qsv" "av1_qsv" set_video_codec
 
 # ══════════════════════════════════════════════════════════════
 suite "GPU Intel QSV: параметры качества"
@@ -129,8 +123,8 @@ OUT=$(run_script "qsv" \
     'hw_accel=":+:intel"' 'video_codec=":+:libx264"' \
     'video_quality=":+:23"' 'gpu_preset=":+:fast"')
 
-GP=$(getv "$OUT" gpu_args)
-CR=$(getv "$OUT" crf_args)
+read_dump_value gpu_args; GP=$DUMP_VALUE
+read_dump_value crf_args; CR=$DUMP_VALUE
 assert_contains "intel: -global_quality 23 (crf_args)"  "-global_quality 23"  "$CR"
 assert_contains "intel: -preset fast"        "-preset fast"        "$GP"
 assert_not_contains "intel: -global_quality не в gpu_args" "-global_quality" "$GP"
@@ -140,8 +134,8 @@ suite "GPU: NVENC не поддерживается (нет nvenc в mock)"
 # ══════════════════════════════════════════════════════════════
 
 OUT=$(run_script "" 'hw_accel=":+:nvidia"' 'video_codec=":+:libx264"')
-assert_eq "no nvenc: use_hw_accel=no"      "no"      "$(getv "$OUT" use_hw_accel)"
-assert_eq "no nvenc: кодек без замены"     "libx264" "$(getv "$OUT" set_video_codec)"
+assert_gpu_var "no nvenc: use_hw_accel=no" "no" use_hw_accel
+assert_gpu_var "no nvenc: кодек без замены" "libx264" set_video_codec
 
 # ══════════════════════════════════════════════════════════════
 suite "GPU: hw_accel отключён (-)"
@@ -149,9 +143,9 @@ suite "GPU: hw_accel отключён (-)"
 
 OUT=$(run_script "nvenc" \
     'hw_accel=":-:nvidia"' 'video_codec=":+:libx264"' 'video_quality=":+:23"')
-assert_eq "hw disabled: use_hw_accel=no"   "no"       "$(getv "$OUT" use_hw_accel)"
-assert_eq "hw disabled: кодек без замены"  "libx264"  "$(getv "$OUT" set_video_codec)"
-assert_eq "hw disabled: crf_args=-crf 23"  "-crf 23"  "$(getv "$OUT" crf_args)"
+assert_gpu_var "hw disabled: use_hw_accel=no" "no" use_hw_accel
+assert_gpu_var "hw disabled: кодек без замены" "libx264" set_video_codec
+assert_gpu_var "hw disabled: crf_args=-crf 23" "-crf 23" crf_args
 
 # ══════════════════════════════════════════════════════════════
 suite "GPU: значение hw_accel (off и опечатка)"
@@ -159,17 +153,17 @@ suite "GPU: значение hw_accel (off и опечатка)"
 # off документирован в config.ini.example, но печатал «неизвестное значение»;
 # в тексте предупреждения стояла секция [performance], а ключ живёт в [gpu].
 OUT=$(run_script "nvenc" 'hw_accel=":+:off"' 'video_codec=":+:libx264"')
-assert_eq "hw_accel = +off: use_hw_accel=no"            "no"      "$(getv "$OUT" use_hw_accel)"
-assert_eq "hw_accel = +off: кодек без замены"           "libx264" "$(getv "$OUT" set_video_codec)"
+assert_gpu_var "hw_accel = +off: use_hw_accel=no" "no" use_hw_accel
+assert_gpu_var "hw_accel = +off: кодек без замены" "libx264" set_video_codec
 assert_not_contains "hw_accel = +off: без предупреждения" "Неизвестное значение" "$OUT"
 OUT=$(run_script "nvenc" 'hw_accel=":+:nvida"' 'video_codec=":+:libx264"')
-assert_eq "hw_accel = +nvida: use_hw_accel=no"          "no"      "$(getv "$OUT" use_hw_accel)"
+assert_gpu_var "hw_accel = +nvida: use_hw_accel=no" "no" use_hw_accel
 assert_contains "hw_accel = +nvida: предупреждение с [gpu] hw_accel" \
     "Неизвестное значение [gpu] hw_accel = 'nvida' (ожидается nvidia, intel или off)" "$OUT"
 # Регистр значения не важен — как в .ps1 (switch) и GUI: «+NVIDIA» молча уводил на процессор.
 OUT=$(run_script "nvenc" 'hw_accel=":+:NVIDIA"' 'video_codec=":+:libx264"')
-assert_eq "hw_accel = +NVIDIA: регистр не важен → GPU"   "yes"        "$(getv "$OUT" use_hw_accel)"
-assert_eq "hw_accel = +NVIDIA: libx264 → h264_nvenc"     "h264_nvenc" "$(getv "$OUT" set_video_codec)"
+assert_gpu_var "hw_accel = +NVIDIA: регистр не важен → GPU" "yes" use_hw_accel
+assert_gpu_var "hw_accel = +NVIDIA: libx264 → h264_nvenc" "h264_nvenc" set_video_codec
 assert_not_contains "hw_accel = +NVIDIA: без предупреждения" "Неизвестное значение" "$OUT"
 
 # ══════════════════════════════════════════════════════════════
@@ -179,11 +173,11 @@ suite "F6: прямой hw-кодек при выключенном hw_accel →
 # выключен (или backend недоступен), флаг качества всё равно должен быть -cq/-global_quality.
 
 OUT=$(run_script "" 'hw_accel=":-:nvidia"' 'video_codec=":+:h264_nvenc"' 'video_quality=":+:23"')
-assert_eq "h264_nvenc+hwoff: use_hw_accel=no"  "no"       "$(getv "$OUT" use_hw_accel)"
-assert_eq "h264_nvenc+hwoff: crf_args=-cq 23"  "-cq 23"   "$(getv "$OUT" crf_args)"
+assert_gpu_var "h264_nvenc+hwoff: use_hw_accel=no" "no" use_hw_accel
+assert_gpu_var "h264_nvenc+hwoff: crf_args=-cq 23" "-cq 23" crf_args
 
 OUT=$(run_script "" 'hw_accel=":-:intel"' 'video_codec=":+:h264_qsv"' 'video_quality=":+:23"')
-assert_eq "h264_qsv+hwoff: crf_args=-global_quality 23"  "-global_quality 23"  "$(getv "$OUT" crf_args)"
+assert_gpu_var "h264_qsv+hwoff: crf_args=-global_quality 23" "-global_quality 23" crf_args
 
 # ══════════════════════════════════════════════════════════════
 suite "AMF: constant-quality через cqp + qp_i/qp_p/qp_b, а не несуществующий -qp"
@@ -191,8 +185,9 @@ suite "AMF: constant-quality через cqp + qp_i/qp_p/qp_b, а не несущ
 # AMD AMF (h264_amf/hevc_amf/av1_amf) не принимает одиночный `-qp N` — ffmpeg падал
 # "Unrecognized option qp". CQP задаётся режимом cqp и отдельными -qp_i/-qp_p/-qp_b.
 OUT=$(run_script "" 'hw_accel=":-:"' 'video_codec=":+:h264_amf"' 'video_quality=":+:23"')
-assert_eq "h264_amf: crf_args=cqp+qp_i/qp_p/qp_b" "-rc cqp -qp_i 23 -qp_p 23 -qp_b 23" "$(getv "$OUT" crf_args)"
-assert_not_contains "h264_amf: нет одиночного -qp 23" "-qp 23" "$(getv "$OUT" crf_args)"
+assert_gpu_var "h264_amf: crf_args=cqp+qp_i/qp_p/qp_b" "-rc cqp -qp_i 23 -qp_p 23 -qp_b 23" crf_args
+read_dump_value crf_args
+assert_not_contains "h264_amf: нет одиночного -qp 23" "-qp 23" "$DUMP_VALUE"
 
 # ── Cleanup ───────────────────────────────────────────────────
 rm -rf "$EMPTY_DIR"

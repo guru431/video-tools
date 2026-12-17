@@ -71,28 +71,27 @@ run_capture() {
 }
 log_has() { [ -f "$FFMPEG_LOG" ] && grep -qF -- "$1" "$FFMPEG_LOG"; }
 
-SH_SRC="$(cat "$SCRIPT")"
-PS1_SRC="$(cat "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.ps1")"
-CMD_SRC="$(cat "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.cmd")"
-GUI_SRC="$(cat "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_run_win_v22.ps1")"
+SH_SRC=$(<"$SCRIPT")
+PS1_SRC=$(<"$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.ps1")
+CMD_SRC=$(<"$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.cmd")
+GUI_SRC=$(<"$PROJECT_DIR/ffmpeg/FFmpeg_Converter_run_win_v22.ps1")
 # Шаблон, а не рабочий config.ini: последний gitignored, и на свежем клоне его
 # нет — cat вернул бы пустоту, а assert_contains по пустой строке провалился бы
 # с необъяснимым «Получено: ''». Документация диапазонов живёт в шаблоне.
-CFG_SRC="$(cat "$PROJECT_DIR/ffmpeg/config.ini.example")"
+CFG_SRC=$(<"$PROJECT_DIR/ffmpeg/config.ini.example")
 
 # ══════════════════════════════════════════════════════════════
 suite "P1: хвостовой разделитель в source не уводит выход мимо destination"
 # ══════════════════════════════════════════════════════════════
 # Относительный путь подпапки считается вычитанием строки source из каталога файла.
 # Лишний '/' съедал ведущий разделитель: dest + 'sub/' давало '.../outsub/'.
-mkdir -p "$IN/sub"
-touch "$IN/sub/movie.mp4"
+# Та же выборка покрывает P3 (каталог с расширением) и P5 (остатки прогона).
+mkdir -p "$IN/sub" "$IN/season.mp4" "$IN/.ffconv-partial-orphan-dir"
+touch "$IN/sub/movie.mp4" "$IN/root.mp4" "$IN/season.mp4/ep.mp4" \
+    "$IN/.ffconv-partial-orphan.mp4" "$IN/.ffconv-partial-orphan-dir/result.mp4" "$IN/ok.mp4"
 run_capture 'folder_sources="$IN/"'
 if [ -f "$DST/sub/movie.mp4" ]; then pass "source с '/' на конце: выход в out/sub/"; else fail "source с '/' на конце: выход в out/sub/" "есть out/sub/movie.mp4" "нет"; fi
 if [ ! -e "${WORK}/outsub" ]; then pass "source с '/' на конце: нет каталога-соседа outsub"; else fail "нет каталога-соседа outsub" "не создан" "создан ${WORK}/outsub"; fi
-# Файл в КОРНЕ source: раньше имя приклеивалось прямо к каталогу (.../outmovie.mp4).
-touch "$IN/root.mp4"
-run_capture 'folder_sources="$IN/"'
 if [ -f "$DST/root.mp4" ]; then pass "source с '/' на конце: файл из корня в out/"; else fail "файл из корня в out/" "есть out/root.mp4" "нет"; fi
 if [ ! -e "${WORK}/outroot.mp4" ]; then pass "нет склейки '.../outroot.mp4'"; else fail "нет склейки '.../outroot.mp4'" "не создан" "создан"; fi
 rm -rf "$IN/sub" "$IN/root.mp4" "$DST/sub" "$DST/root.mp4" "$MF_DST/.root.ffconv"
@@ -120,9 +119,6 @@ suite "P3: каталог с расширением в имени не берё�
 # ══════════════════════════════════════════════════════════════
 # Каталог "season.mp4" попадал в выборку: ffmpeg падал на нём лишним FAIL, а его
 # «выход» — обычный файл — занимал имя каталога зеркала для файлов внутри.
-mkdir -p "$IN/season.mp4"
-touch "$IN/season.mp4/ep.mp4"
-run_capture
 assert_not_contains "каталог 'season.mp4' не дал FAIL" "[FAIL]" "$OUT_TEXT"
 if [ -f "$DST/season.mp4/ep.mp4" ]; then pass "файл внутри 'season.mp4' сконвертирован"; else fail "файл внутри 'season.mp4' сконвертирован" "есть out/season.mp4/ep.mp4" "нет"; fi
 if [ -d "$DST/season.mp4" ]; then pass "'season.mp4' в destination — каталог, а не файл"; else fail "'season.mp4' в destination — каталог" "каталог" "не каталог"; fi
@@ -132,6 +128,25 @@ assert_contains "SH: выборка входов через -type f"          '-
 assert_contains "SH: единая функция выборки find_inputs"    'find_inputs() {' "$SH_SRC"
 assert_contains "PS1: Get-ChildItem -File"                  'Get-ChildItem -LiteralPath $folder_sources -Recurse -File' "$PS1_SRC"
 assert_contains "CMD: каталог отсекается в :process_file"    'if exist "!full_path!\" exit /b' "$CMD_SRC"
+
+# ══════════════════════════════════════════════════════════════
+suite "P5: .ffconv-partial-* не становится входом следующего прогона"
+# ══════════════════════════════════════════════════════════════
+# Недобитый temp прерванного прогона подпадает под маску *.mp4; в in-place режиме
+# (destination == source) он попадал во вход следующего запуска.
+if log_has ".ffconv-partial-orphan.mp4"; then fail "partial-файл не берётся во вход" "нет вызова ffmpeg на него" "вызван"; else pass "partial-файл не берётся во вход"; fi
+if log_has ".ffconv-partial-orphan-dir/result.mp4"; then fail "файл в staging-каталоге не берётся во вход"; else pass "файл в staging-каталоге не берётся во вход"; fi
+if [ -f "$DST/ok.mp4" ]; then pass "обычный файл рядом с partial сконвертирован"; else fail "обычный файл сконвертирован" "есть out/ok.mp4" "нет"; fi
+rm -f "$IN/.ffconv-partial-orphan.mp4" "$IN/.ffconv-partial-orphan-dir/result.mp4" "$IN/ok.mp4" "$DST/ok.mp4" "$MF_DST/.ok.ffconv"
+rmdir "$IN/.ffconv-partial-orphan-dir"
+
+assert_contains "SH: выборка исключает .ffconv-partial-*"  "! -name '.ffconv-partial-*'" "$SH_SRC"
+assert_contains "PS1: выборка исключает .ffconv-partial-*" "-not \$_.Name.StartsWith('.ffconv-partial-')" "$PS1_SRC"
+assert_contains "CMD: выборка исключает .ffconv-partial-*" 'if /i "!pf_nx:~0,16!"==".ffconv-partial-" exit /b' "$CMD_SRC"
+# Дочерние процессы параллельной ветки чистят свой temp сами (у родителя свой trap).
+assert_contains "SH: trap в дочернем bash -c"              'trap _cleanup_child_on_int INT TERM; encode_file' "$SH_SRC"
+assert_contains "SH: дочерний cleanup удаляет свой temp"   '[ -n "${_current_out_tmp:-}" ] && rm -f "$_current_out_tmp"' "$SH_SRC"
+assert_contains "SH: родительский cleanup тоже удаляет temp" '[ -n "$_current_out_tmp" ] && rm -f "$_current_out_tmp"' "$SH_SRC"
 
 # ══════════════════════════════════════════════════════════════
 suite "P4: dry_run не создаёт каталоги зеркала"
@@ -163,30 +178,6 @@ assert_contains "CMD: md под guard'ом dry_run"     'if not "%dry_run%"=="ye
 # Корень destination на PS1 и CMD — прогоном в test_17 и test_11; здесь — сам guard.
 assert_contains "PS1: корень destination под guard'ом" 'if ($dry_run -ne "yes") { New-DirLiteral $folder_destination }' "$PS1_SRC"
 assert_contains "CMD: корень destination под guard'ом" 'if not "%dry_run%"=="yes" if not exist "%folder_destination%\" (' "$CMD_SRC"
-
-# ══════════════════════════════════════════════════════════════
-suite "P5: .ffconv-partial-* не становится входом следующего прогона"
-# ══════════════════════════════════════════════════════════════
-# Недобитый temp прерванного прогона подпадает под маску *.mp4; в in-place режиме
-# (destination == source) он попадал во вход следующего запуска.
-touch "$IN/.ffconv-partial-orphan.mp4"
-mkdir -p "$IN/.ffconv-partial-orphan-dir"
-touch "$IN/.ffconv-partial-orphan-dir/result.mp4"
-touch "$IN/ok.mp4"
-run_capture
-if log_has ".ffconv-partial-orphan.mp4"; then fail "partial-файл не берётся во вход" "нет вызова ffmpeg на него" "вызван"; else pass "partial-файл не берётся во вход"; fi
-if log_has ".ffconv-partial-orphan-dir/result.mp4"; then fail "файл в staging-каталоге не берётся во вход"; else pass "файл в staging-каталоге не берётся во вход"; fi
-if [ -f "$DST/ok.mp4" ]; then pass "обычный файл рядом с partial сконвертирован"; else fail "обычный файл сконвертирован" "есть out/ok.mp4" "нет"; fi
-rm -f "$IN/.ffconv-partial-orphan.mp4" "$IN/.ffconv-partial-orphan-dir/result.mp4" "$IN/ok.mp4" "$DST/ok.mp4" "$MF_DST/.ok.ffconv"
-rmdir "$IN/.ffconv-partial-orphan-dir"
-
-assert_contains "SH: выборка исключает .ffconv-partial-*"  "! -name '.ffconv-partial-*'" "$SH_SRC"
-assert_contains "PS1: выборка исключает .ffconv-partial-*" "-not \$_.Name.StartsWith('.ffconv-partial-')" "$PS1_SRC"
-assert_contains "CMD: выборка исключает .ffconv-partial-*" 'if /i "!pf_nx:~0,16!"==".ffconv-partial-" exit /b' "$CMD_SRC"
-# Дочерние процессы параллельной ветки чистят свой temp сами (у родителя свой trap).
-assert_contains "SH: trap в дочернем bash -c"              'trap _cleanup_child_on_int INT TERM; encode_file' "$SH_SRC"
-assert_contains "SH: дочерний cleanup удаляет свой temp"   '[ -n "${_current_out_tmp:-}" ] && rm -f "$_current_out_tmp"' "$SH_SRC"
-assert_contains "SH: родительский cleanup тоже удаляет temp" '[ -n "$_current_out_tmp" ] && rm -f "$_current_out_tmp"' "$SH_SRC"
 
 # ══════════════════════════════════════════════════════════════
 suite "P6: «выход == вход» учитывает суффикс (part.1) при [split] start"

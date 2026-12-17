@@ -168,8 +168,11 @@ run_suite() {
             pass="${BASH_REMATCH[1]}"; fail="${BASH_REMATCH[2]}"; skip="${BASH_REMATCH[3]}"; required_skip="${BASH_REMATCH[5]:-0}"
         fi
     done < "$prefix.out"
-    rm -f "$prefix.out" "$prefix.rc" "$prefix.ms"
-    [ "$own" = "1" ] && rm -f "$prefix"
+    # У параллельных suite общий временный каталог, который удалит EXIT-трап.
+    # Отдельный rm после каждого suite последовательно удлинял быстрый прогон.
+    if [ "$own" = "1" ]; then
+        rm -f "$prefix.out" "$prefix.rc" "$prefix.ms"
+    fi
 
     echo "$output"
     echo "TESTS_DURATION ${dur}s $rel"

@@ -1439,6 +1439,9 @@ CSEOF
         d2_cmd "$W_CX_IN" "$W_CX_OUT" 'set "create_frame=yes"'
         assert_eq "CMD кадры: посторонний PNG не удалён" keep "$(cat "$CX_OUT/fr/fr_00042.png" 2>/dev/null)"
         if [ ! -e "$CX_OUT/fr/fr_00002.png" ]; then pass "CMD кадры: удалён хвост прошлого набора"; else fail "CMD кадры: удалён хвост прошлого набора" "нет" "остался"; fi
+        printf current > "$CX_OUT/fr/fr_00001.png"
+        d2_cmd "$W_CX_IN" "$W_CX_OUT" $'set "create_frame=yes"\nset "overwrite_existing=no"'
+        assert_eq "CMD кадры: чужой PNG не приводит к перезаписи набора" current "$(<"$CX_OUT/fr/fr_00001.png")"
         # '%' из имени в шаблоне image2 удваивается (как в .sh/.ps1): «50% off_%05d.png»
         # ffmpeg отвергает — «% o» не спецификатор, — и кадры не извлекались.
         cx_reset; : > "$CX_IN/50% off.mp4"

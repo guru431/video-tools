@@ -158,7 +158,7 @@ function Write-GUIProgress {
 				continue
 			}
 			$warning = "Не удалось записать состояние GUI ($State): $($_.Exception.Message)"
-			if (Test-Path Function:\Log-Msg) { Log-Msg 'WARN' $warning }
+			if (Test-Path -LiteralPath Function:\Log-Msg) { Log-Msg 'WARN' $warning }
 			else { Write-Warning $warning }
 			Remove-Item -LiteralPath $_tmp -Force -ErrorAction SilentlyContinue
 		}

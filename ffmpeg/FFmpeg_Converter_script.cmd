@@ -768,7 +768,15 @@ rem а goto из тела for обрывал бы перечисление фа�
 				set "_expected="
 				set /p "_expected="<"!frame_done!"
 				set "_count=0"
-				for %%I in ("!frame_dir!\!file_name!_*.png") do set /a "_count+=1"
+				rem Считаем непрерывный ряд с 00001. Посторонний PNG не меняет готовность набора.
+				for %%I in ("!frame_dir!\!file_name!_*.png") do (
+					set /a "_next=_count+1"
+					if !_next! lss 100000 (
+						set "_next=0000!_next!"
+						set "_next=!_next:~-5!"
+					)
+					if exist "!frame_dir!\!file_name!_!_next!.png" set /a "_count+=1"
+				)
 				if exist "!frame_dir!\!file_name!_00001.png" (
 					if not defined _expected set "_frame_skip=1"
 					if "!_expected!"=="!_count! 1" set "_frame_skip=1"
@@ -1349,9 +1357,9 @@ exit /b
 			set "_old_frame=%%~nG"
 			set "_old_frame=!_old_frame:~-6!"
 			if "!_old_frame:~0,1!"=="_" (
-				set "_old_frame_ok=1"
-				for /f "delims=0123456789" %%N in ("!_old_frame:~1!") do set "_old_frame_ok="
-				if defined _old_frame_ok (
+				set "_check=!_old_frame:~1!"
+				for %%N in (0 1 2 3 4 5 6 7 8 9) do if defined _check set "_check=!_check:%%N=!"
+				if not defined _check (
 					set /a "_frame_no=1!_old_frame:~1!-100000"
 					if !_frame_no! gtr !_count! if !_frame_no! leq !_previous! del /q "%%~fG"
 				)

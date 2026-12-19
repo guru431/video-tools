@@ -96,6 +96,7 @@ G nvav1     'nvidia' 'libsvtav1'  $nv
 G nvanchor  'nvidia' 'libsvtav1'  $hyp
 G nvready   'nvidia' 'hevc_nvenc' $nv
 G nvvp9     'nvidia' 'libvpx-vp9' $nv
+G autoCodec 'nvidia' ''           $nv
 G nvcase    'NVIDIA' 'libx264'    $nv
 G qsv265    'intel'  'libx265'    $qsv
 G qsvnone   'intel'  'libx264'    'no matching encoders'
@@ -247,6 +248,7 @@ chain nvanchor; assert_eq "nvidia: имя ищется целиком, а не �
 chain nvready;  assert_eq "nvidia: готовое GPU-имя hevc_nvenc принимается"         "True|nvidia|hevc_nvenc|$CUDA|0" "$result"
 # Кодек вне маппинга: hardware-декод не включается (иначе софт получал cuda-кадры).
 chain nvvp9;    assert_eq "nvidia: libvpx-vp9 без NVENC-варианта → CPU + WARN"     "False||libvpx-vp9||1"           "$result"
+chain autoCodec; assert_eq "кодек выбирает FFmpeg без предупреждения о NVENC" "False||||0" "$result"
 chain nvcase;   assert_eq "nvidia: регистр значения не важен"                     "True|nvidia|h264_nvenc|$CUDA|0" "$result"
 
 # ══════════════════════════════════════════════════════════════

@@ -1331,25 +1331,34 @@ exit /b
 	exit /b
 
 :publish_frames
+		set "_previous="
+		if exist "!frame_done!" for /f "usebackq tokens=1" %%N in ("!frame_done!") do if not defined _previous set "_previous=%%N"
+		set "_check=!_previous!"
+		for %%N in (0 1 2 3 4 5 6 7 8 9) do if defined _check set "_check=!_check:%%N=!"
+		if defined _check set "_previous="
+		set "_count=0"
 		for %%G in ("!_frame_work!\*.png") do if exist "!frame_dir!\%%~nxG\" exit /b
 		for %%G in ("!_frame_work!\*.png") do (
 			copy /y "%%~fG" "!frame_dir!\%%~nxG" >nul 2>&1
 			if errorlevel 1 exit /b
+			set /a "_count+=1"
 		)
-		for %%G in ("!frame_dir!\!file_name!_?????.png") do if not exist "!_frame_work!\%%~nxG" if not exist "%%~fG\" (
+		>"!frame_done!" echo !_count! 1
+		if errorlevel 1 exit /b
+		if defined _previous for %%G in ("!frame_dir!\!file_name!_?????.png") do if not exist "!_frame_work!\%%~nxG" if not exist "%%~fG\" (
 			set "_old_frame=%%~nG"
 			set "_old_frame=!_old_frame:~-6!"
 			if "!_old_frame:~0,1!"=="_" (
 				set "_old_frame_ok=1"
 				for /f "delims=0123456789" %%N in ("!_old_frame:~1!") do set "_old_frame_ok="
-				if defined _old_frame_ok del /q "%%~fG"
+				if defined _old_frame_ok (
+					set /a "_frame_no=1!_old_frame:~1!-100000"
+					if !_frame_no! gtr !_count! if !_frame_no! leq !_previous! del /q "%%~fG"
+				)
 			)
 		)
 		if exist "!frame_dir!\.frames_partial" del "!frame_dir!\.frames_partial" 2>nul
-	set "_count=0"
-	for %%I in ("!_frame_work!\*.png") do set /a "_count+=1"
-	>"!frame_done!" echo !_count! 1
-		if not errorlevel 1 set "_frame_ok=1"
+		set "_frame_ok=1"
 		exit /b
 
 :resolve_sidecar
@@ -1506,6 +1515,7 @@ if /i "%hw_accel_value%"=="off" exit /b 0
 rem Опечатка в значении (+nvida, +amd) означала «считаем на процессоре» — молча.
 if not defined hw_suffix echo [ПРЕДУПРЕЖДЕНИЕ] Неизвестное значение [gpu] hw_accel = "%hw_accel_value%" ^(ожидается nvidia, intel или off^). Кодирование идёт на процессоре.
 if not defined hw_suffix exit /b 0
+if not defined set_video_codec exit /b 0
 
 rem Кандидат: маппинг software->GPU либо уже готовое GPU-имя от пользователя.
 set "hw_candidate="

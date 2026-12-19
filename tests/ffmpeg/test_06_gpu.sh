@@ -158,6 +158,9 @@ OUT=$(run_script "nvenc" 'hw_accel=":+:off"' 'video_codec=":+:libx264"')
 assert_gpu_var "hw_accel = +off: use_hw_accel=no" "no" use_hw_accel
 assert_gpu_var "hw_accel = +off: кодек без замены" "libx264" set_video_codec
 assert_not_contains "hw_accel = +off: без предупреждения" "Неизвестное значение" "$OUT"
+OUT=$(run_script "nvenc" 'hw_accel=":+:nvidia"' 'video_codec=":-:libx264"')
+assert_gpu_var "выключенный кодек остаётся пустым" "" set_video_codec
+assert_not_contains "кодек выбирает FFmpeg без предупреждения о NVENC" "У кодека" "$OUT"
 OUT=$(run_script "nvenc" 'hw_accel=":+:nvida"' 'video_codec=":+:libx264"')
 assert_gpu_var "hw_accel = +nvida: use_hw_accel=no" "no" use_hw_accel
 assert_contains "hw_accel = +nvida: предупреждение с [gpu] hw_accel" \

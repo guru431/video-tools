@@ -68,12 +68,39 @@ fn nested_destination_and_unselected_inputs_stay_protected() -> Result<()> {
 #[test]
 fn asr_restore_does_not_replace_an_existing_transcript() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let json = dir.path().join("запись [1].asr.json");
-    let txt = dir.path().join("запись [1].txt");
+    let json = dir.path().join("[1] запись.asr.json");
+    let txt = dir.path().join("[1] запись.txt");
     fs::write(&json, r#"{"segments":[]}"#)?;
+    assert_eq!(asr::restore(&json)?, txt);
     fs::write(&txt, "исправлено вручную")?;
     assert!(asr::restore(&json).is_err());
     assert_eq!(fs::read_to_string(txt)?, "исправлено вручную");
+    Ok(())
+}
+
+#[test]
+fn corrupt_legacy_upload_does_not_hide_the_manifest() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let c = Config::from_ini(
+        dir.path().into(),
+        "[folders]\ndestination=out\n[remote]\nenabled=yes",
+    );
+    fs::create_dir_all(c.dest())?;
+    let input = dir.path().join("clip.mov");
+    let stem = c.dest().join("clip");
+    fs::write(&input, "data")?;
+    let legacy = c.dest().join(".clip.ffconv");
+    fs::write(
+        &legacy,
+        format!(
+            "# ffconv-manifest v1\nsource={}\nstate=complete\nsettings=old\n",
+            input.display()
+        ),
+    )?;
+    let upload = append(&legacy, ".upload");
+    fs::write(&upload, [0xff])?;
+    assert!(Manifest::load(&c, &input, &stem, "new")?.stale);
+    assert_eq!(fs::read(upload)?, [0xff]);
     Ok(())
 }
 
@@ -124,6 +151,8 @@ fn missing_and_invalid_remote_settings_fail_before_an_upload() {
 
 #[test]
 fn planning_and_filters() {
+    let auto = config("[video]\ncodec=-libx264\n[gpu]\nhw_accel=+nvidia");
+    assert_eq!(gpu_encoder(&auto, &Default::default()).unwrap(), "");
     let c = config(
         "[video]\nquality=+22\nrotation=+2\n[split]\nlength=+00:00:10\nsplit_by_silence=yes\n[speed]\nplayback_speed=+5",
     );

@@ -48,6 +48,7 @@ pub fn gpu_encoder(c: &Config, stop: &AtomicBool) -> Result<String> {
         _ => return Ok(String::new()),
     };
     let name = match c.flag("video.codec").unwrap_or("") {
+        "" => return Ok(String::new()),
         "libx264" => format!("h264_{suffix}"),
         "libx265" => format!("hevc_{suffix}"),
         "libsvtav1" => format!("av1_{suffix}"),

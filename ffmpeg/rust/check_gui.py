@@ -104,8 +104,13 @@ def local(root, run, video):
     assert streams(target / (stem + ".m4a"))[0]["codec_name"] == "aac"
     run("[options]\ncreate_frame=yes\nframe_interval=1\n")
     assert len(list((target / stem).glob("*.png"))) == 3
+    unrelated = [target / stem / f"{stem}_{number}.png" for number in ("000001", "00042")]
+    for path in unrelated:
+        path.write_bytes(b"keep")
     run("[options]\ncreate_frame=yes\nframe_interval=2\n")
-    assert len(list((target / stem).glob("*.png"))) == 2
+    assert all(path.read_bytes() == b"keep" for path in unrelated)
+    assert not (target / stem / f"{stem}_00003.png").exists()
+    assert len(list((target / stem).glob("*.png"))) == 4
     run("[options]\ncontact_sheet=4\n")
     assert streams(target / (stem + "_sheet.png"))[0]["width"] == 512
     run("[options]\ncopy_codecs=yes\noverwrite_existing=yes\n")

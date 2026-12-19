@@ -229,10 +229,17 @@ if log_has "fps=1/1"; then pass "frame успех: ffmpeg извлёк кадр�
 run_capture 'create_frame="yes"'
 if log_has "fps=1/1"; then fail "frame повтор: пропущен по маркеру" "ffmpeg не вызван" "вызван снова"; else pass "frame повтор: пропущен по маркеру"; fi
 printf keep > "$DST/c/note.txt"
+printf keep > "$DST/c/c_00042.png"
+printf keep > "$DST/c/c_000001.png"
+printf stale > "$DST/c/c_00002.png"
+printf '2 1\n' > "$DST/c/.frames_complete"
 rm -f "$DST/c/c_00001.png"
 run_capture 'create_frame="yes"'
 assert_file_exists "пустой комплект восстанавливается" "$DST/c/c_00001.png"
 assert_eq "чужие файлы на месте" keep "$(<"$DST/c/note.txt")"
+assert_eq "PNG за пределами прежнего комплекта сохранён" keep "$(cat "$DST/c/c_00042.png" 2>/dev/null)"
+assert_eq "нестандартная нумерация сохранена" keep "$(cat "$DST/c/c_000001.png" 2>/dev/null)"
+if [ ! -e "$DST/c/c_00002.png" ]; then pass "устаревший кадр удалён"; else fail "устаревший кадр удалён" "нет" "остался"; fi
 printf '2 1\n' > "$DST/c/.frames_complete"
 run_capture 'create_frame="yes"'
 assert_contains "потеря одного кадра обнаружена" "Неполный набор" "$OUT_TEXT"
@@ -1426,6 +1433,12 @@ CSEOF
         if [ -f "$CX_OUT/fr/.frames_complete" ] && [ ! -e "$CX_OUT/fr/.frames_partial" ] && [ "$(cat "$CX_OUT/fr/fr_00001.png")" = MOCK ]; then
             pass "CMD кадры: свой частичный каталог пересоздан, маркер завершения есть"
         else fail "CMD кадры: свой частичный каталог пересоздан" ".frames_complete без .frames_partial и старых кадров" "$(ls -A "$CX_OUT/fr" 2>/dev/null | tr '\n' ' ')"; fi
+        printf '2 1\n' > "$CX_OUT/fr/.frames_complete"
+        printf stale > "$CX_OUT/fr/fr_00002.png"
+        printf keep > "$CX_OUT/fr/fr_00042.png"
+        d2_cmd "$W_CX_IN" "$W_CX_OUT" 'set "create_frame=yes"'
+        assert_eq "CMD кадры: посторонний PNG не удалён" keep "$(cat "$CX_OUT/fr/fr_00042.png" 2>/dev/null)"
+        if [ ! -e "$CX_OUT/fr/fr_00002.png" ]; then pass "CMD кадры: удалён хвост прошлого набора"; else fail "CMD кадры: удалён хвост прошлого набора" "нет" "остался"; fi
         # '%' из имени в шаблоне image2 удваивается (как в .sh/.ps1): «50% off_%05d.png»
         # ffmpeg отвергает — «% o» не спецификатор, — и кадры не извлекались.
         cx_reset; : > "$CX_IN/50% off.mp4"

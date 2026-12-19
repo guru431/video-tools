@@ -138,8 +138,9 @@ function Write-GUIProgress {
 	# открыл файл ровно в этот момент, вызов бросает IOException. Одиночная
 	# попытка в пустом catch означала потерянную запись — и если терялась
 	# ПОСЛЕДНЯЯ, успешный батч показывался как «Ошибка (state='running')».
-	# Три коротких повтора закрывают гонку, не удорожая обычный путь.
-	for ($_try = 1; $_try -le 3; $_try++) {
+	# Для итогового состояния оставляем время пережить полный тик таймера.
+	$attempts = if ($State -eq 'running') { 3 } else { 6 }
+	for ($_try = 1; $_try -le $attempts; $_try++) {
 		try {
 			$_tmp = "$guiProgressFile.tmp"
 			[System.IO.File]::WriteAllText($_tmp, ($data | ConvertTo-Json))
@@ -152,7 +153,14 @@ function Write-GUIProgress {
 			}
 			break
 		} catch {
-			if ($_try -lt 3) { Start-Sleep -Milliseconds 40 }
+			if ($_try -lt $attempts) {
+				Start-Sleep -Milliseconds (40 * $_try)
+				continue
+			}
+			$warning = "Не удалось записать состояние GUI ($State): $($_.Exception.Message)"
+			if (Test-Path Function:\Log-Msg) { Log-Msg 'WARN' $warning }
+			else { Write-Warning $warning }
+			Remove-Item -LiteralPath $_tmp -Force -ErrorAction SilentlyContinue
 		}
 	}
 }
@@ -317,7 +325,7 @@ function Resolve-HwEncoder {
 		# Опечатка в значении (+nvida, +amd) означала «считаем на процессоре» — молча.
 		default  { $r.Warning = "[ПРЕДУПРЕЖДЕНИЕ] Неизвестное значение [gpu] hw_accel = '$HwAccelValue' (ожидается nvidia, intel или off). Кодирование идёт на процессоре." }
 	}
-	if (-not $hw_suffix) { return $r }
+	if (-not $hw_suffix -or -not $VideoCodec) { return $r }
 	# Кандидат: маппинг software→GPU либо уже готовое GPU-имя от пользователя.
 	$hw_candidate = switch -Regex ($VideoCodec) {
 		'^libx264$'    { "h264$hw_suffix"; break }
@@ -1375,8 +1383,8 @@ function Encode-File {
 		$frame_done = "$frame_dir\.frames_complete"
 		# Готовность каталога кадров — по маркеру завершения, а не по факту существования:
 		# прерванный прогон оставлял частичный каталог, который молча пропускался.
-		if ([IO.File]::Exists($frame_done) -and $overwrite_existing -ne "yes") {
-			$expected = [IO.File]::ReadAllText($frame_done).Trim()
+		$expected = if ([IO.File]::Exists($frame_done)) { [IO.File]::ReadAllText($frame_done).Trim() }
+		if ($null -ne $expected -and $overwrite_existing -ne "yes") {
 			$count = 0
 			while ([IO.File]::Exists((Join-Path $frame_dir ('{0}_{1:00000}.png' -f $file_name, ($count+1))))) { $count++ }
 			if ($count -gt 0 -and (!$expected -or $expected -eq "$count $frame_interval" -or ($expected -eq "$count" -and $frame_interval -eq 1))) {
@@ -1413,24 +1421,27 @@ function Encode-File {
 			$frames = @(Get-ChildItem -LiteralPath $stage -File)
 			if ($LASTEXITCODE -ne 0 -or $frames.Count -eq 0) { throw 'FFmpeg не создал кадры' }
 			$null = [IO.Directory]::CreateDirectory($frame_dir)
-			$names = New-CollisionMap
 			foreach ($frame in $frames) {
 				$target = Join-Path $frame_dir $frame.Name
 				if ([IO.Directory]::Exists($target)) { throw "Цель занята каталогом: $target" }
-				$names[(Get-CollisionKey $frame.Name)] = $true
 			}
 			foreach ($frame in $frames) {
 				$target = Join-Path $frame_dir $frame.Name
 				Move-Item -LiteralPath $frame.FullName -Destination $target -Force -ErrorAction Stop
 			}
-			$framePattern = '^' + [regex]::Escape($file_name) + '_[0-9]{5,}\.png$'
-			foreach ($old in (Get-ChildItem -LiteralPath $frame_dir -File)) {
-				if ($old.Name -cmatch $framePattern -and -not $names.ContainsKey((Get-CollisionKey $old.Name))) {
-					Remove-Item -LiteralPath $old.FullName -Force -ErrorAction Stop
+			[IO.File]::WriteAllText($frame_done, "$($frames.Count) $frame_interval")
+			$previous = 0
+			if ([int]::TryParse(($expected -split ' ')[0], [ref]$previous) -and $previous -gt $frames.Count) {
+				$framePattern = '^' + [regex]::Escape($file_name) + '_([0-9]{5}|[1-9][0-9]{5,})\.png$'
+				foreach ($old in (Get-ChildItem -LiteralPath $frame_dir -File)) {
+					$number = 0
+					if ($old.Name -cmatch $framePattern -and [int]::TryParse($Matches[1], [ref]$number) -and
+						$number -gt $frames.Count -and $number -le $previous) {
+						Remove-Item -LiteralPath $old.FullName -Force -ErrorAction Stop
+					}
 				}
 			}
 			Remove-Item -LiteralPath "$frame_dir\.frames_partial" -Force -ErrorAction SilentlyContinue
-			[IO.File]::WriteAllText($frame_done, "$($frames.Count) $frame_interval")
 			Add-GUIResult $frame_dir
 			Log-Msg "OK" "Кадры: $($file.Name)"
 			$script:countOk++

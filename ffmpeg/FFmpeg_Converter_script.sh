@@ -259,7 +259,7 @@ if [ "$hw_accel_status" = "+" ]; then
 		# и пользователь узнавал об этом только по времени кодирования.
 		*) echo "[ПРЕДУПРЕЖДЕНИЕ] Неизвестное значение [gpu] hw_accel = '$hw_accel_value' (ожидается nvidia, intel или off). Кодирование идёт на процессоре." ;;
 	esac
-	if [ -n "$hw_suffix" ]; then
+	if [ -n "$hw_suffix" ] && [ -n "$set_video_codec" ]; then
 		# Кандидат: маппинг software→GPU либо уже готовое GPU-имя от пользователя.
 		hw_candidate=""
 		case "$set_video_codec" in
@@ -1418,9 +1418,9 @@ encode_file() {
 		# Готовность каталога кадров определяем по маркеру завершения, а не по факту его
 		# существования: прерванный прогон оставлял частичный каталог, который молча
 		# пропускался при повторном запуске (кадры так и не догружались).
+		local expected="" interval="" count=0 next
+		if [ -f "$frame_done" ]; then read -r expected interval < "$frame_done" || :; fi
 		if [ -f "$frame_done" ] && [ "$overwrite_existing" != yes ]; then
-			local expected="" interval="" count=0 next
-			read -r expected interval < "$frame_done" || :
 			while printf -v next '%05d' "$((count+1))" && [ -f "$frame_dir/${file_name}_$next.png" ]; do count=$((count+1)); done
 			if (( count > 0 )) && [ "${interval:-1}" = "$frame_interval" ] && [ "${expected:-$count}" = "$count" ]; then
 				put_result skip
@@ -1458,16 +1458,16 @@ encode_file() {
 				[ -f "$frame" ] && [ ! -d "$frame_dir/${frame##*/}" ] || exit 1
 			done
 			for frame do mv -f -- "$frame" "$frame_dir/${frame##*/}" || exit 1; done
+			printf '%d %s\n' "$#" "$frame_interval" > "$frame_done" || exit 1
 			for old in "$frame_dir"/"$file_name"_[0-9][0-9][0-9][0-9][0-9]*.png; do
 				[ -f "$old" ] || continue
 				frame=${old##*/}; frame=${frame#"$file_name"_}; frame=${frame%.png}
-				case "$frame" in *[!0-9]*) continue ;; esac
-				# Нумерация image2 непрерывна от 1, имена без точного шаблона не трогаем.
-				local frame_no=$((10#$frame))
-				if (( frame_no > 0 && frame_no <= $# )); then continue; fi
+				# Только хвост предыдущего комплекта image2 с точным шаблоном %05d.
+				case "$frame" in *[!0-9]*|0?????*) continue ;; esac
+				[ "$frame" -gt "$#" ] 2>/dev/null && [ "$frame" -le "$expected" ] 2>/dev/null || continue
 				rm -f -- "$old" || exit 1
 			done
-			rm -f -- "$frame_dir/.frames_partial" && printf '%d %s\n' "$#" "$frame_interval" > "$frame_done"
+			rm -f -- "$frame_dir/.frames_partial"
 		   ); then
 			log_msg "OK" "Кадры: ${full_path##*/}"
 			put_result "ok:0:0"

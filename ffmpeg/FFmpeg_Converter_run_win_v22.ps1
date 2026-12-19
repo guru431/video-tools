@@ -1316,7 +1316,7 @@ $_gspl.Add($labelSplitInfo)
 function Get-ClipLength {
     $from = $textStartTime.Text.Trim().Replace(':','-')
     $until = $textDuration.Text.Trim().Replace(':','-')
-    if (!$durationMode.SelectedIndex -or !$checkStartTime.Checked) { return $until }
+    if (!$checkDuration.Checked -or !$durationMode.SelectedIndex -or !$checkStartTime.Checked) { return $until }
     foreach ($value in @($from,$until)) { if ($value -notmatch '^\d{1,2}-[0-5]?\d-[0-5]?\d$') { return '' } }
     $values = foreach ($value in @($from,$until)) {
         $h,$m,$s = $value.Split('-')

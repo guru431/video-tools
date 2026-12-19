@@ -947,9 +947,10 @@ fn estimate(c: &Config) -> Result<String> {
             n += 1;
             continue;
         }
-        let d = Info::probe(c, p, &AtomicBool::new(false))?.duration;
-        if d > 0. {
-            n += (d / interval as f64).ceil() as u64
+        if let Ok(info) = Info::probe(c, p, &AtomicBool::new(false))
+            && info.duration > 0.
+        {
+            n += (info.duration / interval as f64).ceil() as u64
         } else {
             unknown += 1
         }
@@ -958,6 +959,18 @@ fn estimate(c: &Config) -> Result<String> {
         "Исходников: {}. Примерно {n} PNG. Неизвестная длительность: {unknown}.",
         files.len()
     ))
+}
+
+#[test]
+fn estimate_counts_unavailable_probes_as_unknown() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut c = Config::from_ini(dir.path().into(), "[folders]\nsource=.");
+    c.ff = dir.path().join("missing.exe");
+    for file in ["a.mp4", "b.mp4"] {
+        std::fs::write(dir.path().join(file), "")?;
+    }
+    assert!(estimate(&c)?.contains("Неизвестная длительность: 2."));
+    Ok(())
 }
 
 struct App {

@@ -109,6 +109,14 @@ $extra
 suite "F17: воркер сообщает GUI честный исход батча"
 # ══════════════════════════════════════════════════════════════
 
+mkdir -p "$DST/a"
+printf '2 1\n' > "$DST/a/.frames_complete"
+printf stale > "$DST/a/a_00002.png"
+printf keep > "$DST/a/a_00042.png"
+run_worker 0 no "\$create_frame='yes'" >/dev/null
+assert_eq "кадры PS1: посторонний PNG сохранён" keep "$(cat "$DST/a/a_00042.png" 2>/dev/null)"
+if [ ! -e "$DST/a/a_00002.png" ]; then pass "кадры PS1: удалён хвост прошлого набора"; else fail "кадры PS1: удалён хвост прошлого набора" "нет" "остался"; fi
+
 # Успешный батч.
 JSON=$(run_worker 0 no)
 assert_contains "успех: state=success"          '"state":"success"' "$JSON"
@@ -254,10 +262,33 @@ T 'CHX' $ch 'abc' $chP
 T 'R3' $rot '3' $rotP
 T 'R0' $rot '0' $rotP
 T 'R5' $rot '5' $rotP
+$clip = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-ClipLength' }, $true)
+. ([scriptblock]::Create($clip.Extent.Text))
+$durationMode = @{ SelectedIndex = 1 }
+$textStartTime = @{ Text = '00:01:00' }
+$textDuration = @{ Text = '00:01:30' }
+$checkStartTime = @{ Checked = $true }
+$checkDuration = @{ Checked = $false }
+Write-Output ("OFF=" + (Get-ClipLength))
+$checkDuration.Checked = $true
+Write-Output ("ON=" + (Get-ClipLength))
+
+$worker = Join-Path (Split-Path $Gui) 'FFmpeg_Converter_script.ps1'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($worker, [ref]$null, [ref]$null)
+$progress = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Write-GUIProgress' }, $true)
+. ([scriptblock]::Create($progress.Extent.Text))
+$guiResults = [Collections.ArrayList]::new()
+$guiProgressFile = Join-Path $PSCommandPath 'impossible.json'
+function Log-Msg($Level,$Message) { Write-Output "progress=$Level $Message" }
+function Start-Sleep { }
+Write-GUIProgress -State failed -ExitCode 1
 PSEOF
 _combo_out=$("$PS_CMD" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$_combo_ps")" \
     -Gui "$(cygpath -w "$GUI")" 2>&1 | tr -d '\r')
 rm -f "$_combo_ps"
+assert_contains "отключённое «До» сохраняет введённую метку" "OFF=00-01-30" "$_combo_out"
+assert_contains "включённое «До» передаёт длину" "ON=00-00-30" "$_combo_out"
+assert_contains "исчерпание попыток записи прогресса видно в журнале" "progress=WARN" "$_combo_out"
 # Формат: <выбранное значение>|<пунктов в списке>|<предупреждений>.
 assert_contains "channels = 1 — штатный пункт, без WARN"        "CH1=1|2|0" "$_combo_out"
 assert_contains "channels = 6 — пункт «из config.ini» + WARN"   "CH6=6|3|1" "$_combo_out"

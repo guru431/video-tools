@@ -487,6 +487,7 @@ impl Work {
         let interval = c.get("options.frame_interval");
         let done = dst.join(".frames_complete");
         let partial = dst.join(".frames_partial");
+        let mut previous = 0usize;
         if sheet {
             self.guard.check(&dst)?;
             if dst.exists() && !c.overwrite() {
@@ -498,18 +499,25 @@ impl Work {
                 "Цель занята: {}",
                 dst.display()
             );
-            if done.is_file() && !c.overwrite() {
+            if done.is_file() {
                 let expected = fs::read_to_string(&done)?;
-                let mut n = 0;
-                while dst.join(format!("{name}_{:05}.png", n + 1)).is_file() {
-                    n += 1;
-                }
-                if n > 0
-                    && (expected.trim().is_empty()
-                        || expected.trim() == format!("{n} {interval}")
-                        || interval == "1" && expected.trim() == n.to_string())
-                {
-                    return Ok(None);
+                previous = expected
+                    .split_whitespace()
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                if !c.overwrite() {
+                    let mut n = 0;
+                    while dst.join(format!("{name}_{:05}.png", n + 1)).is_file() {
+                        n += 1;
+                    }
+                    if n > 0
+                        && (expected.trim().is_empty()
+                            || expected.trim() == format!("{n} {interval}")
+                            || interval == "1" && expected.trim() == n.to_string())
+                    {
+                        return Ok(None);
+                    }
                 }
             }
             ensure!(
@@ -571,29 +579,33 @@ impl Work {
                 duration,
             )?;
             if !c.dry() {
-                let mut frames = HashSet::new();
-                for entry in fs::read_dir(stage.dir())? {
-                    let file = entry?.file_name();
-                    frames.insert(file.clone());
-                    stage.add(&dst.join(file), true);
+                let count = fs::read_dir(stage.dir())?.try_fold(0usize, |n, e| e.map(|_| n + 1))?;
+                ensure!(count > 0, "Нет кадров");
+                for i in 1..=count {
+                    stage.add(&dst.join(format!("{name}_{i:05}.png")), true);
                 }
-                ensure!(!frames.is_empty(), "Нет кадров");
                 fs::create_dir_all(&dst)?;
                 self.guard.check(&done)?;
                 stage.commit(self, || {
-                    atomic(&done, format!("{} {interval}", frames.len()).as_bytes())
+                    atomic(&done, format!("{count} {interval}").as_bytes())
                 })?;
-                let pattern = regex_lite::Regex::new(&format!(
-                    r"^{}_[0-9]{{5,}}\.png$",
-                    regex_lite::escape(&name)
-                ))?;
-                for e in fs::read_dir(&dst)? {
-                    let file = e?;
-                    if !frames.contains(&file.file_name())
-                        && pattern.is_match(&file.file_name().to_string_lossy())
-                        && self.guard.check(&file.path()).is_ok()
-                    {
-                        fs::remove_file(file.path())?
+                if previous > count {
+                    let prefix = format!("{name}_");
+                    for e in fs::read_dir(&dst)? {
+                        let file = e?;
+                        let filename = file.file_name();
+                        if let Some(i) = filename
+                            .to_str()
+                            .and_then(|s| s.strip_prefix(&prefix))
+                            .and_then(|s| s.strip_suffix(".png"))
+                            .and_then(|s| s.parse::<usize>().ok())
+                            && i > count
+                            && i <= previous
+                            && filename == format!("{name}_{i:05}.png").as_str()
+                            && self.guard.check(&file.path()).is_ok()
+                        {
+                            fs::remove_file(file.path())?
+                        }
                     }
                 }
                 if partial.is_file() {

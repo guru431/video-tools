@@ -133,17 +133,26 @@ function Invoke-RemoteHttp {
 	      [byte[]]\$InBytes = \$null, [int]\$TimeoutMs = 60000)
 	\$range = if (\$Headers.ContainsKey('Content-Range')) { \$Headers['Content-Range'] } else { '' }
 	[void]\$script:calls.Add("\$Method \$Path \$range \$Body")
-	if (\$Method -eq 'GET' -and \$Path -eq '/uploads/up-55') { return [pscustomobject]@{ Code = 200; Body = '{"received":2048}' } }
+	if (\$Method -eq 'GET' -and \$Path -eq '/uploads/up-55') { return [pscustomobject]@{ Code = 200; Body = \$status } }
+	if (\$Method -eq 'POST' -and \$Path -eq '/uploads') { return [pscustomobject]@{ Code = 200; Body = '{"upload_id":"fresh"}' } }
 	return [pscustomobject]@{ Code = 200; Body = '{}' }
 }
 \$script:RemoteChunkSize = 1024
+\$status = '{"received":2048}'
 \$uid = Send-RemoteUpload '$_payload_win'
 Write-Output "UID=\$uid"
 \$script:calls | ForEach-Object { Write-Output \$_ }
+foreach (\$status in '{}','{"received":null}','{"received":1.5}','{"received":3001}') {
+	\$script:calls.Clear()
+	\$uid = Send-RemoteUpload '$_payload_win'
+	Write-Output "resume=\$uid first=\$(\$script:calls -match '^PATCH ' | Select-Object -First 1)"
+}
 PSEOF
 _out="$("$PS_BIN" -NoProfile -NonInteractive -File "$_harness" 2>&1 | tr -d '\r')"
 assert_contains "докачка: отправлен только хвост" "bytes 2048-2999/3000" "$_out"
-assert_not_contains "докачка: принятое службой не отправлено" "bytes 0-1023/3000" "$_out"
+assert_not_contains "докачка: принятое службой не отправлено" "PATCH /uploads/up-55 bytes 0-1023/3000" "$_out"
+assert_eq "без корректного received отправляем с нуля в новую загрузку" 4 \
+    "$(grep -c '^resume=fresh first=PATCH /uploads/fresh bytes 0-1023/3000' <<< "$_out")"
 assert_contains "докачка: хеш всего файла, не хвоста" "\"sha256\":\"$_sha_x\"" "$_out"
 assert_not_contains "второго прохода по исходнику ради хеша нет" 'Get-FileHash -LiteralPath $Path' "$(cat "$MODULE")"
 rm -f "$_harness" "$_payload"

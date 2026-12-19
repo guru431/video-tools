@@ -778,7 +778,11 @@ function Send-RemoteUpload {
 		if ($r.Code -eq 200) {
 			# ConvertFrom-Json бросает терминирующую ошибку на мусорном ответе —
 			# без try она уходила наверх сквозь Encode-File и рушила весь пакет.
-			try { $rec = [int64](($r.Body | ConvertFrom-Json).received) } catch { $rec = -1 }
+			try {
+				# Приведение к int64 принимает null за ноль, а дробные смещения округляет.
+				$value = ($r.Body | ConvertFrom-Json).received
+				if ($value -is [int64] -or $value -is [int]) { $rec = $value }
+			} catch { $rec = -1 }
 		}
 		if ($rec -ge 0 -and $rec -le $size) { $offset = $rec } else { $uid = ''; $offset = 0 }
 	}

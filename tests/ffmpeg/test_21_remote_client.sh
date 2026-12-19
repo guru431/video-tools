@@ -416,6 +416,17 @@ assert_contains "докачка объявлена с 1500" "Content-Range: byte
 assert_contains "отправлены байты ИМЕННО с 1500" "DATA: BLOCK3" "$_log"
 assert_not_contains "не отправлен блок со смещения 1024" "DATA: 22222" "$_log"
 unset MOCK_CURL_LOG_DATA
+: > "$MOCK_CURL_LOG"
+MOCK_CURL_ROUTES="$(routes \
+  'GET /v1/uploads/up-43|200|{"received":null}' \
+  'POST /v1/uploads|200|{"upload_id":"fresh","chunk_size":4096}' \
+  'PATCH /v1/uploads/fresh|200|{"received":3000}' \
+  'POST /v1/uploads/fresh/complete|200|{"ok":true}')"
+remote_upload "$_marked" >/dev/null
+_log="$(cat "$MOCK_CURL_LOG")"
+assert_eq "неизвестное смещение требует новой загрузки" "fresh" "$REMOTE_UPLOAD_ID"
+assert_not_contains "не пишем в старую загрузку с нуля" "PATCH /v1/uploads/up-43" "$_log"
+assert_contains "новая загрузка начинается с первого байта" "bytes 0-2999/3000" "$_log"
 REMOTE_UPLOAD_SIDECAR=""
 rm -f "$_marked" "$_sidecar"
 

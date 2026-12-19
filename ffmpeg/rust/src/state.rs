@@ -320,23 +320,24 @@ impl Manifest {
             }
         }
         let mut legacy = None;
+        let mut contents = None;
         if !file.exists() {
             for p in old {
                 if !c.dry() && c.remote() && !upload.exists() {
                     let u = append(&p, ".upload");
-                    if u.is_file()
-                        && fs::read_to_string(&u)?
-                            .lines()
-                            .any(|l| l.starts_with("upload_id="))
+                    if let Ok(data) = fs::read_to_string(&u)
+                        && data.lines().any(|l| l.starts_with("upload_id="))
                     {
-                        atomic(&upload, &fs::read(&u)?)?;
+                        atomic(&upload, data.as_bytes())?;
                         fs::remove_file(u)?;
                     }
                 }
-                if fs::read_to_string(&p).is_ok_and(|s| {
-                    s.trim_start_matches('\u{feff}').lines().next() == Some("# ffconv-manifest v1")
-                }) {
+                if let Ok(data) = fs::read_to_string(&p)
+                    && data.trim_start_matches('\u{feff}').lines().next()
+                        == Some("# ffconv-manifest v1")
+                {
                     legacy = Some(p);
+                    contents = Some(data);
                     break;
                 }
             }
@@ -350,10 +351,11 @@ impl Manifest {
             legacy,
         };
         let prev = result.legacy.as_ref().unwrap_or(&result.file);
-        if !prev.exists() {
-            return Ok(result);
-        }
-        let raw = fs::read_to_string(prev).context("Не удалось прочитать манифест")?;
+        let raw = match contents {
+            Some(data) => data,
+            None if !prev.exists() => return Ok(result),
+            None => fs::read_to_string(prev).context("Не удалось прочитать манифест")?,
+        };
         let text = raw.trim_start_matches('\u{feff}');
         let field = |key: &str| text.lines().find_map(|s| s.strip_prefix(key));
         if field("state=") != Some("complete")

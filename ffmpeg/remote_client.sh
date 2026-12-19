@@ -1057,16 +1057,13 @@ remote_upload() {
 	# что и к ответу службы. Негодный sidecar означает новую загрузку.
 	remote_valid_id "$uid" || uid=""
 	if [ -n "$uid" ]; then
-		# Сколько уже принято. Не 200 — идентификатор протух, начинаем заново.
+		# Без точного смещения нельзя отправлять первый кусок в старую загрузку.
 		remote_http_retry GET "/uploads/$uid"
-		if [ "$REMOTE_HTTP_CODE" = "200" ]; then
-			offset="$(remote_json_field "$REMOTE_HTTP_BODY" received)"
-			# Не число или больше файла — считаем нулём: лишний перезалив дешевле
-			# пропущенного начала файла.
-			[ -n "$offset" ] || offset=0
-			[ "$offset" -ge 0 ] 2>/dev/null && [ "$offset" -le "$size" ] 2>/dev/null || offset=0
-		else
-			uid=""; offset=0
+		if [ "$REMOTE_HTTP_CODE" != "200" ] ||
+		   ! offset="$(remote_json_field "$REMOTE_HTTP_BODY" received raw)" ||
+		   [[ ! "$offset" =~ ^[0-9]+$ ]] || ! [ "$offset" -le "$size" ] 2>/dev/null; then
+			uid=""
+			offset=0
 		fi
 	fi
 

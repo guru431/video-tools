@@ -1,6 +1,6 @@
 mod native;
 use crate::{config::*, jobs::*, process::command, tools::*, translate::Mix, wide};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use native::*;
 use std::{
     env,
@@ -975,10 +975,10 @@ fn mix_dialog(parent: &Window, mix: Mix) -> Result<Option<[f64; 2]>> {
                             .parse::<f64>()
                             .unwrap_or(-1.)
                     });
-                    if nums.iter().any(|n| !(0.0..=100.0).contains(n)) {
+                    if nums.iter().any(|n| !n.is_finite() || *n < 0.) {
                         w.alert(
                             "Сведение звука",
-                            "Введите громкость от 0 до 100.",
+                            "Введите неотрицательную громкость.",
                             MB_ICONWARNING,
                         );
                         continue;
@@ -1039,7 +1039,10 @@ fn mix_dialog(parent: &Window, mix: Mix) -> Result<Option<[f64; 2]>> {
 }
 
 pub fn run() -> Result<()> {
-    let base = env::current_exe()?.parent().unwrap().to_path_buf();
+    let base = env::current_exe()?
+        .parent()
+        .context("Не удалось определить папку приложения")?
+        .to_path_buf();
     init(&base)?;
     let (defaults, warnings) = Settings::load(&base);
     let mut w = Window::new(null_mut(), TITLE)?;

@@ -132,7 +132,7 @@ unsafe extern "system" fn window_proc(h: HWND, msg: u32, w: usize, l: isize) -> 
                     .unwrap_or_default();
                 set(
                     edit,
-                    &format!("{:.2}", (n - spin.iDelta as f64 * 0.05).clamp(0., 100.)),
+                    &format!("{:.2}", (n - spin.iDelta as f64 * 0.05).max(0.)),
                 );
                 return 1;
             }

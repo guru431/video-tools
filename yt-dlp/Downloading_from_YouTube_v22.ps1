@@ -267,6 +267,13 @@ function Build-NetArgs {
     return $a
 }
 
+function Expand-HomePath([string]$Path) {
+    if ($Path -notmatch '^~([\\/]|$)') { return $Path }
+    $root = if ($env:HOME -match '^(?:[A-Za-z]:[\\/]|[\\/]{2})') { $env:HOME } else { $HOME }
+    if ($Path.Length -eq 1) { return $root }
+    return Join-Path $root $Path.Substring(2)
+}
+
 $cfg_quality      = Read-Config "default_quality" "download" "720"
 $cfg_baseDir      = Read-Config "base_dir"        "output"   "_video_"
 $cfg_template     = Read-Config "template"         "output"   '%(uploader)s/%(upload_date)s - %(title).100U [%(file_identity)s].%(ext)s'
@@ -283,6 +290,9 @@ $cfg_continueOnErr = Read-ConfigBool "continue_on_error" "download" "true"
 $cfg_useArchive    = Read-ConfigBool "use_archive"       "download" "true"
 $cfg_playlistMode  = Read-ConfigEnum "playlist" "download" "auto" @("auto", "single", "full")
 $cfg_archiveFile   = Read-Config "archive_file"       "download"    "download_archive.txt"
+$cfg_baseDir = Expand-HomePath $cfg_baseDir
+$cfg_cookieFile = Expand-HomePath $cfg_cookieFile
+$cfg_archiveFile = Expand-HomePath $cfg_archiveFile
 $cfg_transOrigVol  = Read-Config "original_volume"    "translation" "0.3"
 $cfg_transTransVol = Read-Config "translation_volume" "translation" "1.0"
 $cfg_transOrigLang = Read-Config "original_lang"      "translation" "en"
@@ -361,6 +371,19 @@ $ffmpegLocal = Join-Path $scriptDir "ffmpeg.exe"
 $ffmpegBin = Resolve-LocalTool 'ffmpeg'
 $ffprobeLocal = Join-Path $scriptDir "ffprobe.exe"
 $ffprobeBin = Resolve-LocalTool 'ffprobe'
+
+function Test-AudioResult([string]$Path, [string]$Wanted) {
+    if (![IO.File]::Exists($Path) -or !(Get-Item -LiteralPath $Path).Length) { return $false }
+    $ext = [IO.Path]::GetExtension($Path).TrimStart('.')
+    if ($Wanted -ne 'best' -and $ext -ne $Wanted) { return $false }
+    if ($ext -eq 'webm') {
+        try {
+            $streams = @(& $ffprobeBin -v error -show_entries stream=codec_type -of csv=p=0 $Path 2>$null)
+            return $LASTEXITCODE -eq 0 -and $streams -contains 'audio' -and $streams -notcontains 'video'
+        } catch { return $false }
+    }
+    return $ext -in 'mp3','m4a','opus','ogg','flac','wav','aac','vorbis','weba'
+}
 
 # ── Определение платформы по URL ──────────────────────────────────────────
 function Get-Platform {
@@ -1344,7 +1367,8 @@ function Show-MixPreview([string]$Video, [string]$Voice, [string]$Directory) {
         $field.SetBounds($x,35,168,24)
         $field.DecimalPlaces = 2
         $field.Increment = 0.05
-        $field.Value = [Math]::Min(100.0,[Math]::Max(0.0,[double]$value))
+        $field.Maximum = [decimal]::MaxValue
+        $field.Value = [Math]::Max([decimal]0,[decimal]$value)
         $levels += $field
         $dialog.Controls.AddRange(@($label,$field))
     }
@@ -1376,15 +1400,21 @@ function Show-MixPreview([string]$Video, [string]$Voice, [string]$Directory) {
             $filter = "[0:a]volume=$a[a0];[1:a]volume=$b[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0"
             & $ffmpegBin -nostdin -v error -y -ss $offset -i $Video -ss $offset -i $Voice -filter_complex $filter -vn -t 10 -ac 2 -c:a pcm_s16le $preview 2>&1 | Out-Null
             if ($LASTEXITCODE) { throw 'Не удалось создать отрывок.' }
-            $player.SoundLocation = ''
-            $player.SoundLocation = $preview
+            # Воспроизведение из памяти не держит WAV открытым для следующего запуска FFmpeg.
+            if ($player.Stream) { $player.Stream.Dispose() }
+            $player.Stream = [IO.MemoryStream]::new([IO.File]::ReadAllBytes($preview))
             $player.Play()
         } catch { [void][Windows.Forms.MessageBox]::Show("$_",'Прослушивание') }
         finally { $play.Enabled = $true }
     })
     try {
         if ($dialog.ShowDialog($form) -eq 'OK') { foreach ($field in $levels) { $field.Value.ToString($culture) } }
-    } finally { $player.Stop(); $player.Dispose(); $dialog.Dispose() }
+    } finally {
+        $player.Stop()
+        if ($player.Stream) { $player.Stream.Dispose() }
+        $player.Dispose()
+        $dialog.Dispose()
+    }
 }
 
 # Проверка наличия ffmpeg для сведения
@@ -2084,10 +2114,7 @@ $btnStart.Add_Click({
                 $audioEntries = @()
                 foreach ($row in Get-ManifestLines $audioReport) {
                     $provider, $id, $path = $row -split "`t",3
-                    $ext = [IO.Path]::GetExtension($path).TrimStart('.')
-                    $wanted = $comboAudioFormat.SelectedItem
-                    if (![IO.File]::Exists($path) -or !(Get-Item -LiteralPath $path).Length -or
-                        ($wanted -ne 'best' -and $ext -ne $wanted) -or $ext -notin 'mp3','m4a','opus','ogg','flac','wav','aac','vorbis','weba') {
+                    if (!(Test-AudioResult $path $comboAudioFormat.SelectedItem)) {
                         $exitCode = 1
                         $failure = 'нет аудио'
                         continue

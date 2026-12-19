@@ -115,12 +115,15 @@ url = ${TEST_PROXY_VAR}
 [cookies]
 method = browser
 browser = opera
+file = ~/cookies.txt
 [download]
+archive_file = ~/archive.txt
 default_quality = 1080
 default_quality = 360
 [translation]
 enabled = true
 target_lang = de
+original_volume = 150
 timeout_sec = abc
 [subtitles]
 format = badfmt
@@ -142,6 +145,7 @@ param([string]$Prod, [string]$Cfg)
 $ErrorActionPreference = 'Stop'
 $env:YTDLP_TEST = '1'
 $env:YTDLP_CONFIG = $Cfg
+$env:HOME = Split-Path $Cfg
 # Логин/пароль закодированы процентами ('@' и '/' внутри). '@' склеивается из
 # отдельного литерала: форму «логин:пароль@хост» в диффе блокирует pre-commit.
 $env:TEST_PROXY_VAR = 'http://us%40r:p%2Fss' + '@' + 'sub.example.com:3128'
@@ -162,6 +166,8 @@ Write-Output ("rc_dup=" + (Read-Config 'default_quality' 'download' '720'))
 # кавычками в имени, а cookie-файл по такому пути не находится вовсе.
 Write-Output ("rc_quoted=" + (Read-Config 'base_dir' 'output' '_video_'))
 Write-Output ("rc_unquote_fn=" + (Remove-ConfigQuotes '''C:\one quoted'''))
+Write-Output ("home_paths=" + (($cfg_cookieFile -eq (Join-Path $env:HOME 'cookies.txt')) -and ($cfg_archiveFile -eq (Join-Path $env:HOME 'archive.txt'))))
+Write-Output ("volume=" + $cfg_transOrigVol)
 # ${ENV}: незаданная → пусто, недопустимое имя → литерал (как read_config в .sh).
 # Оба случая — предупреждения СТАРТА, а не Write-Host: в EXE (-noConsole)
 # Write-Host = отдельный MessageBox на каждое вхождение ещё до появления окна.
@@ -331,9 +337,25 @@ try {
     Write-Output ('proxy_warned=' + ($warnText -match 'Прокси'))
     Write-Output ('proxy_secret_hidden=' + (-not $warnText.Contains($proxySecret)))
 } finally { Remove-Item -LiteralPath $badProxyCfg }
+$track = "$Cfg.webm"
+try {
+    [IO.File]::WriteAllText($track, 'data')
+    function Invoke-TestProbe { $script:LASTEXITCODE = 0; $streams }
+    $ffprobeBin = 'Invoke-TestProbe'
+    $streams = @('audio')
+    Write-Output ("webmAudio=" + (Test-AudioResult $track 'best'))
+    Write-Output ("webmMp3=" + (Test-AudioResult $track 'mp3'))
+    $streams += 'video'
+    Write-Output ("webmVideo=" + (Test-AudioResult $track 'best'))
+} finally { Remove-Item -LiteralPath $track }
 PS1EOF
 
 out=$($PS_CMD -NoProfile -NonInteractive -File "$win_harness" -Prod "$win_prod" -Cfg "$win_cfg" 2>/dev/null | tr -d '\r')
+assert_contains "тильда раскрыта в путях cookies и архива" "home_paths=True" "$out"
+assert_contains "громкость из конфига не обрезается" "volume=150" "$out"
+assert_contains "best принимает аудио WebM" "webmAudio=True" "$out"
+assert_contains "WebM не заменяет MP3" "webmMp3=False" "$out"
+assert_contains "WebM с видео не архивируется как аудио" "webmVideo=False" "$out"
 assert_eq "ошибка любого из двух пайпов локальна для перевода" "2" "$(printf '%s\n' "$out" | grep -c '^pipe_exit=-1$')"
 assert_contains "следующий URL с исправными пайпами успешен" "pipe_exit=0" "$out"
 assert_eq "все три процесса освобождены" "3" "$(printf '%s\n' "$out" | grep -c '^pipe_disposed=True$')"

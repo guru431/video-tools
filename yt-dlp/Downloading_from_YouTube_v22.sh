@@ -457,11 +457,19 @@ check_subtitles() {
 
 # Для аудио архивирует только подтверждённые результаты, в том числе в неполном плейлисте.
 finish_audio() {
-    local report="$1" archive="$2" extractor id path good=0 bad=0 entry
+    local report="$1" archive="$2" extractor id path good=0 bad=0 entry streams
     while IFS=$'\t' read -r extractor id path; do
         path=${path%$'\r'}
-        if [ ! -s "$path" ]; then bad=1; continue; fi
-        case "$AUDIO_FORMAT:${path##*.}" in
+        if [ ! -f "$path" ] || [ ! -s "$path" ]; then bad=1; continue; fi
+        lower_ascii "${path##*.}"
+        case "$AUDIO_FORMAT:$LOWER_ASCII" in
+            best:webm)
+                # После сбоя извлечения здесь может остаться исходное видео.
+                if ! streams=$("$FFPROBE" -v error -show_entries stream=codec_type -of csv=p=0 "$path" 2>/dev/null) ||
+                   [[ "$streams" != *audio* || "$streams" == *video* ]]; then
+                    bad=1
+                    continue
+                fi ;;
             best:mp3|best:m4a|best:opus|best:ogg|best:flac|best:wav|best:aac|best:vorbis|best:weba|"$AUDIO_FORMAT:$AUDIO_FORMAT") ;;
             *) bad=1; continue ;;
         esac
@@ -1120,6 +1128,11 @@ download_url() {
             return 2
         fi
         if [ "${BYPASS_ARCHIVE:-false}" = true ]; then
+            if [ ! -s "$DL_MANIFEST" ]; then
+                log_error "Повторная загрузка не вернула файл: $url"
+                COUNT_FAIL=$((COUNT_FAIL + 1))
+                return 1
+            fi
             while IFS= read -r path; do log_ok "Файл: $path"; done < "$DL_MANIFEST"
         fi
         log_ok "Загрузка завершена: $url"
@@ -1500,15 +1513,19 @@ download_batch() {
         # не было. Перевод в batch отключён guardrail'ом, поэтому единственный
         # потребитель здесь — учёт пропусков.
         local ch_manifest=""
-        if [ "$subs_only" = true ]; then
-            ch_manifest=$(mktemp) || return 1
+        if [ "$subs_only" = true ] || [ "$USE_ARCHIVE" = true ]; then
+            if ! ch_manifest=$(mktemp); then
+                log_error "Не удалось создать временный манифест канала $handle."
+                [ -z "$audio_report" ] || rm -f -- "$audio_report" "$audio_stage"
+                COUNT_FAIL=$((COUNT_FAIL + 1))
+                continue
+            fi
             _register_tmp_path "$ch_manifest"
-            cmd+=(--print-to-file 'before_dl:%(requested_subtitles.:.filepath)#l' "$ch_manifest")
-        elif [ "$USE_ARCHIVE" = true ]; then
-            ch_manifest=$(mktemp 2>/dev/null) || ch_manifest="/tmp/ytdlp_batch_manifest_$$"
-            _register_tmp_path "$ch_manifest"
-            : > "$ch_manifest"
-            cmd+=(--print-to-file "after_move:filepath" "$ch_manifest")
+            if [ "$subs_only" = true ]; then
+                cmd+=(--print-to-file 'before_dl:%(requested_subtitles.:.filepath)#l' "$ch_manifest")
+            else
+                cmd+=(--print-to-file "after_move:filepath" "$ch_manifest")
+            fi
         fi
 
         # Дата
@@ -2199,17 +2216,19 @@ main() {
         # параллельный запуск не может подсунуть сюда свой результат.
         local dl_manifest=""
         if [ "$SUBS_ONLY" = true ] || [ "$TRANSLATE_ENABLED" = true ] || [ "$USE_ARCHIVE" = true ] || [ "${BYPASS_ARCHIVE:-false}" = true ]; then
-            dl_manifest=$(mktemp 2>/dev/null) || dl_manifest="/tmp/ytdlp_manifest_$$"
+            if ! dl_manifest=$(mktemp); then
+                log_error "Не удалось создать временный манифест загрузки."
+                return 1
+            fi
             _register_tmp_path "$dl_manifest"
-            : > "$dl_manifest"
         fi
 
         local staged_archive=""
         if [ "$TRANSLATE_ENABLED" = true ] && [ -n "$archive_path" ] && [ "$DRY_RUN" != true ]; then
-            staged_archive=$(mktemp "${TMPDIR:-/tmp}/ytdlp_archive.XXXXXX") || return 1
+            staged_archive=$(mktemp "${TMPDIR:-/tmp}/ytdlp_archive.XXXXXX") || { rm -f -- "$dl_manifest"; return 1; }
             _register_tmp_path "$staged_archive"
             if [ -e "$archive_path" ] && ! cp -- "$archive_path" "$staged_archive"; then
-                rm -f -- "$staged_archive"
+                rm -f -- "$staged_archive" "$dl_manifest"
                 return 1
             fi
         fi

@@ -151,6 +151,8 @@ impl Window {
     pub fn checked(&self, id: i32) -> bool {
         self.send(id, BM_GETCHECK, 0, 0) == 1
     }
+    // Both forms initialize these lists with CB_SETCURSEL. The first entry
+    // is the fallback during setup. Read editable or optional values with get().
     pub fn index(&self, id: i32) -> usize {
         self.send(id, CB_GETCURSEL, 0, 0).max(0) as usize
     }

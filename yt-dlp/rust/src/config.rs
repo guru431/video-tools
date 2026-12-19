@@ -116,6 +116,18 @@ pub struct Settings {
     pub rate: String,
 }
 
+fn expand_home(value: String) -> String {
+    if let Ok(rest) = Path::new(&value).strip_prefix("~")
+        && let Some(home) = env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(env::home_dir)
+    {
+        return home.join(rest).to_string_lossy().into_owned();
+    }
+    value
+}
+
 impl Settings {
     pub fn load(base: &Path) -> (Self, Vec<String>) {
         let config = env::var_os("YTDLP_CONFIG")
@@ -241,14 +253,14 @@ impl Settings {
                 .ok()
                 .filter(|v| v.is_finite())
                 .unwrap_or(default)
-                .clamp(0., 100.)
+                .max(0.)
         };
         let sub_formats = ["vtt", "srt", "ass", "best"];
         let bools = [
             "false", "true", "no", "yes", "off", "on", "0", "1", "-", "+",
         ];
         let settings = Self {
-            folder: base.join(get("output.base_dir", "_video_")),
+            folder: base.join(expand_home(get("output.base_dir", "_video_"))),
             template: get(
                 "output.template",
                 "%(uploader)s/%(upload_date)s - %(title).100U [%(file_identity)s].%(ext)s",
@@ -267,7 +279,7 @@ impl Settings {
             proxy,
             cookies: choice("cookies.method", &["none", "browser", "file"], 0),
             browser: get("cookies.browser", "chrome"),
-            cookie_file: get("cookies.file", "youtube_cookies.txt"),
+            cookie_file: expand_home(get("cookies.file", "youtube_cookies.txt")),
             translate: choice("translation.enabled", &bools, 0) % 2 == 1,
             lang: choice("translation.target_lang", &LANGS, 0),
             mode: choice("translation.mode", &MODES, 1),
@@ -286,7 +298,7 @@ impl Settings {
             times,
             exact: choice("trim.force_keyframes", &bools, 0) % 2 == 1,
             use_archive: choice("download.use_archive", &bools, 1) % 2 == 1,
-            archive: get("download.archive_file", "download_archive.txt"),
+            archive: expand_home(get("download.archive_file", "download_archive.txt")),
             continue_on_error: choice("download.continue_on_error", &bools, 1) % 2 == 1,
             speed: choice("network.speed_profile", &["normal", "careful", "fast"], 0),
             rate: get("network.limit_rate", ""),

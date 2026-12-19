@@ -73,6 +73,7 @@ run_batch() {
         mkdir -p "$BASE_DIR"
         printf 'tech|somehandle|videos\n' > "$CHANNELS_FILE"
 
+        if [ "${3:-}" = no-temp ]; then mktemp() { return 1; }; fi
         download_batch "false" >/dev/null 2>&1
         echo "ok=$COUNT_OK skip=$COUNT_SKIP fail=$COUNT_FAIL"
     ) < /dev/null
@@ -83,6 +84,8 @@ suite "SH batch: пустой манифест при архиве = пропу�
 # ══════════════════════════════════════════════════════════════
 
 # Ничего не перемещено → всё уже в архиве.
+assert_eq "канал без временного манифеста завершается ошибкой" "ok=0 skip=0 fail=1" "$(run_batch "" 0 no-temp)"
+assert_eq "без манифеста yt-dlp не запущен" "" "$(cat "$WORK/mock.log")"
 RES=$(run_batch "")
 assert_contains "канал без новых видео → skip=1"  "skip=1"  "$RES"
 assert_contains "канал без новых видео → ok=0"    "ok=0"    "$RES"
@@ -131,8 +134,10 @@ run_url() {
         COOKIE_ARGS_ARR=()
         COUNT_OK=0; COUNT_FAIL=0; COUNT_SKIP=0
         : > "$WORK/url_manifest.txt"
+        local archive="archive.txt"
+        if [ "${3:-}" = retry ]; then BYPASS_ARCHIVE=true; archive=""; fi
         DL_MANIFEST="$WORK/url_manifest.txt" download_url "https://example.invalid/v" \
-            "$WORK/out/%(title)s.%(ext)s" "720" "false" "archive.txt" >/dev/null 2>&1
+            "$WORK/out/%(title)s.%(ext)s" "720" "false" "$archive" >/dev/null 2>&1
         echo "rc=$? ok=$COUNT_OK skip=$COUNT_SKIP fail=$COUNT_FAIL"
     ) < /dev/null
 }
@@ -140,6 +145,24 @@ assert_eq "101 с новым файлом → загрузка (rc 0)"  "rc=0 ok
 assert_eq "101 без новых файлов → пропуск (rc 2)" "rc=2 ok=0 skip=1 fail=0" "$(run_url "" 101)"
 assert_eq "код 1 → по-прежнему ошибка"          "rc=1 ok=0 skip=0 fail=1" "$(run_url "$WORK/out/v.mp4" 1)"
 assert_eq "код 0 не изменился"                    "rc=0 ok=1 skip=0 fail=0" "$(run_url "$WORK/out/v.mp4" 0)"
+assert_eq "повтор без архива и без файла — ошибка" "rc=1 ok=0 skip=0 fail=1" "$(run_url "" 0 retry)"
+
+suite "SH: аудио WebM в архиве только при наличии звука без видеопотока"
+printf 'media' > "$WORK/music.webm"
+printf 'Youtube\tA\t%s\n' "$WORK/music.webm" > "$WORK/tracks"
+probe_tracks() { printf '%s\n' "$streams"; }
+if streams=audio FFPROBE=probe_tracks AUDIO_FORMAT=best finish_audio "$WORK/tracks" "$WORK/audio.txt" >/dev/null; then
+    pass "best принимает аудиодорожку WebM"
+else
+    fail "best принимает аудиодорожку WebM" "успех" "отказ"
+fi
+assert_eq "подтверждённое аудио в архиве" "youtube A" "$(cat "$WORK/audio.txt" 2>/dev/null)"
+if streams=$'audio\nvideo' FFPROBE=probe_tracks AUDIO_FORMAT=best finish_audio "$WORK/tracks" "$WORK/video.txt" >/dev/null 2>&1; then
+    fail "WebM с видео не является результатом извлечения аудио" "отказ" "успех"
+else
+    pass "WebM с видео не является результатом извлечения аудио"
+fi
+assert_eq "нет ложной записи в архиве" "" "$(cat "$WORK/video.txt" 2>/dev/null)"
 
 # ══════════════════════════════════════════════════════════════
 suite "SH batch: манифест реально доезжает до argv yt-dlp"

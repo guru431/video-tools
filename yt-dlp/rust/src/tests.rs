@@ -31,6 +31,7 @@ fn each_tool_can_be_replaced_locally_or_supplied_on_path() {
     fs::write(bin.join(NAMES[DLP]), "external").unwrap();
     assert_eq!(lookup().paths[DLP], bin.join(NAMES[DLP]));
     assert!(lookup().preflight(false, false).is_ok());
+    assert!(lookup().preflight(false, true).is_ok());
     assert!(lookup().preflight(true, true).is_err());
 
     for name in NAMES {
@@ -68,6 +69,23 @@ fn config_uses_first_key_and_reports_invalid_values_without_proxy_details() {
     assert_eq!(warnings.len(), 2);
     assert!(!warnings.join("").contains("broken-private-value"));
     assert_eq!(s.proxy.url(), None);
+}
+
+#[test]
+fn config_expands_home_and_preserves_mix_levels() {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(std::env::home_dir)
+        .unwrap();
+    let (s, _) = Settings::parse(
+        Path::new("base"),
+        "[output]\nbase_dir=~/Видео\n[cookies]\nfile=~/cookies.txt\n[download]\narchive_file=~/archive.txt\n[translation]\noriginal_volume=150",
+    );
+    assert_eq!(s.folder, home.join("Видео"));
+    assert_eq!(Path::new(&s.cookie_file), home.join("cookies.txt"));
+    assert_eq!(Path::new(&s.archive), home.join("archive.txt"));
+    assert_eq!(s.levels, [150., 1.]);
 }
 
 #[test]
@@ -130,6 +148,7 @@ fn urls_playlists_and_ranges() {
     assert_eq!(s.invalid_range(false), Some(3));
     s.times[1] = "1:02".into();
     s.first = "200".into();
+    assert_eq!(s.invalid_range(true), None);
     s.last = "10".into();
     assert_eq!(s.invalid_range(false), None);
     assert_eq!(s.invalid_range(true), Some(1));
@@ -278,6 +297,21 @@ fn real_mix_preview_and_tracks() {
         ],
         &voice,
     );
+    let webm = dir.join("audio.webm");
+    fixture(
+        &["-f", "lavfi", "-i", "sine=duration=1", "-c:a", "libopus"],
+        &webm,
+    );
+    assert!(audio_only_webm(
+        &tools.paths[PROBE],
+        &webm,
+        &Default::default()
+    ));
+    assert!(!audio_only_webm(
+        &tools.paths[PROBE],
+        &video,
+        &Default::default()
+    ));
     let preview = translate::Mix {
         ffmpeg: tools.paths[FFMPEG].clone(),
         video: video.clone(),

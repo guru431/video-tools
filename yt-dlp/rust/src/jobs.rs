@@ -81,7 +81,28 @@ pub fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn check_audio(plan: &Plan, format: &str) -> Result<bool> {
+pub(crate) fn audio_only_webm(probe: &Path, path: &Path, stop: &AtomicBool) -> bool {
+    let mut cmd = command(probe);
+    cmd.args([
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type",
+        "-of",
+        "csv=p=0",
+    ])
+    .arg(path);
+    let (mut audio, mut video) = (false, false);
+    let code = execute(&mut cmd, stop, 30, |err, stream| {
+        if !err {
+            audio |= stream == "audio";
+            video |= stream == "video";
+        }
+    });
+    matches!(code, Ok(0)) && audio && !video
+}
+
+fn check_audio(plan: &Plan, format: &str, probe: &Path, stop: &AtomicBool) -> Result<bool> {
     let mut entries = Vec::new();
     let mut ok = true;
     for row in lines(&plan.audio)? {
@@ -95,10 +116,10 @@ fn check_audio(plan: &Plan, format: &str) -> Result<bool> {
         let ext = extension(path);
         if !nonempty(path)
             || (format != "best" && ext != format)
-            || !matches!(
+            || !(matches!(
                 ext.as_str(),
                 "mp3" | "m4a" | "opus" | "ogg" | "flac" | "wav" | "aac" | "vorbis" | "weba"
-            )
+            ) || ext == "webm" && audio_only_webm(probe, path, stop))
         {
             ok = false;
         } else {
@@ -135,7 +156,7 @@ fn archive_contains_only_confirmed_tracks_once() {
         staged: PathBuf::new(),
     };
     for _ in 0..2 {
-        assert!(!check_audio(&p, "mp3").unwrap());
+        assert!(!check_audio(&p, "mp3", Path::new(""), &Default::default()).unwrap());
     }
     assert_eq!(lines(&archive).unwrap(), ["youtube A"]);
 }
@@ -248,7 +269,8 @@ impl Job {
             .collect();
         if s.quality == 0 {
             item.status = "ошибка архива";
-            if !check_audio(&plan, AUDIO[s.audio])? || (!media.is_empty() && !nonempty(&plan.audio))
+            if !check_audio(&plan, AUDIO[s.audio], &self.tools.paths[PROBE], &self.stop)?
+                || (!media.is_empty() && !nonempty(&plan.audio))
             {
                 item.status = "нет аудио";
                 bail!("Нет аудиофайла в выбранном формате")

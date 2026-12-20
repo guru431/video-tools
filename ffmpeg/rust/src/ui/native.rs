@@ -19,6 +19,8 @@ pub const LARGE: usize = 4;
 pub const START_FONT: usize = 5;
 pub const STOP_FONT: usize = 6;
 pub const MONO: usize = 7;
+pub const BATCH_ALL: i32 = 14;
+pub const BATCH_ACCEPT: i32 = 15;
 pub const BATCH_LIST: i32 = 17;
 const GRIP: i32 = 18;
 const SANS: &str = "Microsoft Sans Serif";
@@ -174,18 +176,15 @@ fn draw_file(d: &DRAWITEMSTRUCT) {
             bottom: r.top + 14,
         };
         if theme != 0 {
-            DrawThemeBackground(
-                theme,
-                dc,
-                BP_CHECKBOX,
-                if checked {
-                    CBS_CHECKEDNORMAL
-                } else {
-                    CBS_UNCHECKEDNORMAL
-                },
-                &box_rect,
-                null(),
-            );
+            let state = if checked {
+                CBS_CHECKEDNORMAL
+            } else {
+                CBS_UNCHECKEDNORMAL
+            };
+            // WinForms composites the checkbox glyph twice, including its translucent edges.
+            for _ in 0..2 {
+                DrawThemeBackground(theme, dc, BP_CHECKBOX, state, &box_rect, null());
+            }
             CloseThemeData(theme);
         } else {
             DrawFrameControl(
@@ -259,7 +258,7 @@ fn draw(d: &DRAWITEMSTRUCT) {
                 ink = 0x00008b
             }
             // ButtonBase rounds its centred text box to whole pixels before drawing.
-            let dx = i32::from(matches!(id, START | PROFILE | DOCTOR | 11 | 13 | 14));
+            let dx = i32::from(matches!(id, START | PROFILE | DOCTOR | 11 | BATCH_ALL | BATCH_ACCEPT));
             let dy = if matches!(id, START | STOP | ESTIMATE | PROFILE) {
                 -1
             } else {
@@ -446,10 +445,6 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             WM_DRAWITEM if l != 0 => {
                 draw(&*(l as *const DRAWITEMSTRUCT));
                 return 1;
-            }
-            WM_CTLCOLORSTATIC if GetDlgCtrlID(l as HWND) == COMMAND => {
-                SetBkColor(w as HDC, 0xffffff);
-                return GetStockObject(WHITE_BRUSH) as isize;
             }
             WM_CONTEXTMENU if !GetDlgItem(GetAncestor(h, GA_ROOT), PANEL).is_null() => {
                 popup(GetAncestor(h, GA_ROOT), l)

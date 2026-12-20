@@ -174,8 +174,8 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
         REG,
     );
     w.push(13, "Снять отметки", [12, 404, 138, 30], REG);
-    w.push(14, "Вся папка", [160, 404, 145, 30], REG);
-    w.push(15, "Только отмеченные", [500, 404, 188, 30], REG);
+    w.push(BATCH_ALL, "Вся папка", [160, 404, 145, 30], REG);
+    w.push(BATCH_ACCEPT, "Только отмеченные", [500, 404, 188, 30], REG);
     let selected = || -> Vec<usize> {
         let mut ids = vec![0i32; files.len()];
         let n = w.send(BATCH_LIST, LB_GETSELITEMS, ids.len(), ids.as_mut_ptr() as _);
@@ -219,11 +219,11 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
                 w.send(BATCH_LIST, LB_SETSEL, 0, -1);
                 update()
             }
-            14 => {
+            BATCH_ALL => {
                 choice = Some(vec![]);
                 return Ok(true);
             }
-            15 => {
+            BATCH_ACCEPT => {
                 let ids = selected();
                 ensure!(
                     !ids.is_empty(),

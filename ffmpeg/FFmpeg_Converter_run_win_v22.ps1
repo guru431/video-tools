@@ -342,7 +342,6 @@ $mainContainer = [System.Windows.Forms.Panel]::new()
 $mainContainer.Location = [System.Drawing.Point]::new(10, 36)
 $mainContainer.Size = [System.Drawing.Size]::new(790, 947)
 $mainContainer.AutoScroll = $true
-$mainContainer.Anchor = [System.Windows.Forms.AnchorStyles]'Top,Bottom,Left,Right'
 $_fc.Add($mainContainer)
 
 # ========== Version strip (directly on form, above mainContainer) ==========
@@ -1781,7 +1780,6 @@ $textCommand = [System.Windows.Forms.TextBox]::new()
 $textCommand.Location = [System.Drawing.Point]::new(68, 122)
 $textCommand.Size = [System.Drawing.Size]::new(690, 20)
 $textCommand.ReadOnly = $true
-$textCommand.BackColor = [System.Drawing.Color]::White
 $textCommand.Font = [System.Drawing.Font]::new("Consolas", 8, [System.Drawing.FontStyle]::Regular)
 $textCommand.Text = ""
 $_gpr.Add($textCommand)
@@ -2391,6 +2389,16 @@ $buttonRun.Add_Click({
 $mainContainer.Controls.AddRange($_mc.ToArray())
 $form.Controls.AddRange($_fc.ToArray())
 $form.ResumeLayout($true)
+
+# At startup the form can shrink again when Windows creates its handle.
+# Size the scroll viewport from the actual client area on every change.
+$resizeMainContainer = {
+    $mainContainer.Size = [Drawing.Size]::new(
+        [Math]::Max(0, $form.ClientSize.Width - $mainContainer.Left - 4),
+        [Math]::Max(0, $form.ClientSize.Height - $mainContainer.Top))
+}
+$form.Add_ClientSizeChanged($resizeMainContainer)
+& $resizeMainContainer
 
 # Если форма выше/шире рабочей области экрана (маленькое разрешение) — ужимаем
 # до рабочей области; внутренняя панель (AutoScroll) добавляет прокрутку,

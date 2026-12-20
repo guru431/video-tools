@@ -243,6 +243,15 @@ def reference_views(h, reference=None):
 
     assert gui.GetWindowText(h) == TITLE
     views = {"main": capture("main", h)}
+    panel = gui.GetParent(control("Состав пакета"))
+    scrollable = bool(gui.GetWindowLong(panel, wc.GWL_STYLE) & wc.WS_VSCROLL)
+    if reference is not None:
+        assert scrollable == ("scrolled" in reference), "vertical scrollbar"
+    if scrollable:
+        gui.SendMessage(panel, wc.WM_VSCROLL, wc.SB_BOTTOM, 0)
+        views["scrolled"] = capture("scrolled", h)
+        assert views["scrolled"] != views["main"], "vertical scroll did not move the form"
+        gui.SendMessage(panel, wc.WM_VSCROLL, wc.SB_TOP, 0)
     for label, name in [("Дополнительные настройки", "expanded"),
                         ("Сохранить только аудио", "audio"),
                         ("Без перекодирования", "copy"),

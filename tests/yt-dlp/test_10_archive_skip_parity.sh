@@ -150,6 +150,8 @@ assert_eq "повтор без архива и без файла — ошибк�
 suite "SH: аудио WebM в архиве только при наличии звука без видеопотока"
 printf 'media' > "$WORK/music.webm"
 printf 'Youtube\tA\t%s\n' "$WORK/music.webm" > "$WORK/tracks"
+# Each finish_audio call supplies streams to the probe through its environment.
+# shellcheck disable=SC2154
 probe_tracks() { printf '%s\n' "$streams"; }
 if streams=audio FFPROBE=probe_tracks AUDIO_FORMAT=best finish_audio "$WORK/tracks" "$WORK/audio.txt" >/dev/null; then
     pass "best принимает аудиодорожку WebM"

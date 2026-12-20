@@ -1514,7 +1514,7 @@ download_batch() {
         # потребитель здесь — учёт пропусков.
         local ch_manifest=""
         if [ "$subs_only" = true ] || [ "$USE_ARCHIVE" = true ]; then
-            if ! ch_manifest=$(mktemp); then
+            if ! ch_manifest=$(mktemp "${TMPDIR:-/tmp}/ytdlp_batch_manifest_XXXXXX"); then
                 log_error "Не удалось создать временный манифест канала $handle."
                 [ -z "$audio_report" ] || rm -f -- "$audio_report" "$audio_stage"
                 COUNT_FAIL=$((COUNT_FAIL + 1))
@@ -2216,7 +2216,7 @@ main() {
         # параллельный запуск не может подсунуть сюда свой результат.
         local dl_manifest=""
         if [ "$SUBS_ONLY" = true ] || [ "$TRANSLATE_ENABLED" = true ] || [ "$USE_ARCHIVE" = true ] || [ "${BYPASS_ARCHIVE:-false}" = true ]; then
-            if ! dl_manifest=$(mktemp); then
+            if ! dl_manifest=$(mktemp "${TMPDIR:-/tmp}/ytdlp_manifest_XXXXXX"); then
                 log_error "Не удалось создать временный манифест загрузки."
                 return 1
             fi

@@ -44,6 +44,7 @@ jobs:
       - name: gitleaks
         uses: gitleaks/gitleaks-action@v2
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
       # gitleaks ловит секреты/ключи, но НЕ generic PII/private-infra. Их до сих пор
       # покрывал лишь локальный denylist (нет в web-commit/PR/форке). Этот скан —

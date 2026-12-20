@@ -73,7 +73,10 @@ run_batch() {
         mkdir -p "$BASE_DIR"
         printf 'tech|somehandle|videos\n' > "$CHANNELS_FILE"
 
-        if [ "${3:-}" = no-temp ]; then mktemp() { return 1; }; fi
+        # Здесь проверяем настоящий mktemp с заданным TMPDIR без обёртки тестов.
+        unset -f mktemp
+        export TMPDIR="$WORK"
+        if [ "${3:-}" = no-temp ]; then TMPDIR="$WORK/missing-temp"; fi
         download_batch "false" >/dev/null 2>&1
         echo "ok=$COUNT_OK skip=$COUNT_SKIP fail=$COUNT_FAIL"
     ) < /dev/null
@@ -201,7 +204,7 @@ assert_contains "третий канал не потерян" "@three/videos" "$
 
 # Временный манифест не должен оставаться после прогона.
 # tr — BSD wc (macOS) выравнивает счётчик пробелами слева, сравнение строк ломается.
-_leftover=$(find /tmp -maxdepth 1 -name 'ytdlp_batch_manifest_*' 2>/dev/null | wc -l | tr -d '[:space:]')
+_leftover=$(find "$WORK" -maxdepth 1 -name 'ytdlp_batch_manifest_*' | wc -l | tr -d '[:space:]')
 assert_eq "временный манифест batch удалён" "0" "$_leftover"
 
 # ══════════════════════════════════════════════════════════════

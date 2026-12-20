@@ -168,8 +168,9 @@ assert_eq "две \${VAR} в одной строке" "/tmp/ffconv_env/logs/batc
 
 # Незаданная переменная → пусто + WARN в stderr (а не литерал ${VAR} в пути).
 unset FFCONV_TEST_NAME
-_env_out=$(read_config 'log_file' 'other' '' 2>/tmp/env_warn_$$.txt)
-_env_warn=$(cat /tmp/env_warn_$$.txt); rm -f /tmp/env_warn_$$.txt
+_env_warn_file="$CONFIG_FILE.warn"
+_env_out=$(read_config 'log_file' 'other' '' 2>"$_env_warn_file")
+_env_warn=$(cat "$_env_warn_file"); rm -f "$_env_warn_file"
 assert_eq       "незаданная \${VAR} → пусто, не литерал" "/tmp/ffconv_env/logs/.log" "$_env_out"
 assert_contains "незаданная \${VAR} → WARN в stderr"     "FFCONV_TEST_NAME не задана" "$_env_warn"
 unset FFCONV_TEST_SRC

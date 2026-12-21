@@ -360,3 +360,7 @@ bash tests/run_tests.sh common   # 11 files
 | `test_docs_links` | Documentation links, executable paths and manifests |
 
 </details>
+
+## Contributors
+
+[Codex](https://github.com/codex) and [Claude](https://github.com/claude) assist with this project.

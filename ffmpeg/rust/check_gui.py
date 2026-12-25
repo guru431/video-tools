@@ -212,6 +212,7 @@ def reference_views(h, reference=None):
         # A WinForms click may still be propagating enabled/disabled states
         # across the form. Never use a transitional frame as the reference.
         time.sleep(0.2)
+        gui.RedrawWindow(hwnd, None, None, wc.RDW_INVALIDATE | wc.RDW_UPDATENOW | wc.RDW_ALLCHILDREN | wc.RDW_FRAME)
         frame = screenshot(hwnd)
         for _ in range(12):
             time.sleep(0.1)
@@ -306,6 +307,27 @@ def exercise(root, exe, env, video):
         assert "не найден" not in text(gui.GetDlgItem(main, 101))
         for i in (156, 163):
             assert gui.GetWindowLong(ctrl(i), wc.GWL_STYLE) & wc.ES_PASSWORD
+        # Use the actual Shell picker and verify that a DOS alias, if returned
+        # by Windows, expands to the original long directory before display.
+        original_source = text(ctrl(105))
+        deep = root.joinpath(*(f"long-folder-selection-test-{i:02d}" for i in range(10)))
+        deep.mkdir(parents=True)
+        assert len(str(deep)) > 260
+        click(h, 107)
+        picker = wait(lambda: gui.FindWindow("#32770", "Select source folder"), "folder picker")
+        wait(lambda: gui.IsWindowVisible(picker) and not gui.IsWindowEnabled(main), "folder picker startup")
+        field = wait(lambda: next((c for c in children(picker)
+                                   if gui.IsWindowVisible(c) and gui.GetClassName(c) == "Edit" and gui.GetDlgCtrlID(c) == 1152), None),
+                     "folder name control")
+        gui.SendMessage(field, wc.WM_SETTEXT, 0, str(deep))
+        assert text(field) == str(deep)
+        click(picker, 1)
+        # IFileDialog re-enables its owner before GetResult updates the form.
+        wait(lambda: gui.IsWindowEnabled(main) and text(ctrl(105)) != original_source,
+             "folder selection not complete")
+        selected = text(ctrl(105))
+        assert len(selected) > 260 and os.path.samefile(selected, deep), selected
+        gui.SendMessage(ctrl(105), wc.WM_SETTEXT, 0, original_source)
         click(h, 109)
         batch = wait(lambda: gui.FindWindow(None, "Состав пакета"), "no batch")
         wait(lambda: "Выбрано 1" in text(gui.GetDlgItem(batch, 11)), "no selection")

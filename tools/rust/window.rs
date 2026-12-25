@@ -236,7 +236,10 @@ impl Window {
     pub fn choose_folder(&self, field: i32, title: Option<&str>) {
         if let Some(path) = crate::folder::choose(self.h, &self.get(field), title) {
             if !path.is_empty() {
-                self.set(field, &path);
+                self.set(
+                    field,
+                    &crate::long_path(std::path::Path::new(&path)).to_string_lossy(),
+                );
             }
             return;
         }

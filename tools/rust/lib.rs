@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
 use windows_sys::Win32::System::{LibraryLoader::*, SystemInformation::GetWindowsDirectoryW};
 
 mod folder;
@@ -28,4 +29,26 @@ pub fn load_system_dll(name: &str) -> bool {
         )
         .is_null()
     }
+}
+
+// The folder picker can return DOS aliases, including for paths longer than MAX_PATH.
+pub fn long_path(p: &Path) -> PathBuf {
+    let mut buf = vec![0u16; 32768];
+    for base in p.ancestors() {
+        let n = unsafe {
+            GetLongPathNameW(
+                wide(&base.to_string_lossy()).as_ptr(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+            )
+        } as usize;
+        if n > 0 && n < buf.len() {
+            let mut path = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+            if base != p {
+                path.push(p.strip_prefix(base).unwrap());
+            }
+            return path;
+        }
+    }
+    p.into()
 }

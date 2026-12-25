@@ -15,6 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tempfile::{Builder, NamedTempFile, TempDir};
+use video_common::long_path;
 use windows_sys::Win32::Storage::FileSystem::*;
 
 pub fn key(p: &Path) -> String {
@@ -51,23 +52,6 @@ fn state_root(id: &str) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| local().join("state"));
     folder.join(format!("{:x}", Sha256::digest(id.as_bytes())))
-}
-fn long_path(p: &Path) -> PathBuf {
-    let mut buf = vec![0u16; 32768];
-    for base in p.ancestors() {
-        let n = unsafe {
-            GetLongPathNameW(
-                wide(&string(base)).as_ptr(),
-                buf.as_mut_ptr(),
-                buf.len() as u32,
-            )
-        } as usize;
-        if n > 0 && n < buf.len() {
-            return PathBuf::from(String::from_utf16_lossy(&buf[..n]))
-                .join(p.strip_prefix(base).unwrap());
-        }
-    }
-    p.into()
 }
 pub fn root(c: &Config) -> PathBuf {
     state_root(&key(&long_path(&c.dest())))

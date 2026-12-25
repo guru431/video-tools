@@ -1,6 +1,5 @@
 #!/bin/bash
 TESTS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-PROJECT_DIR="$(cd "$TESTS_DIR/.." && pwd)"
 source "$TESTS_DIR/lib/framework.sh"
 suite "Контракт моков FFmpeg"
 work=$(mktemp -d "${TMPDIR:-/tmp}/mock_contract.XXXXXXXX") || exit 1

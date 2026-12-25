@@ -1,5 +1,10 @@
 public class M {
     public static int Main(string[] a) {
+        string dump = System.Environment.GetEnvironmentVariable("MOCK_FFMPEG_DUMP");
+        if (dump != null && a.Length == 3 && a[1] == "-i") {
+            System.Console.Error.Write(System.IO.File.ReadAllText(dump));
+            return 1;
+        }
         // Metadata deliberately precedes the real audio stream.
         System.Console.Error.WriteLine("    title: Audio: not_a_stream");
         System.Console.Error.WriteLine("  Duration: 00:00:10.00, start: 0.000000, bitrate: 1000 kb/s");

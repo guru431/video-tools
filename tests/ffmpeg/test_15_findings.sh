@@ -1400,6 +1400,9 @@ else
         cx_reset; : > "$CX_IN/sm.mp4"; printf '1\r\n00:00:00,000 --> 00:00:01,000\r\nX\r\n' > "$CX_IN/sm.srt"
         d2_cmd "$W_CX_IN" "$W_CX_OUT" $'set "video_subtitles=:+:meta"\nset "output_container=:+:mkv"\nset "MOCK_FFMPEG_SUBS=2"\nset "MOCK_FFMPEG_LOG='"$W_CX_LOG"'"'
         assert_contains "CMD meta, 2 встроенные дорожки → метка на третьей (sidecar)" "-metadata:s:s:2 language=rus" "$(cat "$CX_LOG" 2>/dev/null)"
+        cx_reset; : > "$CX_IN/ea.mp4"
+        MOCK_FFMPEG_DUMP="$(cygpath -aw "$TESTS_DIR/fixtures/ffmpeg-probe.txt")" d2_cmd "$W_CX_IN" "$W_CX_OUT" 'set "extract_audio_copy=yes"'
+        assert_file_exists "CMD: аудиокодек из общего дампа" "$CX_OUT/ea.opus"
         # Кодек при извлечении звука — первое слово после «Audio: », как в .sh/.ps1:
         # подстрока «Audio: aac» принимала и aac_latm (выход .m4a вместо .mka).
         for _ac in aac:m4a aac_latm:mka pcm_s16le:wav mp3:mp3; do

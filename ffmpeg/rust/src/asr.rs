@@ -264,7 +264,10 @@ impl Asr {
             "Укажите адрес сервера распознавания (http или https)"
         );
         let language = c.get("asr.language");
-        ensure!(!language.is_empty(), "Укажите язык записи");
+        ensure!(
+            valid("^[A-Za-z0-9_-]{1,32}$", language),
+            "Укажите язык записи"
+        );
         ensure!(
             matches!(c.get("asr.diarize"), "yes" | "no"),
             "diarize — yes или no"
@@ -345,16 +348,16 @@ impl Asr {
         let mut a = args(&[
             "-F",
             "file=@part.flac;type=audio/flac",
-            "-F",
+            "--form-string",
             "model=whisperx",
             "--form-string",
             &format!("language={}", c.get("asr.language")),
-            "-F",
+            "--form-string",
             &format!("diarize={}", c.on("asr.diarize")),
         ]);
         let num = c.get("asr.num_speakers");
         if !num.is_empty() {
-            pair(&mut a, "-F", &format!("num_speakers={num}"))
+            pair(&mut a, "--form-string", &format!("num_speakers={num}"))
         }
         let timeout = self.timeout + 300 + bytes.div_ceil(125000);
         if c.dry() {

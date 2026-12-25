@@ -105,8 +105,7 @@ unsafe extern "system" fn interrupt(kind: u32) -> i32 {
     if matches!(kind, CTRL_C_EVENT | CTRL_BREAK_EVENT)
         && let Some(stop) = CLI_STOP.get()
     {
-        stop.store(true, std::sync::atomic::Ordering::Release);
-        return 1;
+        return (!stop.swap(true, std::sync::atomic::Ordering::AcqRel)) as i32;
     }
     0
 }

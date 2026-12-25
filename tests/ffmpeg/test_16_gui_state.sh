@@ -117,6 +117,15 @@ run_worker 0 no "\$create_frame='yes'" >/dev/null
 assert_eq "кадры PS1: посторонний PNG сохранён" keep "$(cat "$DST/a/a_00042.png" 2>/dev/null)"
 if [ ! -e "$DST/a/a_00002.png" ]; then pass "кадры PS1: удалён хвост прошлого набора"; else fail "кадры PS1: удалён хвост прошлого набора" "нет" "остался"; fi
 
+# Занятый маркер: уже перенесённый кадр должен откатиться.
+mkdir -p "$DST/broken/.frames_complete"
+printf original > "$DST/broken/broken_00001.png"
+: > "$DST/broken/.frames_partial"
+: > "$IN/broken.mp4"
+run_worker 0 no "\$create_frame='yes'" >/dev/null
+assert_eq "кадры PS1: восстановлен предыдущий кадр" original "$(<"$DST/broken/broken_00001.png")"
+rm -f -- "$IN/broken.mp4"
+
 # Успешный батч.
 JSON=$(run_worker 0 no)
 assert_contains "успех: state=success"          '"state":"success"' "$JSON"
@@ -134,6 +143,7 @@ assert_contains "провал: message объясняет причину" "ош�
 # Отмена пользователем отличается от провала.
 JSON=$(run_worker 0 yes)
 assert_contains "отмена: state=cancelled"       '"state":"cancelled"' "$JSON"
+assert_not_contains "отмена не заполняет индикатор" '"filePercent":100' "$JSON"
 
 # Отказ до начала обработки. `exit 1` раньше уходил без финальной записи, и GUI
 # показывал «завершился без отчёта о результате (state='')» вместо причины.

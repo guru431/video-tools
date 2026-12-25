@@ -990,13 +990,13 @@ _nonexec_mocks=""
 while IFS= read -r _ln; do
     [ -n "$_ln" ] || continue
     _mode="${_ln%% *}"; _path="${_ln##*	}"
-    # .cmd исполняется через cmd.exe и на Unix не запускается в принципе.
-    case "$_path" in *.cmd) continue ;; esac
+    # В Windows .cmd запускается через cmd.exe, а из исходника .cs тесты собирают EXE.
+    case "$_path" in *.cmd|*.cs) continue ;; esac
     [ "$_mode" = "100755" ] || _nonexec_mocks="$_nonexec_mocks $(basename "$_path"):$_mode"
 done <<EOF
 $(git -C "$PROJECT_DIR" ls-files -s tests/mocks 2>/dev/null)
 EOF
-assert_empty "все моки (кроме .cmd) записаны в git с +x" "$_nonexec_mocks"
+assert_empty "исполняемые моки Bash записаны в git с +x" "$_nonexec_mocks"
 
 # `\|` внутри BRE — расширение GNU sed. BSD sed (macOS) трактует его как литерал,
 # подстановка молча не срабатывает и функция возвращает пустое значение вместо

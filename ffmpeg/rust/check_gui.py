@@ -242,6 +242,16 @@ def reference_views(h, reference=None):
         return frame
 
     assert gui.GetWindowText(h) == TITLE
+    # Use the same non-edit control for the initial focus. PrintWindow can
+    # include a stationary caret on a private desktop with no active user.
+    thread = win32process.GetWindowThreadProcessId(h)[0]
+    own = win32api.GetCurrentThreadId()
+    user = ctypes.windll.user32
+    assert user.AttachThreadInput(own, thread, True)
+    try:
+        gui.SetFocus(control("Состав пакета"))
+    finally:
+        user.AttachThreadInput(own, thread, False)
     views = {"main": capture("main", h)}
     panel = gui.GetParent(control("Состав пакета"))
     scrollable = bool(gui.GetWindowLong(panel, wc.GWL_STYLE) & wc.WS_VSCROLL)
@@ -299,6 +309,10 @@ def exercise(root, exe, env, video):
         click(h, 109)
         batch = wait(lambda: gui.FindWindow(None, "Состав пакета"), "no batch")
         wait(lambda: "Выбрано 1" in text(gui.GetDlgItem(batch, 11)), "no selection")
+        tracks = gui.GetDlgItem(batch, 17)
+        for _ in range(3):
+            gui.PostMessage(batch, wc.WM_COMMAND, 17 | (wc.LBN_SELCHANGE << 16), tracks)
+        wait(lambda: "№2" in text(gui.GetDlgItem(batch, 12)), "asynchronous track list")
         click(batch, 15)
         wait(lambda: gui.IsWindowEnabled(main), "batch still active")
         click(h, 111)
@@ -338,6 +352,7 @@ def exercise(root, exe, env, video):
                 click(h, 114)
                 wait(lambda: gui.IsWindowEnabled(ctrl(113)), "cancel")
                 assert text(ctrl(117)) == "Отменено" and server.cancelled == 1
+                assert gui.SendMessage(ctrl(118), wc.WM_USER + 8, 0, 0) < 100  # PBM_GETPOS
                 assert not list((root / "gui").rglob(".ffconv-partial-*"))
                 assert not (root / "gui" / video.parent.name / video.name).exists()
             finally:

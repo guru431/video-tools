@@ -1036,7 +1036,6 @@ function Publish-EncodedResult {
 			Log-Msg "FAIL" "$($File.Name): результат не прошёл проверку"
 			if (Test-Path -LiteralPath $Tmp) { Remove-Item -LiteralPath $Tmp -Force -ErrorAction SilentlyContinue }
 			$script:anyFail = $true; $script:countFail++
-			Write-GUIProgress -FilePercent 0 -CurrentFile $File.Name
 			return $false
 		}
 	}
@@ -1093,6 +1092,8 @@ function Write-Manifest {
 	} catch {
 		Log-Msg "FAIL" "Не удалось записать manifest: $ManifestPath; выходы прошлого прогона сохранены: $_"
 		return $false
+	} finally {
+		if ([IO.File]::Exists($tmp)) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
 	}
 }
 
@@ -2312,7 +2313,6 @@ function Encode-File {
 				if (Test-Path -LiteralPath $out_tmp) { Remove-Item -LiteralPath $out_tmp -Force -ErrorAction SilentlyContinue }
 				$script:anyFail = $true
 				$script:countFail++
-				Write-GUIProgress -FilePercent 0 -CurrentFile $file.Name
 			} else {
 				# Публикация — общая с удалённым путём (см. Publish-EncodedResult выше).
 				Publish-EncodedResult $file $out_tmp $out_file $startTime | Out-Null
@@ -2320,10 +2320,12 @@ function Encode-File {
 			$procDone = $true
 			} finally {
 				if (-not $procDone) {
-					try { if ($proc -and -not $proc.HasExited) { $proc.Kill() } } catch {}
+					try { if ($proc -and -not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() } } catch {}
+					if ($subtitleTemp) { Remove-Item -LiteralPath $subtitleTemp -Force -ErrorAction SilentlyContinue }
 					Remove-Item -LiteralPath $progressTempFile -Force -ErrorAction SilentlyContinue
 					if (Test-Path -LiteralPath $out_tmp) { Remove-Item -LiteralPath $out_tmp -Force -ErrorAction SilentlyContinue }
 				}
+				$proc.Dispose()
 			}
 		}
 		$c++

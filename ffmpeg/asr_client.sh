@@ -230,6 +230,9 @@ asr_validate_config() {
 	if [ -z "${asr_language:-}" ]; then
 		echo "[ОШИБКА] [asr] language пуст: укажите язык записи (ru, en)." >&2
 		bad=1
+	elif ! [[ $asr_language =~ ^[A-Za-z0-9_-]{1,32}$ ]]; then
+		echo "[ОШИБКА] [asr] language: укажите код языка (ru, en)." >&2
+		bad=1
 	fi
 	case "${asr_diarize:-yes}" in
 		yes|no) ;;
@@ -677,8 +680,11 @@ asr_render() {
 	local src="$1" date="$2" plen="$3" out="$4" offs="" summary
 	local -a files=()
 	shift 4
-	while [ $# -ge 2 ]; do files+=("$1"); offs="${offs:+$offs }$2"; shift 2; done
-	rm -f "$out"
+	while [ $# -ge 2 ]; do
+		case "$1" in /*|[A-Za-z]:[\\/]*) files+=("$1") ;; *) files+=("./$1") ;; esac
+		offs="${offs:+$offs }$2"; shift 2
+	done
+	rm -f -- "$out"
 	summary="$(ASR_R_SRC="$src" ASR_R_DATE="$date" ASR_R_OUT="$out" ASR_R_OFFS="$offs" ASR_R_PLEN="$plen" \
 		LC_ALL=C awk "$ASR_AWK_RENDER" "${files[@]}")" || return 1
 	ASR_R_SPEAKERS="${summary#speakers=}"; ASR_R_SPEAKERS="${ASR_R_SPEAKERS%% low=*}"

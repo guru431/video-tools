@@ -338,7 +338,12 @@ fn real_mix_preview_and_tracks() {
         serde_json::from_str::<serde_json::Value>(&json).unwrap()
     };
     assert_eq!(probe(&preview.wav)["streams"][0]["duration"], "10.000000");
-    for mode in 0..3 {
+    let silent = dir.join("silent.mp4");
+    fixture(
+        &["-i", video.to_str().unwrap(), "-an", "-c:v", "copy"],
+        &silent,
+    );
+    for (mode, video) in [(0, &video), (1, &video), (2, &video), (1, &silent)] {
         let (mut s, _) = Settings::parse(dir, "");
         s.mode = mode;
         s.keep_original = true;
@@ -352,11 +357,14 @@ fn real_mix_preview_and_tracks() {
         let reply = thread::spawn(move || {
             while let Ok(event) = rx.recv_timeout(Duration::from_secs(5)) {
                 if let Event::Mix(m, tx) = event {
+                    if !m.original {
+                        m.preview(m.levels, &Default::default()).unwrap();
+                    }
                     tx.send(Some(m.levels)).unwrap();
                 }
             }
         });
-        let result = translate::merge(&job, &video, &voice).unwrap().unwrap();
+        let result = translate::merge(&job, video, &voice).unwrap().unwrap();
         let streams = probe(&result);
         let last = if mode == 0 { 2 } else { 1 };
         assert_eq!(streams["streams"][last]["tags"]["language"], "rus");
@@ -366,7 +374,7 @@ fn real_mix_preview_and_tracks() {
         );
         assert!(video.is_file());
         assert!(
-            translate::merge(&job, &video, &voice).is_err(),
+            translate::merge(&job, video, &voice).is_err(),
             "replacing a saved translation must fail"
         );
         fs::remove_file(result).unwrap();

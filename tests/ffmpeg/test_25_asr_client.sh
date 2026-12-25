@@ -257,6 +257,7 @@ _vc "" ru yes "";              assert_eq "пустой адрес" "1" "$VC"
 assert_contains "подсказка про переменную" 'ASR_URL' "$VC_ERR"
 _vc "ftp://a" ru yes "";       assert_eq "чужая схема" "1" "$VC"
 _vc "https://a:1" "" yes "";   assert_eq "пустой язык" "1" "$VC"
+_vc "https://a:1" "@input" yes ""; assert_eq "язык не может ссылаться на файл" 1 "$VC"
 _vc "https://a:1" ru maybe ""; assert_eq "diarize не yes/no" "1" "$VC"
 # 2^64+5 арифметика bash превращала в 5 — проверка шаблоном, без $(( )).
 for _n in 0 000 51 abc -1 99999999999999999999 18446744073709551621; do _vc "https://a:1" ru yes "$_n"; assert_eq "num_speakers=$_n отвергнут" "1" "$VC"; done

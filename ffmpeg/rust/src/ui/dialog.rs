@@ -173,7 +173,7 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
         WS_VSCROLL | WS_TABSTOP | (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32,
         REG,
     );
-    w.push(13, "Снять отметки", [12, 404, 138, 30], REG);
+    w.push(BATCH_CLEAR, "Снять отметки", [12, 404, 138, 30], REG);
     w.push(BATCH_ALL, "Вся папка", [160, 404, 145, 30], REG);
     w.push(BATCH_ACCEPT, "Только отмеченные", [500, 404, 188, 30], REG);
     let selected = || -> Vec<usize> {
@@ -243,7 +243,7 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
                     w.set(12, &lines.join("\r\n"))
                 }
             }
-            13 => {
+            BATCH_CLEAR => {
                 w.send(BATCH_LIST, LB_SETSEL, 0, -1);
                 update()
             }

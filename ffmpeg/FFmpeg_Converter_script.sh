@@ -2289,7 +2289,7 @@ encode_file() {
 			if [ "${#subtitles_params[@]}" -gt 0 ] && { [ "$b" -gt 0 ] || [ -n "$current_set_length" ] || [ -n "${speed_float:-}" ]; }; then
 				local clipped_sub
 				new_run_file subtitle "" ".${sub_file##*.}"; clipped_sub="$NEW_FILE"
-				if ! window_subtitles "$sub_file" "$clipped_sub" "$b" "${current_set_length#-t }" "${speed_float:-1}"; then
+				if [ -z "$clipped_sub" ] || ! window_subtitles "$sub_file" "$clipped_sub" "$b" "${current_set_length#-t }" "${speed_float:-1}"; then
 					log_msg "FAIL" "Не удалось обрезать субтитры: $sub_file"
 					put_result "fail"; any_fail=yes
 					break
@@ -2299,7 +2299,9 @@ encode_file() {
 					subtitles_params=()
 					convert_settings="${convert_settings% -map 1}"
 				else
-					subtitles_params[1]="$clipped_sub"
+					local demux=srt
+							case "$sub_file" in *.[vV][tT][tT]) demux=webvtt ;; esac
+							subtitles_params=(-f "$demux" -i "$clipped_sub" "${subtitles_params[@]:2}")
 				fi
 			fi
 			log_msg "INFO" "Кодирование: ${full_path##*/} -> ${out_file##*/}"

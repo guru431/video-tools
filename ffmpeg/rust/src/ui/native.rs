@@ -29,6 +29,7 @@ pub const LARGE: usize = 4;
 pub const START_FONT: usize = 5;
 pub const STOP_FONT: usize = 6;
 pub const MONO: usize = 7;
+pub const BATCH_CLEAR: i32 = 13;
 pub const BATCH_ALL: i32 = 14;
 pub const BATCH_ACCEPT: i32 = 15;
 pub const BATCH_LIST: i32 = 17;
@@ -270,7 +271,7 @@ fn draw(d: &DRAWITEMSTRUCT) {
             // ButtonBase rounds its centred text box to whole pixels before drawing.
             let dx = i32::from(matches!(
                 id,
-                START | PROFILE | DOCTOR | 11 | BATCH_ALL | BATCH_ACCEPT
+                START | PROFILE | DOCTOR | 11 | BATCH_CLEAR | BATCH_ALL
             ));
             let dy = if matches!(id, START | STOP | ESTIMATE | PROFILE) {
                 -1

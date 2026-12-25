@@ -148,6 +148,7 @@ function Test-AsrConfigValues {
 	if ($eps.Count -eq 0) { $errors += '[asr] endpoint пуст: задайте адрес сервера распознавания (или ${ASR_URL}).' }
 	foreach ($e in $eps) { if ($e -cnotmatch '^https?://.') { $errors += "[asr] endpoint: '$e' — адрес должен начинаться с http:// или https://." } }
 	if (-not $asr_language) { $errors += '[asr] language пуст: укажите язык записи (ru, en).' }
+	elseif ($asr_language -cnotmatch '\A[A-Za-z0-9_-]{1,32}\z') { $errors += '[asr] language: укажите код языка (ru, en).' }
 	$d = if ($asr_diarize) { $asr_diarize } else { 'yes' }
 	if ($d -cne 'yes' -and $d -cne 'no') { $errors += "[asr] diarize = '$asr_diarize': ожидается yes или no." }
 	# Шаблоном, а не [int64]: на двадцати цифрах каст бросал исключение. Тот же

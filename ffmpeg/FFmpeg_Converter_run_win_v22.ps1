@@ -18,7 +18,7 @@ function Test-GpuEncoder {
     try {
         $psi = [System.Diagnostics.ProcessStartInfo]::new()
         $psi.FileName = $Bin
-        $psi.Arguments = "-hide_banner -loglevel error -f lavfi -i color=size=64x64:duration=0.1:rate=1 -c:v $Encoder -f null -"
+        $psi.Arguments = "-hide_banner -loglevel error -f lavfi -i color=size=1280x720:duration=0.1:rate=1 -c:v $Encoder -f null -"
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $psi.RedirectStandardError = $true

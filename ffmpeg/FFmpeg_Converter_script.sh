@@ -2055,9 +2055,12 @@ encode_file() {
 						current_vf_chain="${current_vf_chain:+$current_vf_chain,}hwdownload,format=nv12"
 					fi
 					if [ -n "$subtitles_style" ]; then
-					local style="${subtitles_style//\\/\\\\}"
-					style="${style//\'/\\\'\\\'\'}"
-					style="${style//:/\\:}"
+						local style
+						# Точка сохраняет хвостовые переводы строк при подстановке команды.
+						style=$(printf '%s.' "$subtitles_style" | sed 's/\\/\\\\/g')
+						style="${style%.}"
+						style="${style//$_sq/$_sq_esc}"
+						style="${style//:/\\:}"
 						current_vf_chain="${current_vf_chain:+$current_vf_chain,}subtitles='${sub_escaped}':force_style='${style}'"
 					else
 						current_vf_chain="${current_vf_chain:+$current_vf_chain,}subtitles='${sub_escaped}'"

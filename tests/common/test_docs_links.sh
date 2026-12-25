@@ -119,7 +119,7 @@ BEGIN {
     small="абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
     for(i=1;i<=length(upper);i+=2) ru[substr(upper,i,2)]=substr(small,i,2)
 }
-FNR==1 {doc=canonical(FILENAME); fenced=0; dir=doc; sub(/[^/]+$/,"",dir)}
+FNR==1 {doc=canonical(FILENAME); fenced=0; dir=doc; sub("[^/]+$","",dir)}
 /^[ \t]*(```|~~~)/ {fenced=!fenced; next}
 fenced {next}
 {

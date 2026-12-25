@@ -339,7 +339,8 @@ CONFIG_FILE="$TESTS_DIR/fixtures/config_parity.ini"
 assert_eq "BOM, дубликат и комментарий в общей фикстуре" "title # part" "$(read_config log_file other 2>/dev/null)"
 assert_empty "рекурсивное удвоение ограничено" "$(read_config double probe 2>/dev/null)"
 if [ "$HAVE_PS1" = true ]; then
-    assert_eq "PS1: общий INI" "title # part" "$(run_ps1_readconfig "$(cygpath -aw "$CONFIG_FILE")" log_file other '-')"
+    shared_cfg_path=$(cygpath -w "$CONFIG_FILE" 2>/dev/null || printf '%s\n' "$CONFIG_FILE")
+    assert_eq "PS1: общий INI" "title # part" "$(run_ps1_readconfig "$shared_cfg_path" log_file other '-')"
 fi
 source "$TESTS_DIR/lib/rust_parity.sh"
 check_rust_fixture ffmpeg tests::config_parity

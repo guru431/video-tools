@@ -1,18 +1,5 @@
 #!/bin/bash
-# ============================================================
-# test_config_keys.sh — Meta-тест паритета ключей config.ini.
-# Ключ, читаемый на одной платформе и забытый на другой — классическая parity-протечка,
-# которую fragment-тесты не ловят. Здесь ".ini = контракт" становится enforced-инвариантом.
-#   ffmpeg: каждый ключ ОБЯЗАН читаться в run.sh И run.cmd И run.ps1 (полный паритет).
-#   yt-dlp: каждый ключ должен читаться хотя бы в .sh ИЛИ .ps1 (нет мёртвых ключей;
-#           CMD интерактивен и config.ini не читает — исключён по дизайну).
-#
-# Список ключей берётся из config.ini.example, а НЕ из рабочего config.ini: оба
-# рабочих конфига gitignored, на свежем клоне и на CI их нет. Раньше yt-dlp-блок
-# читал отсутствующий файл, keys_of отдавал пустоту, цикл не выполнялся ни разу —
-# и весь набор молча зеленел, ничего не проверив.
-# ============================================================
-
+# Сверяем секцию и ключ каждого читателя с шаблоном и исключениями YAML.
 TESTS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT_DIR="$(cd "$TESTS_DIR/.." && pwd)"
 
@@ -30,44 +17,6 @@ assert_nonempty_keys() {
     else fail "$label: шаблон читается" "ключи найдены" "нет файла или ключей: $file"; fi
 }
 
-# «Ключ читается» — это ВЫЗОВ ридера с этим ключом, а не слово где-нибудь в файле.
-# Прежний `grep -qw` совпадал и с комментарием, и с чужим идентификатором: ключи
-# start, enabled, file, format, prefer встречаются в тексте на каждой странице, и
-# для них проверка была вечнозелёной. Ищем формы, которыми ридеры реально
-# обращаются к ключу на каждой платформе.
-#
-# Обращения собираются ОДНИМ `grep -o` на файл (ключ в них — [a-z_]+, ровно как у
-# keys_of), а дальше ключ ищется в готовом списке: прежде здесь был grep на каждую
-# пару «ключ × платформа», то есть сотни процессов.
-_rk_files=(); _rk_lists=()
-key_is_read() {
-    local file="$1" key="$2" pat m list="" i
-    for i in "${!_rk_files[@]}"; do
-        [ "${_rk_files[i]}" = "$file" ] && { list="${_rk_lists[i]}"; break; }
-    done
-    if [ -z "$list" ]; then
-        case "$file" in
-            *.sh)  pat='read_config[[:space:]]+"[a-z_]+"' ;;
-            *.ps1) pat='Read-Config[[:space:]]+"[a-z_]+"' ;;
-            *.cmd) pat='_key!"=="[a-z_]+"' ;;
-        esac
-        list=$'\n'
-        while IFS= read -r m; do
-            [ -n "$m" ] || continue
-            m="${m%\"}"; m="${m##*\"}"
-            list="$list$m"$'\n'
-        done <<< "$(grep -oE "$pat" "$file" 2>/dev/null)"
-        _rk_files+=("$file"); _rk_lists+=("$list")
-    fi
-    case "$list" in *$'\n'"$key"$'\n'*) return 0 ;; esac
-    return 1
-}
-
-# ── ffmpeg: строгий трёхплатформенный паритет ─────────────────────────────
-# Ключи сверяются ВМЕСТЕ С СЕКЦИЕЙ. [asr] повторяет имена [remote] (enabled,
-# endpoint, api_key, api_key_command), и сверка по одному имени зеленела бы при
-# забытом чтении `[asr] enabled` — его «покрывало» чтение `[remote] enabled`.
-# Пары «секция/ключ» собираются одним grep/awk на файл, как и раньше.
 keys_sec_of() {
     awk '/^[[:space:]]*\[[^]]+\][[:space:]]*$/ { s = $0; gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", s); s = tolower(s); next }
          /^[[:space:]]*[a-z_]+[[:space:]]*=/ { k = $0; sub(/^[[:space:]]*/, "", k); sub(/[[:space:]]*=.*/, "", k); print s "/" k }' "$1"
@@ -81,9 +30,10 @@ key_sec_is_read() {
     if [ -z "$list" ]; then
         case "$file" in
             *.sh)  list=$'\n'"$(grep -oE 'read_config[[:space:]]+"[a-z_]+"[[:space:]]+"[a-z_]+"' "$file" | awk -F'"' '{print $4 "/" $2}')"$'\n' ;;
-            *.ps1) list=$'\n'"$(grep -oE 'Read-Config[[:space:]]+"[a-z_]+"[[:space:]]+"[a-z_]+"' "$file" | awk -F'"' '{print $4 "/" $2}')"$'\n' ;;
+            *.ps1) list=$'\n'"$(grep -oE 'Read-Config(Enum|Bool)?[[:space:]]+"[a-z_]+"[[:space:]]+"[a-z_]+"' "$file" | awk -F'"' '{print $4 "/" $2}')"$'\n' ;;
             *.cmd) list=$'\n'"$(awk 'match($0, /"!_section!"=="[a-z_]+"/) { s = substr($0, RSTART + 15, RLENGTH - 16) }
                                      match($0, /_key!"=="[a-z_]+"/) { print s "/" substr($0, RSTART + 9, RLENGTH - 10) }' "$file")"$'\n' ;;
+            */rust) list=$'\n'"$(find "$file/src" -name '*.rs' ! -name tests.rs -exec grep -hoE '"[a-z_]+\.[a-z_]+"' {} + | tr -d '"' | tr . /)"$'\n' ;;
         esac
         _rs_files+=("$file"); _rs_lists+=("$list")
     fi
@@ -96,7 +46,7 @@ FF="$PROJECT_DIR/ffmpeg"
 assert_nonempty_keys "ffmpeg" "$FF/config.ini.example"
 while IFS= read -r pair; do
     [ -z "$pair" ] && continue
-    for plat in FFmpeg_Converter_run_v22.sh FFmpeg_Converter_run_v22.cmd FFmpeg_Converter_run_v22.ps1; do
+    for plat in FFmpeg_Converter_run_v22.sh FFmpeg_Converter_run_v22.cmd FFmpeg_Converter_run_v22.ps1 FFmpeg_Converter_run_win_v22.ps1 rust; do
         if key_sec_is_read "$FF/$plat" "$pair"; then pass "ffmpeg '$pair' в $plat"
         else fail "ffmpeg '$pair' в $plat" "читается" "отсутствует"; fi
     done
@@ -110,16 +60,16 @@ else
 fi
 
 # ── yt-dlp: минимум один читатель (нет мёртвых ключей) ────────────────────
-suite "yt-dlp: каждый ключ config.ini читается хотя бы в .sh или .ps1"
+suite "yt-dlp: читается каждая пара секция/ключ, исключения только по YAML"
 YT="$PROJECT_DIR/yt-dlp"
 assert_nonempty_keys "yt-dlp" "$YT/config.ini.example"
-while IFS= read -r key; do
-    [ -z "$key" ] && continue
-    if key_is_read "$YT/Downloading_from_YouTube_v22.sh" "$key" || key_is_read "$YT/Downloading_from_YouTube_v22.ps1" "$key"; then
-        pass "yt-dlp '$key' (есть читатель)"
-    else
-        fail "yt-dlp '$key' (есть читатель)" "читается в .sh или .ps1" "нигде не читается (мёртвый ключ)"
-    fi
-done < <(keys_of "$YT/config.ini.example")
+only=$(awk '/^    sh_only:/{p=1;next} p && $1=="-" {print "batch/" $2}' "$TESTS_DIR/config-key-contract.yaml")
+while IFS= read -r pair; do
+    for plat in Downloading_from_YouTube_v22.sh Downloading_from_YouTube_v22.ps1 rust; do
+        if [[ $plat != *.sh && $'\n'$only$'\n' == *$'\n'"$pair"$'\n'* ]]; then continue; fi
+        if key_sec_is_read "$YT/$plat" "$pair"; then pass "yt-dlp '$pair' в $plat"
+        else fail "yt-dlp '$pair' в $plat" "читается" "отсутствует"; fi
+    done
+done < <(keys_sec_of "$YT/config.ini.example")
 
 summary

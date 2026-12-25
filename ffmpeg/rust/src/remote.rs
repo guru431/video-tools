@@ -36,7 +36,18 @@ fn number(v: &str) -> Result<String> {
     Ok(v.parse::<u64>()?.to_string())
 }
 fn quote(s: &str) -> String {
-    Value::String(s.into()).to_string()
+    // The script clients encode every control character as a lowercase Unicode escape.
+    let mut out = String::from("\"");
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\0'..='\x1f' => out.push_str(&format!("\\u{:04x}", ch as u32)),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
 }
 
 // Field order is part of the v22 SH/PS1 client contract.
@@ -105,27 +116,21 @@ pub fn job(c: &Config, upload: &str, clip: Clip, sub: &str, dry: bool) -> Result
         r#""codec":{}"#,
         quote(c.flag("audio.codec").unwrap_or("copy"))
     )];
-    for (k, name) in [
-        ("audio.bitrate", "bitrate"),
-        ("audio.channels", "channels"),
-        ("audio.sampling_rate", "rate"),
-    ] {
-        if let Some(v) = c.flag(k) {
-            ensure!(
-                c.flag("audio.codec").is_some(),
-                "Для параметров звука включите аудиокодек"
-            );
-            audio.push(format!(r#""{name}":{}"#, number(v)?))
+    if c.flag("audio.codec").is_some() {
+        for (k, name) in [
+            ("audio.bitrate", "bitrate"),
+            ("audio.channels", "channels"),
+            ("audio.sampling_rate", "rate"),
+        ] {
+            if let Some(v) = c.flag(k) {
+                audio.push(format!(r#""{name}":{}"#, number(v)?))
+            }
         }
-    }
-    if let Some(n) = c.flag("audio.normalize")
-        && n != "none"
-    {
-        ensure!(
-            c.flag("audio.codec").is_some(),
-            "Для нормализации включите аудиокодек"
-        );
-        audio.push(format!(r#""normalize":{}"#, quote(n)))
+        if let Some(n) = c.flag("audio.normalize")
+            && n != "none"
+        {
+            audio.push(format!(r#""normalize":{}"#, quote(n)))
+        }
     }
     fields.push(format!(r#""audio":{{{}}}"#, audio.join(",")));
     if !sub.is_empty() {
@@ -172,11 +177,15 @@ impl Upload {
             let size = size(p).to_string();
             let mtime = time.to_string();
             if path.is_file() {
-                data = fs::read_to_string(path)?
-                    .trim_start_matches('\u{feff}')
-                    .lines()
-                    .filter_map(|s| s.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned())))
-                    .collect();
+                data = match fs::read_to_string(path) {
+                    Ok(s) => s,
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidData => String::new(),
+                    Err(e) => return Err(e.into()),
+                }
+                .trim_start_matches('\u{feff}')
+                .lines()
+                .filter_map(|s| s.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned())))
+                .collect();
                 if data.get("endpoint").map(String::as_str) != Some(endpoint)
                     || data.get("size") != Some(&size)
                     || data.get("mtime").is_some_and(|t| t != &mtime)
@@ -349,25 +358,16 @@ impl Remote {
         })
     }
     fn request(&self, w: &Work, path: &str, a: &[String], dest: Option<&Path>) -> Result<Response> {
-        let patch = a.iter().any(|s| s == "PATCH");
-        let tries = if patch {
-            env_number("REMOTE_UPLOAD_RETRIES", 3, 1)
-        } else {
-            env_number("REMOTE_HTTP_RETRIES", 4, 1)
-        };
+        let tries = env_number("REMOTE_HTTP_RETRIES", 4, 1);
         let mut wait = env_number("REMOTE_RETRY_SECONDS", 3, 0).min(60);
         for n in 1..=tries {
-            let r = self
-                .client
-                .request(&w.stop, path, a, dest, if patch { 600 } else { 60 })?;
+            let r = self.client.request(&w.stop, path, a, dest, 60)?;
             if !r.retry() || n == tries || path == "/jobs" && (r.code == 0 || r.rc != 0) {
                 return Ok(r);
             }
             w.log(&format!("{} — повтор через {wait} с", r.status()));
             w.sleep(wait)?;
-            if !patch {
-                wait = (wait * 2).min(60)
-            }
+            wait = (wait * 2).min(60)
         }
         unreachable!()
     }
@@ -446,19 +446,47 @@ impl Remote {
                 }
                 if out.is_some() {
                     drop(out);
-                    let a = args(&[
-                        "-X",
-                        "PATCH",
-                        "-H",
-                        "Content-Type: application/octet-stream",
-                        "-H",
-                        &format!("Content-Range: bytes {begin}-{}/{total}", end - 1),
-                        "--data-binary",
-                        "@block",
-                    ]);
-                    let r = self.request(w, &endpoint, &a, None)?;
+                    let mut begin = begin;
+                    let mut tries = env_number("REMOTE_UPLOAD_RETRIES", 3, 1);
+                    loop {
+                        let a = args(&[
+                            "-X",
+                            "PATCH",
+                            "-H",
+                            "Content-Type: application/octet-stream",
+                            "-H",
+                            &format!("Content-Range: bytes {begin}-{}/{total}", end - 1),
+                            "--data-binary",
+                            "@block",
+                        ]);
+                        let r = self.client.request(&w.stop, &endpoint, &a, None, 600)?;
+                        if r.ok() {
+                            break;
+                        }
+                        ensure!(r.retry() || r.code == 409, "Отправка блока: {}", r.status());
+                        let status = self.request(w, &endpoint, &[], None)?;
+                        let received = status.json()?["received"]
+                            .as_u64()
+                            .filter(|n| (begin..=end).contains(n))
+                            .context("Некорректное смещение загрузки")?;
+                        if received == end {
+                            break;
+                        }
+                        tries -= 1;
+                        ensure!(tries > 0, "Отправка блока: {}", r.status());
+                        if received > begin {
+                            use std::io::{Seek, SeekFrom};
+                            file.seek(SeekFrom::Start(received))?;
+                            let copied = std::io::copy(
+                                &mut (&mut file).take(end - received),
+                                &mut File::create(&block)?,
+                            )?;
+                            ensure!(copied == end - received, "Неполный блок загрузки");
+                            begin = received;
+                        }
+                        w.sleep(env_number("REMOTE_RETRY_SECONDS", 3, 0).min(60))?;
+                    }
                     fs::remove_file(block)?;
-                    ensure!(r.ok(), "Отправка блока: {}", r.status());
                 }
                 w.progress("Отправка", (pos as f64 / total as f64 * 100.) as u32);
             }
@@ -484,7 +512,14 @@ impl Remote {
                 }
                 let probe =
                     self.client
-                        .request(&w.stop, &format!("{endpoint}/probe"), &[], None, 60)?;
+                        .request(&w.stop, &format!("{endpoint}/probe"), &[], None, 60);
+                if r.code == 409
+                    && !probe.as_ref().is_ok_and(|p| p.ok())
+                    && let Some(p) = &u.sidecar
+                {
+                    fs::remove_file(p)?;
+                }
+                let probe = probe?;
                 ensure!(probe.ok(), "Подтверждение отправки: {}", r.status());
                 u.duration = probe.json()?["duration"].as_f64().unwrap_or_default()
             } else {

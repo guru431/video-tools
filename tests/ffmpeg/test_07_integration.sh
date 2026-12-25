@@ -155,7 +155,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains "mkv container"   "mkv"          "$call_args"
         assert_contains "libx265 codec"   "-c:v libx265" "$call_args"
     else
-        skip_required "mkv/libx265 тест" "mock не был вызван"
+        fail "mkv/libx265 тест" "лог mock ffmpeg создан" "mock не был вызван"
     fi
 else
     skip_required "Выходной формат" "нет тестового MP4"
@@ -176,7 +176,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains "audio_only aac: выход .m4a"     ".m4a"     "$call_args"
         assert_not_contains "audio_only: нет -b:v"       "-b:v"     "$call_args"
     else
-        skip_required "audio_only тест" "mock не был вызван"
+        fail "audio_only тест" "лог mock ffmpeg создан" "mock не был вызван"
     fi
 
     # F06: явный libmp3lame → сегодняшнее поведение (libmp3lame + mp3-выход).
@@ -186,7 +186,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains "audio_only libmp3lame: содержит libmp3lame" "libmp3lame" "$call_args"
         assert_contains "audio_only libmp3lame: выход .mp3"          ".mp3"       "$call_args"
     else
-        skip_required "audio_only libmp3lame тест" "mock не был вызван"
+        fail "audio_only libmp3lame тест" "лог mock ffmpeg создан" "mock не был вызван"
     fi
 else
     skip_required "audio_only тест" "нет тестового MP4"
@@ -210,7 +210,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains "GPU+burn: hwdownload,format=nv12 перед subtitles" \
             "hwdownload,format=nv12,subtitles" "$call_args"
     else
-        skip_required "GPU+burn тест" "mock не был вызван"
+        fail "GPU+burn тест" "лог mock ffmpeg создан" "mock не был вызван"
     fi
 
     # GPU выключен → subtitles без hwdownload (CPU-кадры, скачивать нечего)
@@ -221,7 +221,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains     "CPU burn: есть subtitles"   "subtitles"  "$call_args"
         assert_not_contains "CPU burn: нет hwdownload"   "hwdownload" "$call_args"
     else
-        skip_required "CPU burn тест" "mock не был вызван"
+        fail "CPU burn тест" "лог mock ffmpeg создан" "mock не был вызван"
     fi
 
     rm -f "$INPUT_DIR/test_video.srt"
@@ -247,7 +247,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_contains     "keep_aspect+GPU: hwdownload перед scale"  "hwdownload,format=nv12,scale=" "$call_args"
         assert_not_contains "keep_aspect+GPU: не scale_cuda"           "scale_cuda" "$call_args"
     else
-        skip_required "F4 keep_aspect+GPU" "mock не вызван"
+        fail "F4 keep_aspect+GPU" "лог mock ffmpeg создан" "mock не вызван"
     fi
 else
     skip_required "F4 keep_aspect+GPU" "нет тестового MP4"
@@ -267,7 +267,7 @@ if [ "$HAS_TEST_VIDEO" = "1" ]; then
         assert_not_contains "audio_only+burn: нет -vf"         "-vf"        "$call_args"
         assert_not_contains "audio_only+burn: нет subtitles="  "subtitles=" "$call_args"
     else
-        skip_required "F19 audio_only+burn" "mock не вызван"
+        fail "F19 audio_only+burn" "лог mock ffmpeg создан" "mock не вызван"
     fi
     rm -f "$INPUT_DIR/test_video.srt"
 else

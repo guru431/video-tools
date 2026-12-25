@@ -75,7 +75,7 @@ function Invoke-AsrCurl {
     $i = [array]::IndexOf($CurlArgs, '-o')
     $o = Join-Path $Dir $CurlArgs[$i + 1]
     if ($url -like '*/speech/limits') {
-        [System.IO.File]::WriteAllText($o, [System.IO.File]::ReadAllText((Join-Path $Fix 'limits.json')))
+        [System.IO.File]::WriteAllText($o, [System.IO.File]::ReadAllText((Join-Path $Fix 'limits.json')).Replace('524288000','0'))
         return [pscustomobject]@{ Rc = 0; Code = '200'; Err = ''; Cancelled = $false }
     }
     $code = $env:ASR_T_CODE

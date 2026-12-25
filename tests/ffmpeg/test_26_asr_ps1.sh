@@ -232,11 +232,11 @@ assert_eq "cuda 7201" "0:2401 2401:2401 4802:2399" "$(get_field PLAN_cuda_7201)"
 
 suite "ASR PS1: аргументы curl и ffmpeg"
 assert_eq "https без пина" \
-    "-sS|--connect-timeout|10|--max-time|2100|-F|file=@part_000.flac;type=audio/flac|-F|model=whisperx|-F|language=ru|-F|diarize=true|-o|resp_000.json|-w|%{http_code}|https://h.example:30010/speech/transcriptions" \
+    "-sS|--connect-timeout|10|--max-time|2100|-F|file=@part_000.flac;type=audio/flac|--form-string|model=whisperx|--form-string|language=ru|--form-string|diarize=true|-o|resp_000.json|-w|%{http_code}|--url|https://h.example:30010/speech/transcriptions" \
     "$(get_field ARGS_NOPIN)"
 assert_contains "https с пином" "--max-time|2100|-k|--pinnedpubkey|sha256//AAA=|-F" "$(get_field ARGS_PIN)"
 assert_not_contains "http — без -k" "|-k|" "$(get_field ARGS_HTTP)"
-assert_contains "diarize=false и num_speakers" "-F|diarize=false|-F|num_speakers=4|-o" "$(get_field ARGS_N)"
+assert_contains "diarize=false и num_speakers" "--form-string|diarize=false|--form-string|num_speakers=4|-o" "$(get_field ARGS_N)"
 assert_contains "--max-time с отправкой части" "--max-time|2620|" "$(get_field ARGS_BYTES)"
 assert_eq "извлечение части" "-nostdin|-v|error|-y|-ss|1001|-t|999|-i|/in/a b.mp4|-map|0:a:0|-vn|-ac|1|-ar|16000|-c:a|flac|part_001.flac" "$(get_field FF)"
 assert_eq "последняя часть — без -t" "-nostdin|-v|error|-y|-ss|2002|-i|/in/a.mp3|-map|0:a:0|-vn|-ac|1|-ar|16000|-c:a|flac|part_002.flac" "$(get_field FF_LAST)"

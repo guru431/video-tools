@@ -84,6 +84,8 @@ run_capture 'extract_audio_copy="yes"' 'dry_run="yes"'
 assert_contains "extract dry-run: метка [DRY-RUN]" "[DRY-RUN]" "$OUT_TEXT"
 if log_has "-vn -c:a copy"; then fail "extract dry-run: реальное извлечение пропущено" "нет -vn -c:a copy" "найдено в логе"; else pass "extract dry-run: реальное извлечение пропущено"; fi
 if [ ! -f "$DST/a.m4a" ]; then pass "extract dry-run: аудиофайл не создан"; else fail "extract dry-run: аудиофайл не создан" "нет a.m4a" "создан"; fi
+MOCK_FFMPEG_DUMP="$TESTS_DIR/fixtures/ffmpeg-probe.txt" run_capture 'extract_audio_copy="yes"' 'dry_run="yes"'
+assert_contains "первая аудиодорожка из общего дампа" "a.opus" "$OUT_TEXT"
 rm -f "$IN/a.mp4" "$DST/a.m4a"
 
 # --- create_frame ---
@@ -205,13 +207,13 @@ PS1_MERGE="$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.ps1"
 CMD_MERGE="$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.cmd"
 ps1_m="$(cat "$PS1_MERGE")"; cmd_m="$(cat "$CMD_MERGE")"
 # 1) concat идёт с -nostdin -y (не висит на «Overwrite? [y/N]»).
-assert_contains "PS1 merge: -nostdin -y при concat" '-hide_banner -nostdin -loglevel error -strict -2 -f concat -safe 0' "$ps1_m"
+assert_contains "PS1 merge: -nostdin -y при concat" "'-hide_banner','-nostdin','-loglevel','error','-strict','-2','-f','concat','-safe','0'" "$ps1_m"
 assert_contains "CMD merge: -nostdin -y при concat" '-hide_banner -nostdin -loglevel error -strict -2 -f concat -safe 0' "$cmd_m"
 # 2) мерж в соседний temp (.ffconv-partial-), а не сразу поверх цели.
 assert_contains "PS1 merge: temp через Get-PartialPath" 'Get-PartialPath $mergeTarget' "$ps1_m"
 assert_contains "CMD merge: temp .ffconv-partial-"      '.ffconv-partial-!fname!'       "$cmd_m"
 # 3) валидация -f null - до подмены цели.
-assert_contains "PS1 merge: валидация -f null - перед move" '-v error -i $mergeTmp -f null -' "$ps1_m"
+assert_contains "PS1 merge: валидация -f null - перед move" "'-v','error','-i',\$mergeTmp,'-f','null','-'" "$ps1_m"
 assert_contains "CMD merge: валидация -f null - перед move" '-v error -i "!_merge_tmp!" -f null -' "$cmd_m"
 # 4) atomic move поверх цели.
 assert_contains "PS1 merge: Move-Item поверх цели"  'Move-Item -LiteralPath $mergeTmp -Destination $mergeTarget -Force' "$ps1_m"
@@ -749,8 +751,8 @@ assert_contains     "CMD: state=complete дописывается последн
 assert_not_contains "CMD: (part.1) больше не признак готовности" 'if not exist "%folder_destination%!file_path!!file_name! (part.1).!current_format_out!" (' "$CMD_SRC2"
 
 # --- merge: -nostdin -y + temp + валидация (F23 был закрыт только в SH) ---
-assert_contains     "PS1: merge с -nostdin -y"                  '-nostdin -loglevel error -strict -2 -f concat -safe 0 -i $tmpFile -c copy -map 0 -y $mergeTmp' "$PS1_SRC2"
-assert_contains     "PS1: merge валидирует до подмены цели"     '& $ffmpeg -nostdin -v error -i $mergeTmp -f null -' "$PS1_SRC2"
+assert_contains     "PS1: merge с -nostdin -y"                  "'-i',\$tmpFile,'-c','copy','-map','0','-y',\$mergeTmp" "$PS1_SRC2"
+assert_contains     "PS1: merge валидирует до подмены цели"     "Invoke-FFmpegProcess @('-nostdin','-v','error','-i',\$mergeTmp,'-f','null','-')" "$PS1_SRC2"
 assert_contains     "PS1: merge подменяет цель переименованием" 'Move-Item -LiteralPath $mergeTmp -Destination $mergeTarget -Force' "$PS1_SRC2"
 assert_not_contains "PS1: merge не пишет прямо в цель"          '-c copy -map 0 "$folder_destination\$fname"' "$PS1_SRC2"
 assert_contains     "CMD: merge с -nostdin -y"                  '-nostdin -loglevel error -strict -2 -f concat -safe 0 -i "!full_path!" -c copy -map 0 -y "!_merge_tmp!"' "$CMD_SRC2"
@@ -758,7 +760,7 @@ assert_contains     "CMD: merge валидирует до подмены цел�
 assert_contains     "CMD: merge подменяет цель переименованием" 'move /y "!_merge_tmp!" "!_merge_target!"' "$CMD_SRC2"
 
 # --- silencedetect кодирует в null, то есть опрашивает stdin: -nostdin, как в SH ---
-assert_contains     "PS1: silencedetect с -nostdin"             '& $ffmpeg -nostdin -i $full_path -nostats -af "silencedetect=' "$PS1_SRC2"
+assert_contains     "PS1: silencedetect с -nostdin"             "Invoke-FFmpegProcess @('-nostdin','-i',\$full_path,'-nostats','-af',\"silencedetect=" "$PS1_SRC2"
 
 # --- Ни одна платформа не должна вернуться к суффиксному .partial ---
 # Это и есть тот дефект, что ломал muxer: расширением становилось `.partial`.
@@ -783,6 +785,11 @@ printf '1\n00:00:00,000 --> 00:00:01,000\nX\n' > "$IN/sub.srt"
 run_capture 'video_subtitles=":+:burn"'
 if log_has "subtitles="; then pass "save_old_extension=no: субтитры прожигаются"; else fail "save_old_extension=no: субтитры прожигаются" "фильтр subtitles=" "нет"; fi
 
+STYLE="FontName=O'Neil:Sans\\Italic,FontSize=22"
+run_capture 'video_subtitles=":+:burn"' 'subtitles_style="$STYLE"' 'overwrite_existing="yes"'
+if log_has "force_style='FontName=O\\'\\''Neil\\:Sans\\\\Italic,FontSize=22'"; then
+    pass "force_style: апостроф, двоеточие и обратная косая черта"
+else fail "force_style: экранирование" "защищённое значение" "$(<"$FFMPEG_LOG")"; fi
 # save_old_extension=yes — суть находки: sidecar обязан найтись по стему.
 run_capture 'video_subtitles=":+:burn"' 'save_old_extension="yes"'
 if log_has "subtitles="; then pass "save_old_extension=yes: субтитры прожигаются (F32)"; else fail "save_old_extension=yes: субтитры прожигаются (F32)" "фильтр subtitles=" "нет — sidecar не найден"; fi
@@ -1231,27 +1238,7 @@ if ! cmd //c "exit 0" >/dev/null 2>&1 || [ -z "$_ps_bin" ]; then
     skip_required "CMD: D2 — очистка по manifest" "нужны cmd.exe и PowerShell (сборка мока)"
 else
     D2_BIN="$WORK/d2bin"; mkdir -p "$D2_BIN"
-    cat > "$D2_BIN/mock.cs" << 'CSEOF'
-public class M {
-    public static int Main(string[] a) {
-        // Metadata deliberately precedes the real audio stream.
-        System.Console.Error.WriteLine("    title: Audio: not_a_stream");
-        System.Console.Error.WriteLine("  Duration: 00:00:10.00, start: 0.000000, bitrate: 1000 kb/s");
-        string log = System.Environment.GetEnvironmentVariable("MOCK_FFMPEG_LOG");
-        if (log != null) System.IO.File.AppendAllText(log, string.Join(" ", a) + System.Environment.NewLine);
-        string ac = System.Environment.GetEnvironmentVariable("MOCK_FFMPEG_AUDIO_CODEC");
-        if (ac != null) System.Console.Error.WriteLine("    Stream #0:1(und): Audio: " + ac + ", 48000 Hz, stereo, fltp, 128 kb/s");
-        int ns = 0; int.TryParse(System.Environment.GetEnvironmentVariable("MOCK_FFMPEG_SUBS") ?? "0", out ns);
-        for (int i = 0; i < ns; i++) System.Console.Error.WriteLine("    Stream #0:" + (i + 2) + "(eng): Subtitle: subrip");
-        if (System.Environment.GetEnvironmentVariable("MOCK_FFMPEG_BROKEN") != null && System.Array.IndexOf(a, "null") >= 0) return 1;
-        bool encode = a.Length > 1 && (a[a.Length - 1] == "-y" || a[a.Length - 1] == "-n");
-        if (System.Environment.GetEnvironmentVariable("MOCK_FFMPEG_FAIL") != null && encode) return 1;
-        if (encode) System.IO.File.WriteAllText(a[a.Length - 2], "MOCK");
-        if (a.Length > 1 && a[a.Length - 1].EndsWith(".png")) System.IO.File.WriteAllText(a[a.Length - 1].Replace("%05d", "00001").Replace("%%", "%"), "MOCK");
-        return 0;
-    }
-}
-CSEOF
+    cp "$TESTS_DIR/mocks/ffmpeg.cs" "$D2_BIN/mock.cs"
     "$_ps_bin" -NoProfile -Command "Add-Type -TypeDefinition (Get-Content -Raw -LiteralPath '$(cygpath -w "$D2_BIN/mock.cs")') -OutputAssembly '$(cygpath -w "$D2_BIN/ffmpeg.exe")' -OutputType ConsoleApplication" >/dev/null 2>&1
     if [ ! -f "$D2_BIN/ffmpeg.exe" ]; then
         skip_required "CMD: D2 — очистка по manifest" "не удалось собрать мок ffmpeg.exe (Add-Type)"

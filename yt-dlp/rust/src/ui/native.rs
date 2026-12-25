@@ -1,8 +1,18 @@
-#[path = "../../../../tools/rust/window.rs"]
-mod window;
 use super::*;
 use std::ptr::null;
-pub use window::*;
+pub use video_common::window::*;
+pub struct Window(video_common::window::Window);
+impl std::ops::Deref for Window {
+    type Target = video_common::window::Window;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Window {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::{Com::*, DataExchange::*, LibraryLoader::*, Memory::*},
@@ -147,7 +157,7 @@ pub fn init(base: &Path) -> Result<()> {
         CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
         InitCommonControls();
         ensure!(
-            !LoadLibraryW(wide("Msftedit.dll").as_ptr()).is_null(),
+            video_common::load_system_dll("Msftedit.dll"),
             "Не удалось открыть Msftedit.dll"
         );
         let instance = GetModuleHandleW(null());
@@ -252,7 +262,10 @@ impl Window {
                     }
                 }
             }
-            Ok(Self::from_handle(h, "Microsoft Sans Serif"))
+            Ok(Window(video_common::window::Window::from_handle(
+                h,
+                "Microsoft Sans Serif",
+            )))
         }
     }
     pub fn title(&self, value: &str) {

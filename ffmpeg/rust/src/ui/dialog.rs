@@ -198,12 +198,40 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
     };
     update();
     let mut choice = None;
+    let (tx, rx) = mpsc::channel::<(u64, Result<Info>)>();
+    let mut generation = 0u64;
+    let mut stop = Arc::new(AtomicBool::new(false));
+    unsafe {
+        SetTimer(w.h, 1, 80, None);
+    }
     w.modal(parent, |id| {
         match id {
             BATCH_LIST => {
                 update();
                 if let Some(p) = files.get(w.send(BATCH_LIST, LB_GETCARETINDEX, 0, 0) as usize) {
-                    let tracks = Info::probe(c, p, &AtomicBool::new(false))?.tracks;
+                    stop.store(true, Ordering::Release);
+                    stop = Arc::new(AtomicBool::new(false));
+                    generation += 1;
+                    let (id, tx, c, p, cancel) =
+                        (generation, tx.clone(), c.clone(), p.clone(), stop.clone());
+                    w.set(12, "Проверка дорожек…");
+                    thread::spawn(move || {
+                        let _ = tx.send((id, Info::probe(&c, &p, &cancel)));
+                    });
+                }
+            }
+            0 => {
+                for (id, result) in rx.try_iter() {
+                    if id != generation {
+                        continue;
+                    }
+                    let tracks = match result {
+                        Ok(info) => info.tracks,
+                        Err(err) => {
+                            w.set(12, &err.to_string());
+                            continue;
+                        }
+                    };
                     let mut lines = vec![format!(
                         "Звук видео: {}    •    ASR: №{}",
                         parent.get(TRACK),
@@ -236,6 +264,10 @@ pub fn files(parent: &Window, c: &mut Config) -> Result<()> {
         }
         Ok(false)
     })?;
+    stop.store(true, Ordering::Release);
+    unsafe {
+        KillTimer(w.h, 1);
+    }
     if let Some(paths) = choice {
         c.selected = paths;
         if c.selected.is_empty() {

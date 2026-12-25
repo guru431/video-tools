@@ -66,7 +66,12 @@ function Expand-ConfigEnv {
 			if (-not $Quiet) { Write-Host "WARN: переменная $vn не задана" }
 			$ev = ''
 		}
-		$Value = $Value.Replace('${' + $vn + '}', $ev)
+		$count = [regex]::Matches($Value,[regex]::Escape($m.Value)).Count
+		if ($Value.Length + [long]$count * ($ev.Length - $m.Length) -gt 1000000) {
+		    Write-Host 'WARN: подстановка переменных превысила допустимую длину'
+		    return ''
+		}
+		$Value = $Value.Replace($m.Value, $ev)
 	}
 	if ($i -eq 32 -and $Value -match '\$\{[^}]*\}') {
 		Write-Host 'WARN: превышен лимит подстановок переменных окружения (32), остаток оставлен как есть'
@@ -89,6 +94,8 @@ function Read-Config {
 					continue
 				}
 				if ($curSection -and $line -match '^([^=]+?)\s*=\s*(.*)') {
+					$_k = "${curSection}::$($Matches[1].Trim())"
+					if ($script:_cfgCache.ContainsKey($_k)) { continue }
 					$val = Remove-ConfigComment $Matches[2]
 					# Подстановка ${ENV_VAR} из окружения (паритет с yt-dlp). Не задана → пусто + WARN.
 					# Кроме секции [remote]: там TRANSCODE_URL/TRANSCODE_API_KEY не заданы у
@@ -98,9 +105,7 @@ function Read-Config {
 					# Про незаданную переменную громко говорит Invoke-RemotePreflight.
 					# То же для [asr] (ASR_URL/ASR_API_KEY) — там говорит Invoke-AsrPreflight.
 					$val = Expand-ConfigEnv $val ($curSection -eq 'remote' -or $curSection -eq 'asr')
-					$_k = "${curSection}::$($Matches[1].Trim())"
-					# ContainsKey-guard = ПЕРВОЕ вхождение ключа (контракт всех платформ).
-					if (-not $script:_cfgCache.ContainsKey($_k)) { $script:_cfgCache[$_k] = (Remove-ConfigQuotes $val) }
+					$script:_cfgCache[$_k] = (Remove-ConfigQuotes $val)
 				}
 			}
 		}

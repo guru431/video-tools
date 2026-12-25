@@ -1,8 +1,18 @@
 use super::*;
-#[path = "../../../../tools/rust/window.rs"]
-mod window;
 use std::ptr::null;
-pub use window::*;
+pub use video_common::window::*;
+pub struct Window(video_common::window::Window);
+impl std::ops::Deref for Window {
+    type Target = video_common::window::Window;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Window {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 use windows_sys::Win32::{
     Graphics::{Gdi::*, GdiPlus as gp},
     System::{Com::*, LibraryLoader::*},
@@ -258,7 +268,10 @@ fn draw(d: &DRAWITEMSTRUCT) {
                 ink = 0x00008b
             }
             // ButtonBase rounds its centred text box to whole pixels before drawing.
-            let dx = i32::from(matches!(id, START | PROFILE | DOCTOR | 11 | BATCH_ALL | BATCH_ACCEPT));
+            let dx = i32::from(matches!(
+                id,
+                START | PROFILE | DOCTOR | 11 | BATCH_ALL | BATCH_ACCEPT
+            ));
             let dy = if matches!(id, START | STOP | ESTIMATE | PROFILE) {
                 -1
             } else {
@@ -495,7 +508,9 @@ pub fn panel(top: &Window) -> Result<Window> {
             null(),
         );
         ensure!(!h.is_null(), "Не удалось создать панель настроек");
-        Ok(Window::with_fonts(h, FORM_FONTS))
+        Ok(Window(video_common::window::Window::with_fonts(
+            h, FORM_FONTS,
+        )))
     }
 }
 
@@ -526,7 +541,7 @@ pub fn layout(top: &Window, w: &Window, expanded: bool) {
         GetWindowRect(top.h, &mut r);
         let height = (1022 + d).min(area.bottom - area.top);
         let width = (820
-            + if height < 1022 {
+            + if height < 1022 + d {
                 GetSystemMetrics(SM_CXVSCROLL)
             } else {
                 0
@@ -704,9 +719,9 @@ impl Window {
                 scroll_range(h, width, height);
             }
             let w = if main || profile || title == BATCH_TITLE {
-                Self::with_fonts(h, FORM_FONTS)
+                Window(video_common::window::Window::with_fonts(h, FORM_FONTS))
             } else {
-                Self::from_handle(h, SANS)
+                Window(video_common::window::Window::from_handle(h, SANS))
             };
             if profile {
                 w.child(
@@ -888,7 +903,9 @@ impl Window {
                 if msg.hwnd == self.h && msg.message == CLOSED {
                     break;
                 }
-                if msg.hwnd == self.h && msg.message == ACTION {
+                if msg.hwnd == self.h && msg.message == WM_TIMER {
+                    let _ = handle(0);
+                } else if msg.hwnd == self.h && msg.message == ACTION {
                     if msg.wParam == IDCANCEL as usize {
                         break;
                     }

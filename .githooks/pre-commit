@@ -8,7 +8,6 @@
 set -eu
 
 repo_root=$(git rev-parse --show-toplevel)
-fail=0
 # One task-owned directory per hook invocation; never fall back to shared names.
 mkdir -p "$repo_root/.tmp"
 if ! hook_tmp=$(mktemp -d "$repo_root/.tmp/pre-commit.XXXXXXXX"); then
@@ -45,115 +44,72 @@ if command -v cygpath >/dev/null 2>&1; then
   fi
 fi
 
-# 1) Block sensitive filenames being newly introduced (allow *.example* templates).
-#    --diff-filter=ACR (not just A): a plain rename of an already-tracked file into a
-#    sensitive name has status R (and a copy — C); with only A both slipped past the
-#    filename guard, and a pure rename has no '+' lines so the content scan below can't
-#    see it either. -M enables rename detection. --name-only prints the destination path.
-#    Env regex \.env(\.[^/]*)?$ matches any .env / .env.* basename (e.g. composite
-#    .env.production.local), not just a single alnum suffix — *.example still exempted.
-added=$(git diff --cached --name-only --diff-filter=ACR -M || true)
-if [ -n "$added" ]; then
-  bad=$(printf '%s\n' "$added" \
-    | grep -iE '(^|/)(\.env(\.[^/]*)?$|.*\.pem$|.*\.key$|.*\.p12$|.*\.pfx$|id_rsa|id_ed25519|id_dsa|vault\.env|\.sanitize-patterns$)' \
-    | grep -ivE '\.example(\.|$)' || true)
-  if [ -n "$bad" ]; then
-    echo "BLOCKED: refusing to commit sensitive file(s):"
-    printf '%s\n' "$bad" | sed 's/^/  /'
-    fail=1
-  fi
-fi
+# Read raw paths (including whitespace and non-ASCII names). A rename is
+# scanned as an addition. Failed git commands must abort the commit.
+git diff --cached --numstat -z --no-renames --diff-filter=AM > "$hook_tmp/paths"
+git diff --cached --no-ext-diff --no-textconv --unified=0 -- . ':(exclude).githooks/pre-commit' > "$hook_tmp/diff"
 
-# Collect staged diff once (exclude the hook itself to avoid self-matching).
-# ONLY ADDED lines: the scanner used to see the whole diff, so a remediation commit
-# that DELETES a leaked token contained "-ghp_..." and got blocked — exactly when it
-# must pass. That pushed people toward --no-verify, disabling every other check too.
-# --unified=0 → no context lines; '^+' keeps additions, '^+++' drops the file header.
-diff_content=$(
-  { git diff --cached --unified=0 -- . ':(exclude).githooks/pre-commit' 2>/dev/null \
-    || git diff --cached --unified=0 -- . ':(exclude).githooks/pre-commit'; } \
-  | grep '^+' | grep -vE '^\+\+\+ (b/|/dev/null)' || true
-)
-
-# 2) High-confidence secret/token formats (generic, very low false-positive)
-generic='-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}|ccr-[A-Za-z0-9]{8,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+|[0-9]{8,10}:[A-Za-z0-9_-]{35}|[A-Za-z][A-Za-z0-9+.-]*://[^/@:[:space:]]+:[^/@[:space:]]+@'
-# Exempt the documented proxy template placeholders (user:pass@, username:password@)
-hits=$(printf '%s\n' "$diff_content" | grep -nE -e "$generic" | grep -vE '(^|[^A-Za-z0-9])(username:password|user:pass)@' || true)
-if [ -n "$hits" ]; then
-  echo "BLOCKED: possible secret/token format in staged changes:"
-  printf '%s\n' "$hits" | sed 's/^/  /'
-  fail=1
-fi
-
-# 3) Personal denylist — concrete values from untracked .sanitize-patterns
-sp="$repo_root/.sanitize-patterns"
-if [ -f "$sp" ]; then
-  pat="$hook_tmp/patterns"
-  # Отбрасываем пустые строки И комментарии (#) — формат из .sanitize-patterns.example.
-  grep -vE '^[[:space:]]*($|#)' "$sp" > "$pat" 2>/dev/null || true
-  if [ -s "$pat" ]; then
-    # grep -F (fixed-strings): литералы denylist'а не трактуются как regex —
-    # иначе метасимвол в значении (или битый ERE) ронял grep -> rc!=0 -> `|| true`
-    # глушил -> denylist молча отключался. -i НЕЛЬЗЯ: на GNU grep 3.0 (Git for
-    # Windows) комбинация -iF падает с SIGABRT (rc=134), и тот же `|| true` снова
-    # глушил бы провал. Регистронезависимость — приведением обеих сторон к нижнему
-    # регистру (tr) + grep -nFf без -i.
-    patlc="$hook_tmp/patterns-lower"
-    tr 'A-Z' 'a-z' < "$pat" > "$patlc" 2>/dev/null || true
-    hits=$(printf '%s\n' "$diff_content" | tr 'A-Z' 'a-z' | grep -nFf "$patlc" || true)
-    rm -f "$patlc"
-    if [ -n "$hits" ]; then
-      echo "BLOCKED: personal data (matched .sanitize-patterns) in staged changes:"
-      printf '%s\n' "$hits" | sed 's/^/  /'
-      fail=1
-    fi
-  fi
-  rm -f "$pat"
-fi
-
-# 4) Binary blobs (tracked EXE etc.): text diff (blocks 2-3) can't see inside them.
-#    Extract printable strings from the STAGED blob and re-run the secret-format +
-#    personal-denylist checks. Best-effort: unreadable blobs are skipped, not blocked.
-# -c core.quotePath=false: без него путь с кириллицей приходит экранированным
-# («"\320\264...bin"»), `git show ":$bf"` его не находит, и файл молча пропускается —
-# то есть блок 4 не проверял ничего. Репозиторий русскоязычный.
-bins=$(git -c core.quotePath=false diff --cached --numstat --diff-filter=AM | awk -F'\t' '$1=="-" && $2=="-" { print $3 }')
-if [ -n "$bins" ]; then
-  bin_report="$hook_tmp/binary-report"
-  : > "$bin_report"
-  printf '%s\n' "$bins" | while IFS= read -r bf; do
-    [ -n "$bf" ] || continue
-    strs=$(git show ":$bf" 2>/dev/null | grep -aoE '[[:print:]]{6,}' || true)
-    [ -n "$strs" ] || continue
-    gh=$(printf '%s\n' "$strs" | grep -nE -e "$generic" | grep -vE '(^|[^A-Za-z0-9])(username:password|user:pass)@' || true)
-    if [ -n "$gh" ]; then
-      { echo "  [$bf] secret/token format:"; printf '%s\n' "$gh" | head -5 | sed 's/^/    /'; } >> "$bin_report"
-    fi
-    if [ -f "$sp" ]; then
-      dl=$(grep -vE '^[[:space:]]*($|#)' "$sp" 2>/dev/null || true)
-      if [ -n "$dl" ]; then
-        dlf="$hook_tmp/binary-denylist"
-        printf '%s\n' "$dl" | tr 'A-Z' 'a-z' > "$dlf"
-        ph=$(printf '%s\n' "$strs" | tr 'A-Z' 'a-z' | grep -nFf "$dlf" || true)
-        rm -f "$dlf"
-        if [ -n "$ph" ]; then
-          { echo "  [$bf] personal denylist match:"; printf '%s\n' "$ph" | head -5 | sed 's/^/    /'; } >> "$bin_report"
-        fi
-      fi
-    fi
-  done
-  if [ -s "$bin_report" ]; then
-    echo "BLOCKED: sensitive strings inside staged binary artifact(s):"
-    cat "$bin_report"
-    fail=1
-  fi
-  rm -f "$bin_report"
-fi
-
-if [ "$fail" -ne 0 ]; then
-  echo ""
-  echo "Commit aborted — this is a PUBLIC repository."
-  echo "Fix the lines above, or for a confirmed false positive: git commit --no-verify"
-  exit 1
-fi
-exit 0
+# Perl with Encode ships with Git for Windows. Never echo matching secrets.
+perl - "$hook_tmp" <<'SCAN'
+use strict;
+use warnings;
+use Encode qw(decode);
+my $tmp = shift;
+my $bad = 0;
+my $generic = qr{-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}|ccr-[A-Za-z0-9]{8,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+|[0-9]{8,10}:[A-Za-z0-9_-]{35}|[A-Za-z][A-Za-z0-9+.-]*://[^/@:[:space:]]+:[^/@[:space:]]+@};
+my @private;
+if (-f ".sanitize-patterns") {
+    open my $list, "<:encoding(UTF-8)", ".sanitize-patterns" or die $!;
+    while (<$list>) {
+        s/^\x{feff}//;
+        s/[\r\n]+$//;
+        push @private, lc($_) unless /^\s*(?:#|$)/;
+    }
+}
+sub check {
+    my ($text, $location) = @_;
+    my $lower = lc($text);
+    if (grep { index($lower, $_) >= 0 } @private) {
+        print "BLOCKED: personal denylist match in $location\n";
+        $bad = 1;
+    }
+    while ($text =~ /$generic/g) {
+        my $match = $&;
+        next if $match =~ m{://(?:username:password|user:pass)@\z};
+        print "BLOCKED: possible secret in $location\n";
+        $bad = 1;
+        last;
+    }
+}
+open my $diff, "<:raw", "$tmp/diff" or die $!;
+my $hunk = 0;
+while (<$diff>) {
+    $hunk = 0 if /^diff --git /;
+    $hunk = 1 if /^@@ /;
+    check(decode("UTF-8", $_), "added line $.") if $hunk && /^\+/;
+}
+open my $paths, "<:raw", "$tmp/paths" or die $!;
+local $/ = "\0";
+while (<$paths>) {
+    chomp;
+    my ($added, $removed, $file) = split /\t/, $_, 3;
+    die "Invalid git numstat" unless defined $file;
+    if ($file =~ m{(?:^|/)(?:\.env(?:\.[^/]*)?|[^/]*\.(?:pem|key|p12|pfx)|id_(?:rsa|ed25519|dsa)|vault\.env|\.sanitize-patterns)\z}i
+        && $file !~ /\.example\z/i) {
+        print "BLOCKED: sensitive file $file\n";
+        $bad = 1;
+    }
+    next unless $added eq "-" && $removed eq "-";
+    open my $blob, "-|", "git", "show", ":$file" or die $!;
+    binmode $blob;
+    local $/;
+    my $bytes = <$blob>;
+    close $blob or die "Cannot read staged binary";
+    check(decode("UTF-8", $bytes), $file);
+    # UTF-16LE strings in PE resources may start at either byte alignment.
+    for my $offset (0, 1) {
+        check(decode("UTF-16LE", substr($bytes,$offset)), $file);
+    }
+}
+exit $bad;
+SCAN

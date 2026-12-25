@@ -1,7 +1,6 @@
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use regex_lite::Regex;
 use std::{
-    collections::HashMap,
     env, fs,
     path::{Path, PathBuf},
 };
@@ -146,58 +145,7 @@ impl Settings {
 
     pub fn parse(base: &Path, raw: &str) -> (Self, Vec<String>) {
         let mut warnings = Vec::new();
-        let mut ini = HashMap::new();
-        let mut section = String::new();
-        let var = Regex::new(r"\$\{([^}]*)\}").unwrap();
-        let name = Regex::new(r"^[A-Za-z_][A-Za-z_0-9]*$").unwrap();
-        let quoted = Regex::new(r#"^("[^"]*"|'[^']*')\s*(?:#.*)?$"#).unwrap();
-        let comment = Regex::new(r"\s+#.*$").unwrap();
-        for line in raw.trim_start_matches('\u{feff}').lines().map(str::trim) {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some(s) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-                section = s.to_lowercase();
-                continue;
-            }
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            let v = value.trim();
-            let mut value = if let Some(m) = quoted.captures(v) {
-                m[1].to_owned()
-            } else if v.starts_with(['\'', '"']) {
-                v.to_owned()
-            } else {
-                comment.replace(v, "").into_owned()
-            };
-            for _ in 0..32 {
-                let Some(m) = var.captures(&value) else { break };
-                let key = &m[1];
-                if !name.is_match(key) {
-                    warnings.push(format!(
-                        "config.ini: недопустимое имя переменной окружения «{key}»."
-                    ));
-                    break;
-                }
-                let subst = env::var(key).unwrap_or_default();
-                if subst.is_empty() {
-                    warnings.push(format!("config.ini: переменная окружения {key} не задана — подставлена пустая строка."));
-                }
-                value = value.replace(&m[0], &subst);
-            }
-            let v = value.trim();
-            let v = if v.len() >= 2
-                && (v.starts_with('"') && v.ends_with('"')
-                    || v.starts_with('\'') && v.ends_with('\''))
-            {
-                &v[1..v.len() - 1]
-            } else {
-                v
-            };
-            ini.entry(format!("{section}.{}", key.trim().to_lowercase()))
-                .or_insert_with(|| v.to_owned());
-        }
+        let ini = video_common::ini::parse(raw, &mut warnings);
         let get = |k: &str, d: &str| ini.get(k).cloned().unwrap_or_else(|| d.to_owned());
         let proxy_raw = get("proxy.url", "");
         let proxy = Proxy::parse(&proxy_raw).unwrap_or_else(|| {
@@ -232,6 +180,22 @@ impl Settings {
                     .into()
             }
         });
+        let volume = Regex::new(r"^[0-9]+(\.[0-9]+)?$").unwrap();
+        let mut level = |k: &str, default: f64| {
+            let Some(v) = ini.get(k) else { return default };
+            if volume.is_match(v)
+                && let Ok(n) = v.parse::<f64>()
+                && n.is_finite()
+            {
+                return n;
+            }
+            warnings.push(format!("{k}: неверная громкость. Использую {default}"));
+            default
+        };
+        let levels = [
+            level("translation.original_volume", 0.3),
+            level("translation.translation_volume", 1.),
+        ];
         let mut choice = |k: &str, items: &[&str], default: usize| {
             let v = get(k, items[default]);
             items
@@ -245,15 +209,6 @@ impl Settings {
                     ));
                     default
                 })
-        };
-        let level = |k: &str, default: f64| {
-            get(k, "")
-                .replace(',', ".")
-                .parse::<f64>()
-                .ok()
-                .filter(|v| v.is_finite())
-                .unwrap_or(default)
-                .max(0.)
         };
         let sub_formats = ["vtt", "srt", "ass", "best"];
         let bools = [
@@ -286,10 +241,7 @@ impl Settings {
             voice: choice("translation.voice_style", &VOICES, 0),
             keep_original: choice("translation.keep_original", &bools, 0) % 2 == 1,
             orig_lang: get("translation.original_lang", "en"),
-            levels: [
-                level("translation.original_volume", 0.3),
-                level("translation.translation_volume", 1.),
-            ],
+            levels,
             timeout,
             playlist: choice("download.playlist", &["auto", "single", "full"], 0),
             first: String::new(),
@@ -368,6 +320,7 @@ impl Item {
             .next()?;
         let platform = [
             ("youtube.com", "YouTube"),
+            ("youtube-nocookie.com", "YouTube"),
             ("youtu.be", "YouTube"),
             ("rutube.ru", "RuTube"),
             ("vk.com", "VK Video"),

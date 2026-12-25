@@ -222,4 +222,8 @@ assert_not_contains "пустой индекс → НЕ «чисто»" "privacy
 assert_not_contains "пустой индекс → exit != 0" "EXIT=0" "$OUT"
 rm -rf "$R"
 
+R=$(new_repo)
+printf 'example.com@outside.invalid\n' > "$R/-test"
+assert_contains "example в имени пользователя и путь с дефисом" "PRIVACY: e-mail" "$(run_scan "$R")"
+rm -rf "$R"
 summary

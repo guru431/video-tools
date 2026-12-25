@@ -288,6 +288,9 @@ impl Asr {
         let mut client = Client::new(w, "asr")?;
         let mut failures = vec![];
         for endpoint in endpoints {
+            if endpoint.starts_with("http://") {
+                w.log("Открытый HTTP: ключ и звук передаются без шифрования.");
+            }
             client.base = endpoint.into();
             let r = client.request(&w.stop, "/speech/limits", &[], None, 15)?;
             ensure!(

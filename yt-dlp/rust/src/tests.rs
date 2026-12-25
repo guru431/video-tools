@@ -313,6 +313,7 @@ fn real_mix_preview_and_tracks() {
         &Default::default()
     ));
     let preview = translate::Mix {
+        original: true,
         ffmpeg: tools.paths[FFMPEG].clone(),
         video: video.clone(),
         voice: voice.clone(),
@@ -372,4 +373,26 @@ fn real_mix_preview_and_tracks() {
         drop(job);
         reply.join().unwrap();
     }
+}
+
+#[test]
+fn config_parity() {
+    let ini = include_str!("../../../tests/fixtures/config_parity.ini");
+    let mut warnings = vec![];
+    let values = video_common::ini::parse(ini, &mut warnings);
+    assert_eq!(values["output.template"], "title # part");
+    assert_eq!(values["output.base_dir"], "folder\t# retained");
+    assert_eq!(values["probe.double"], "");
+    if std::env::var("VIDEO_EXPAND_LIMIT").is_ok() {
+        assert!(warnings.iter().any(|w| w.contains("32")));
+    }
+    let (settings, warnings) = crate::config::Settings::parse(std::path::Path::new("."), ini);
+    assert_eq!(settings.levels, [0.3, 1.25]);
+    assert!(warnings.iter().any(|w| w.contains("original_volume")));
+    assert_eq!(
+        crate::config::Item::parse("https://www.youtube-nocookie.com/embed/clip", 0, || false)
+            .unwrap()
+            .platform,
+        "YouTube"
+    );
 }

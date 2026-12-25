@@ -355,8 +355,21 @@ read_config() {
                     break
                 fi
                 [ -n "${!_vn:-}" ] || echo "WARN: переменная $_vn не задана" >&2
+                local marker='${'$_vn'}' replacement="${!_vn:-}" remainder
+                if [[ $replacement == *"$marker"*"$marker"* ]]; then
+                    echo 'WARN: рекурсивное удвоение переменной окружения' >&2
+                    value=""; break
+                fi
+                remainder="${value//"$marker"/}"
+                if (( ${#remainder} + (${#value}-${#remainder}) / ${#marker} * ${#replacement} > 1000000 )); then
+                    echo 'WARN: подстановка переменных превысила допустимую длину' >&2
+                    value=""; break
+                fi
                 value="${value//\$\{$_vn\}/${!_vn:-}}"
             done
+			if [ "$_sub_guard" -eq 32 ] && [[ "$value" == *'${'*'}'* ]]; then
+				echo 'WARN: превышен лимит подстановок переменных окружения (32)' >&2
+			fi
             shopt -s nocasematch
             $ncm_was_on || shopt -u nocasematch
             if $_psr_on; then shopt -s patsub_replacement; fi
@@ -1127,12 +1140,13 @@ download_url() {
             COUNT_SKIP=$((COUNT_SKIP + 1))
             return 2
         fi
-        if [ "${BYPASS_ARCHIVE:-false}" = true ]; then
-            if [ ! -s "$DL_MANIFEST" ]; then
-                log_error "Повторная загрузка не вернула файл: $url"
-                COUNT_FAIL=$((COUNT_FAIL + 1))
-                return 1
-            fi
+		if [ -n "${DL_MANIFEST:-}" ] && [ ! -s "$DL_MANIFEST" ]; then
+			if [ "${BYPASS_ARCHIVE:-false}" = true ]; then log_error "Повторная загрузка не вернула файл: $url"
+			else log_error "yt-dlp не сообщил ни одного медиафайла: $url"; fi
+			COUNT_FAIL=$((COUNT_FAIL + 1))
+			return 1
+		fi
+		if [ "${BYPASS_ARCHIVE:-false}" = true ]; then
             while IFS= read -r path; do log_ok "Файл: $path"; done < "$DL_MANIFEST"
         fi
         log_ok "Загрузка завершена: $url"
@@ -1301,7 +1315,11 @@ translate_audio() {
         while IFS= read -r audio_stream; do
             [ -n "$audio_stream" ] && orig_a_count=$((orig_a_count + 1))
         done <<< "$audio_streams"
-    fi
+elif [ "$mode" = mix ]; then
+	local info
+	info=$("$FFMPEG" -nostdin -hide_banner -i "$video_file" 2>&1) || :
+	if [[ $info == *"Stream #"* ]] && [[ $info != *": Audio: "* ]]; then orig_a_count=0; fi
+fi
 
     log_info "Мерж аудиодорожек (режим: $mode)..."
 
@@ -1341,7 +1359,7 @@ translate_audio() {
     target_lang3="$(iso639_2 "$target_lang")"
     case "$mode" in
         dual_track)
-            "$FFMPEG" -nostdin -y -i "$video_file" -i "$translation_file" \
+            "$FFMPEG" -nostdin -xerror -y -i "$video_file" -i "$translation_file" \
                 -map 0:v -map 0:a? -map 1:a -map 0:s? -map 0:t? \
                 -c:v copy -c:a copy -c:a:$orig_a_count "$a_codec" -b:a:$orig_a_count 192k -c:s copy \
                 -metadata:s:a:0 language="$orig_lang3" -metadata:s:a:0 title="Original" \
@@ -1353,7 +1371,7 @@ translate_audio() {
                 "$output_file" 2>"$merge_err"
             ;;
         replace)
-            "$FFMPEG" -nostdin -y -i "$video_file" -i "$translation_file" \
+            "$FFMPEG" -nostdin -xerror -y -i "$video_file" -i "$translation_file" \
                 -map 0:v -map 1:a -map 0:s? -map 0:t? \
                 -c:v copy -c:a "$a_codec" -b:a 192k -c:s copy \
                 -metadata:s:a:0 language="$target_lang3" -metadata:s:a:0 title="AI Translation" \
@@ -1361,8 +1379,13 @@ translate_audio() {
                 "$output_file" 2>"$merge_err"
             ;;
         mix)
-            "$FFMPEG" -nostdin -y -i "$video_file" -i "$translation_file" \
-                -filter_complex "[0:a]volume=${orig_vol}[a0];[1:a]volume=${trans_vol}[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]" \
+			local filter="[0:a]volume=${orig_vol}[a0];[1:a]volume=${trans_vol}[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]"
+			if [ "$orig_a_count" = 0 ]; then
+				log_warn "В видео нет звука. Использую только перевод."
+				filter="[1:a]volume=${trans_vol}[aout]"
+			fi
+			"$FFMPEG" -nostdin -xerror -y -i "$video_file" -i "$translation_file" \
+				-filter_complex "$filter" \
                 -map 0:v -map "[aout]" -map 0:s? -map 0:t? \
                 -c:v copy -c:a "$a_codec" -b:a 192k -c:s copy \
                 -metadata:s:a:0 language="$target_lang3" -metadata:s:a:0 title="AI Translation" \
@@ -1373,7 +1396,7 @@ translate_audio() {
     local ff_rc=$?
 
     local ret=1
-    if [ "$ff_rc" -eq 0 ] && [ -f "$output_file" ]; then
+    if [ "$ff_rc" -eq 0 ] && [ -s "$output_file" ]; then
         # F4: rename не считаем успехом вслепую — проверяем exit code mv. При отказе
         # (заблокированный файл, нет прав на каталог) оригинал остаётся нетронутым, а
         # перевод не выдаётся за успешный.
@@ -1513,7 +1536,7 @@ download_batch() {
         # не было. Перевод в batch отключён guardrail'ом, поэтому единственный
         # потребитель здесь — учёт пропусков.
         local ch_manifest=""
-        if [ "$subs_only" = true ] || [ "$USE_ARCHIVE" = true ]; then
+if [ "$DRY_RUN" != true ]; then
             if ! ch_manifest=$(mktemp "${TMPDIR:-/tmp}/ytdlp_batch_manifest_XXXXXX"); then
                 log_error "Не удалось создать временный манифест канала $handle."
                 [ -z "$audio_report" ] || rm -f -- "$audio_report" "$audio_stage"
@@ -2215,7 +2238,7 @@ main() {
         # manifest при включённом архиве = видео уже скачано). Per-process файл, поэтому
         # параллельный запуск не может подсунуть сюда свой результат.
         local dl_manifest=""
-        if [ "$SUBS_ONLY" = true ] || [ "$TRANSLATE_ENABLED" = true ] || [ "$USE_ARCHIVE" = true ] || [ "${BYPASS_ARCHIVE:-false}" = true ]; then
+if [ "$DRY_RUN" != true ] || [ "$SUBS_ONLY" = true ]; then
             if ! dl_manifest=$(mktemp "${TMPDIR:-/tmp}/ytdlp_manifest_XXXXXX"); then
                 log_error "Не удалось создать временный манифест загрузки."
                 return 1

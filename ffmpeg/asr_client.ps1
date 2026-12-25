@@ -106,9 +106,9 @@ function Get-AsrCurlArgs {
 	$upload = [int64][math]::Floor(($Bytes + 124999) / 125000)
 	$a = @('-sS', '--connect-timeout', '10', '--max-time', [string]($script:AsrLimits.JobTimeout + 300 + $upload))
 	$a += @(Get-AsrTlsArgs $Base)
-	$a += @('-F', "file=@$Part;type=audio/flac", '-F', 'model=whisperx', '-F', "language=$asr_language", '-F', "diarize=$diar")
-	if ($asr_num_speakers) { $a += @('-F', "num_speakers=$asr_num_speakers") }
-	$a += @('-o', $Out, '-w', '%{http_code}', "$Base/speech/transcriptions")
+	$a += @('-F', "file=@$Part;type=audio/flac", '--form-string', 'model=whisperx', '--form-string', "language=$asr_language", '--form-string', "diarize=$diar")
+	if ($asr_num_speakers) { $a += @('--form-string', "num_speakers=$asr_num_speakers") }
+	$a += @('-o', $Out, '-w', '%{http_code}', '--url', "$Base/speech/transcriptions")
 	return $a
 }
 
@@ -231,7 +231,7 @@ function Invoke-AsrCurl {
 	param([string]$Dir, [string[]]$CurlArgs)
 	$psi = New-Object System.Diagnostics.ProcessStartInfo
 	$psi.FileName = Get-AsrCurlExe
-	$psi.Arguments = ConvertTo-AsrArgLine (@('--config', '-') + $CurlArgs)
+	$psi.Arguments = ConvertTo-AsrArgLine (@('-q','--globoff','--proto','=http,https','--config', '-') + $CurlArgs)
 	$psi.WorkingDirectory = $Dir
 	$psi.UseShellExecute = $false
 	$psi.RedirectStandardInput = $true
@@ -325,7 +325,8 @@ function Select-AsrEndpoint {
 	foreach ($u in @(Format-AsrEndpoints $asr_endpoint)) {
 		$lim = Join-Path $script:AsrRunDir 'limits.json'
 		Remove-Item -LiteralPath $lim -Force -ErrorAction SilentlyContinue
-		$r = Invoke-AsrCurl $script:AsrRunDir (@('-sS', '--connect-timeout', '5', '--max-time', '15') + @(Get-AsrTlsArgs $u) + @('-o', 'limits.json', '-w', '%{http_code}', "$u/speech/limits"))
+		if ($u -clike 'http://*') { Write-Host "[ПРЕДУПРЕЖДЕНИЕ] $u — открытый http: ключ и звук идут по сети незашифрованными." }
+		$r = Invoke-AsrCurl $script:AsrRunDir (@('-sS', '--connect-timeout', '5', '--max-time', '15') + @(Get-AsrTlsArgs $u) + @('-o', 'limits.json', '-w', '%{http_code}', '--url', "$u/speech/limits"))
 		# «Остановить» GUI — конец выбора, а не «адрес не ответил, пробуем следующий».
 		if ($r.Cancelled) {
 			$script:AsrStopReason = 'отменено пользователем'
@@ -589,7 +590,6 @@ function Invoke-AsrPreflight {
 		Remove-AsrRunDir
 		return (Set-AsrPreflightError "[asr] language = '$asr_language': сервер его не принимает (доступны: $langs).")
 	}
-	if ($script:AsrBase -clike 'http://*') { Write-Host "[ПРЕДУПРЕЖДЕНИЕ] $($script:AsrBase) — открытый http: ключ и звук идут по сети незашифрованными." }
 	if ($asr_diarize -ne 'no' -and $script:AsrLimits.Diarization -eq 'false') { Write-Host '[ПРЕДУПРЕЖДЕНИЕ] Сервер сообщает diarization = false: говорящих в расшифровке может не быть.' }
 	$script:AsrStopReason = ''
 	$l = $script:AsrLimits
@@ -604,7 +604,7 @@ function Clear-AsrFileTemp {
 	if (-not $script:AsrRunDir) { return }
 	Get-ChildItem -LiteralPath $script:AsrRunDir -File -ErrorAction SilentlyContinue |
 		Where-Object { $_.Name -like 'part_*.flac' -or $_.Name -like 'resp_*.json' } |
-		Remove-Item -Force -ErrorAction SilentlyContinue
+		ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 }
 
 function Write-AsrFileFail {
@@ -646,13 +646,13 @@ function Invoke-AsrFile {
 		Write-AsrFileFail $name "Неполная пара ASR. Существующий файл сохранён. Для восстановления TXT из JSON используйте --asr-restore."
 		return
 	}
-	$info = ((& $ffmpeg -nostdin -i $File.FullName 2>&1 | ForEach-Object { "$_" }) -join "`n")
+	$info = ((Invoke-FFmpegProcess @('-nostdin','-i',$File.FullName) | ForEach-Object { "$_" }) -join "`n")
 	$track = if ($asr_audio_track) { [int]$asr_audio_track } else { 1 }
-	if ([regex]::Matches($info, '(?m)^\s*Stream #[^\r\n]*?Audio:').Count -lt $track) {
+	if ([regex]::Matches($info, '(?m)^ {0,4}Stream #\d+:\d+\S*: Audio:').Count -lt $track) {
 		Write-AsrFileFail $name "нет звуковой дорожки №$track"
 		return
 	}
-	$m = [regex]::Match($info, 'Duration:\s+(\d+):(\d+):(\d+)')
+	$m = [regex]::Match($info, '(?m)^ {0,2}Duration:\s+(\d+):(\d+):(\d+)')
 	if (-not $m.Success) { Write-AsrFileFail $name 'длительность не читается'; return }
 	$dur = [int64]$m.Groups[1].Value * 3600 + [int64]$m.Groups[2].Value * 60 + [int64]$m.Groups[3].Value + 1
 	$lim = $script:AsrLimits

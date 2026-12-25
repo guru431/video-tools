@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+video-common = { path = "../../tools/rust" }
 anyhow = "1"
 percent-encoding = "2"
 regex-lite = "0.1"

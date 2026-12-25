@@ -41,7 +41,7 @@ call :norm_folder folder_destination
 rem --- E1. Проверка окружения ---
 if not exist "%folder_sources%\" (
 	echo.
-	echo [ОШИБКА] Папка источника не найдена: %folder_sources%
+	echo [ОШИБКА] Папка источника не найдена: !folder_sources!
 	echo.
 	pause
 	exit /b 1
@@ -53,7 +53,7 @@ if not "%dry_run%"=="yes" if not exist "%folder_destination%\" (
 	mkdir "%folder_destination%"
 	if errorlevel 1 (
 		echo.
-		echo [ОШИБКА] Не удалось создать папку назначения: %folder_destination%
+		echo [ОШИБКА] Не удалось создать папку назначения: !folder_destination!
 		echo.
 		pause
 		exit /b 1
@@ -91,29 +91,29 @@ if errorlevel 1 (
 )
 
 rem --- Парсинг настроек ---
-for /f "tokens=1,2 delims=:" %%a in ("%video_codec%") do (set "video_codec_status=%%a" & set "video_codec_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%video_number_frames%") do (set "video_number_frames_status=%%a" & set "video_number_frames_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%video_bitrate%") do (set "video_bitrate_status=%%a" & set "video_bitrate_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%video_resolution%") do (set "video_resolution_status=%%a" & set "video_resolution_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%video_rotation%") do (set "video_rotation_status=%%a" & set "video_rotation_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%video_quality%") do (set "video_quality_status=%%a" & set "video_quality_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%video_subtitles%") do (set "video_subtitles_status=%%a" & set "video_subtitles_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%keep_aspect_ratio%") do (set "keep_aspect_ratio_status=%%a" & set "keep_aspect_ratio_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%output_container%") do (set "output_container_status=%%a" & set "output_container_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!video_codec!") do (set "video_codec_status=%%a" & set "video_codec_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!video_number_frames!") do (set "video_number_frames_status=%%a" & set "video_number_frames_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!video_bitrate!") do (set "video_bitrate_status=%%a" & set "video_bitrate_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!video_resolution!") do (set "video_resolution_status=%%a" & set "video_resolution_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!video_rotation!") do (set "video_rotation_status=%%a" & set "video_rotation_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!video_quality!") do (set "video_quality_status=%%a" & set "video_quality_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!video_subtitles!") do (set "video_subtitles_status=%%a" & set "video_subtitles_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!keep_aspect_ratio!") do (set "keep_aspect_ratio_status=%%a" & set "keep_aspect_ratio_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!output_container!") do (set "output_container_status=%%a" & set "output_container_value=%%b")
 
-for /f "tokens=1,2 delims=:" %%a in ("%audio_codec%") do (set "audio_codec_status=%%a" & set "audio_codec_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%audio_number_channels%") do (set "audio_number_channels_status=%%a" & set "audio_number_channels_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%audio_bitrate%") do (set "audio_bitrate_status=%%a" & set "audio_bitrate_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%audio_sampling_rate%") do (set "audio_sampling_rate_status=%%a" & set "audio_sampling_rate_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%audio_normalize%") do (set "audio_normalize_status=%%a" & set "audio_normalize_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!audio_codec!") do (set "audio_codec_status=%%a" & set "audio_codec_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!audio_number_channels!") do (set "audio_number_channels_status=%%a" & set "audio_number_channels_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!audio_bitrate!") do (set "audio_bitrate_status=%%a" & set "audio_bitrate_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!audio_sampling_rate!") do (set "audio_sampling_rate_status=%%a" & set "audio_sampling_rate_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!audio_normalize!") do (set "audio_normalize_status=%%a" & set "audio_normalize_value=%%b")
 
-for /f "tokens=1,2 delims=:" %%a in ("%multithreads%") do (set "multithreads_status=%%a" & set "multithreads_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%parallel_files%") do (set "parallel_files_status=%%a" & set "parallel_files_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%hw_accel%") do (set "hw_accel_status=%%a" & set "hw_accel_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%gpu_preset%") do (set "gpu_preset_status=%%a" & set "gpu_preset_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%gpu_tune%") do (set "gpu_tune_status=%%a" & set "gpu_tune_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%gpu_rc%") do (set "gpu_rc_status=%%a" & set "gpu_rc_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%playback_speed%") do (set "playback_speed_status=%%a" & set "playback_speed_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!multithreads!") do (set "multithreads_status=%%a" & set "multithreads_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!parallel_files!") do (set "parallel_files_status=%%a" & set "parallel_files_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!hw_accel!") do (set "hw_accel_status=%%a" & set "hw_accel_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!gpu_preset!") do (set "gpu_preset_status=%%a" & set "gpu_preset_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!gpu_tune!") do (set "gpu_tune_status=%%a" & set "gpu_tune_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!gpu_rc!") do (set "gpu_rc_status=%%a" & set "gpu_rc_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!playback_speed!") do (set "playback_speed_status=%%a" & set "playback_speed_value=%%b")
 
 rem parallel_files реализован ТОЛЬКО в .sh (там пул фоновых подоболочек); в CMD и PS1 параллельной
 rem ветки нет. Раньше ключ молча игнорировался: один config.ini на Linux давал
@@ -146,7 +146,7 @@ set "hw_decode_args="
 if "!hw_accel_status!"=="+" call :resolve_hw
 
 rem --- Время начала и длительности ---
-for /f "tokens=1,2 delims=:" %%a in ("%start_coding%") do (set "start_coding_status=%%a" & set "start_coding_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!start_coding!") do (set "start_coding_status=%%a" & set "start_coding_value=%%b")
 if "!start_coding_status!"=="+" (
 	call :check_hms "[split] start" "!start_coding_value!"
 	if errorlevel 1 (
@@ -173,7 +173,7 @@ rem длительность), там проверка остаётся конс
 set "part_suffix_known="
 if "!start_coding_status!"=="+" if not "!start_coding_value!"=="0" set "part_suffix_known= (part.1)"
 
-for /f "tokens=1,2 delims=:" %%a in ("%length_coding%") do (set "length_coding_status=%%a" & set "length_coding_value=%%b")
+for /f "tokens=1,2 delims=:" %%a in ("!length_coding!") do (set "length_coding_status=%%a" & set "length_coding_value=%%b")
 set "length_coding_value_raw=!length_coding_value!"
 if "!length_coding_status!"=="+" (
 	call :check_hms "[split] length" "!length_coding_value!"
@@ -386,7 +386,14 @@ rem [video] bitrate входит в подпись ОТДЕЛЬНО: он соб
 rem исходному битрейту), поэтому в video_settings его нет. Без него смена
 rem bitrate = +3000 на +1500 не устаревала manifest, и весь пакет отвечал
 rem "Обработано: 0, Пропущено: N" без единого вызова ffmpeg.
-set "settings_sig=!video_settings!|!audio_settings!|!vf_chain!|!af_chain!|!format_files_out!|!sub_meta_codec!|!video_subtitles!|!subtitles_style!|!start_coding!|!length_coding!|!split_by_silence!|!video_bitrate!"
+for %%V in (video_settings audio_settings) do (
+	set "_args=!%%V!"
+	for /l %%N in (1,1,6) do if defined _args set "_args=!_args:  = !"
+	if "!_args:~0,1!"==" " set "_args=!_args:~1!"
+	if "!_args:~-1!"==" " set "_args=!_args:~0,-1!"
+	set "_sig_%%V=!_args!"
+)
+set "settings_sig=!_sig_video_settings!|!_sig_audio_settings!|!vf_chain!|!af_chain!|!format_files_out!|!sub_meta_codec!|!video_subtitles!|!subtitles_style!|!start_coding!|!length_coding!|!split_by_silence!|!video_bitrate!"
 
 rem --- F8. Предпусковая проверка совместимости контейнера и кодеков ---
 rem Несовместимую пару (webm + libx264/aac) отклоняем ДО пакета с понятной причиной.
@@ -506,7 +513,7 @@ if not "%merge_files%"=="yes" if not "%extract_audio_copy%"=="yes" (
 	rem Источник — корень диска (D:\): ведущий '\' подпапки возвращается, как в :process_file.
 	rem При length длинный movie и короткий movie (part.N) могут делить выход.
 	rem Проверяем непосредственного родителя; соседние part.N без movie безопасны.
-	powershell -NoProfile -Command "$e=$env:FFCONV_EXTS.Split(','); $src=(Get-Item -LiteralPath $env:FFCONV_SRC).FullName; $dst=$env:FFCONV_DST.TrimEnd('\'); $sfx=$env:FFCONV_PART_SUFFIX; $keys=@(Get-ChildItem -LiteralPath $src -Recurse -File | Where-Object { $e -contains $_.Extension.TrimStart('.') -and -not $_.Name.StartsWith('.ffconv-partial-') } | ForEach-Object { $dir = ($_.DirectoryName + '\') -replace [regex]::Escape($src), ''; if ($src.EndsWith('\') -and -not $dir.StartsWith('\')) { $dir = '\' + $dir }; $n = if ($env:FFCONV_SAVE_OLD -eq 'yes') { $_.Name } else { $_.BaseName }; $f = if ($env:FFCONV_COPY_CODECS -eq 'yes') { $_.Extension.TrimStart('.') } else { $env:FFCONV_FMT_OUT }; if ($env:create_frame -eq 'yes') { ($dst+$dir+$n).ToLowerInvariant() } else { (\"$dst$dir$n$sfx.$f\").ToLowerInvariant() } }); $map=@{}; $bad=@{}; foreach($k in $keys) { if($map.ContainsKey($k)) { $bad[$k]=1 }; $map[$k]=1 }; if($env:FFCONV_LENGTH_PARTS -eq 'yes') { foreach($k in $keys) { $ext=[IO.Path]::GetExtension($k); $stem=$k.Substring(0,$k.Length-$ext.Length); $parent=[regex]::Replace($stem,' \(part\.(?:[1-9][0-9]{0,2}|1000)\)$','')+$ext; if($parent -cne $k -and $map.ContainsKey($parent)) { $bad[$k]=1; $bad[$parent]=1 } } }; $bad.Keys" > "!_col_file!" 2>nul
+	powershell -NoProfile -Command "$e=$env:FFCONV_EXTS.Split(','); $src=(Get-Item -LiteralPath $env:FFCONV_SRC).FullName; $dst=$env:FFCONV_DST.TrimEnd('\'); $sfx=$env:FFCONV_PART_SUFFIX; $keys=@(Get-ChildItem -LiteralPath $src -Recurse -File | Where-Object { (-not $env:dest_inside_source -or -not (Test-Path -LiteralPath $env:FFCONV_DST) -or -not $_.FullName.StartsWith((Get-Item -LiteralPath $env:FFCONV_DST).FullName.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) -and $e -contains $_.Extension.TrimStart('.') -and -not $_.Name.StartsWith('.ffconv-partial-') } | ForEach-Object { $dir = ($_.DirectoryName + '\') -replace [regex]::Escape($src), ''; if ($src.EndsWith('\') -and -not $dir.StartsWith('\')) { $dir = '\' + $dir }; $n = if ($env:FFCONV_SAVE_OLD -eq 'yes') { $_.Name } else { $_.BaseName }; $f = if ($env:FFCONV_COPY_CODECS -eq 'yes') { $_.Extension.TrimStart('.') } else { $env:FFCONV_FMT_OUT }; if ($env:create_frame -eq 'yes') { ($dst+$dir+$n).ToLowerInvariant() } else { (\"$dst$dir$n$sfx.$f\").ToLowerInvariant() } }); $map=@{}; $bad=@{}; foreach($k in $keys) { if($map.ContainsKey($k)) { $bad[$k]=1 }; $map[$k]=1 }; if($env:FFCONV_LENGTH_PARTS -eq 'yes') { foreach($k in $keys) { $ext=[IO.Path]::GetExtension($k); $stem=$k.Substring(0,$k.Length-$ext.Length); $parent=[regex]::Replace($stem,' \(part\.(?:[1-9][0-9]{0,2}|1000)\)$','')+$ext; if($parent -cne $k -and $map.ContainsKey($parent)) { $bad[$k]=1; $bad[$parent]=1 } } }; $bad.Keys" > "!_col_file!" 2>nul
 	if not exist "!_col_file!" (
 		rem PowerShell недоступен — карту построить нечем. Явно говорим об этом, а не
 		rem делаем вид, что конфликтов нет.
@@ -514,10 +521,10 @@ if not "%merge_files%"=="yes" if not "%extract_audio_copy%"=="yes" (
 		set "_col_file="
 	) else (
 		for %%Z in ("!_col_file!") do if %%~zZ GTR 0 (
-			echo [FAIL] Конфликт выходов: разные входы претендуют на один файл — они будут пропущены.
+			echo [WARN] Конфликт выходов: проверяю готовность файлов по манифестам.
 			echo        Включите save_old_extension=yes либо разнесите файлы по папкам. Спорные выходы:
 			type "!_col_file!"
-			call :log_msg "FAIL" "Обнаружены конфликты выходов - конфликтующие входы пропускаются"
+			call :log_msg "WARN" "Обнаружены конфликты выходов, проверяю готовность"
 		)
 	)
 )
@@ -528,7 +535,7 @@ if "%merge_files%"=="yes" (
 	rem "/" вместо "\" (байты UTF-8, как LC_ALL=C sort -z в .sh и Get-InputPathOrder в .ps1).
 	rem Конвейер PowerShell стоит ВНУТРИ двойных кавычек, и каретка перед "|" там —
 	rem литерал: PowerShell получал "^|", падал, и merge всегда отвечал «Нет файлов».
-	for /f "delims=" %%f in ('powershell -NoProfile -Command "$e=$env:FFCONV_EXTS.Split(','); $f=@(Get-ChildItem -LiteralPath $env:FFCONV_SRC -Recurse -File | Where-Object { $e -contains $_.Extension.TrimStart('.') -and -not $_.Name.StartsWith('.ffconv-partial-') }); if ($f.Count) { $k=[string[]]@($f | ForEach-Object { [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($_.FullName.Replace('\','/'))) }); [Array]::Sort([Array]$k, [Array]$f, [System.Collections.IComparer][StringComparer]::Ordinal); $f[0].Name }" 2^>nul') do set "fname=%%f"
+	for /f "delims=" %%f in ('powershell -NoProfile -Command "$e=$env:FFCONV_EXTS.Split(','); $f=@(Get-ChildItem -LiteralPath $env:FFCONV_SRC -Recurse -File | Where-Object { (-not $env:dest_inside_source -or -not (Test-Path -LiteralPath $env:FFCONV_DST) -or -not $_.FullName.StartsWith((Get-Item -LiteralPath $env:FFCONV_DST).FullName.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) -and $e -contains $_.Extension.TrimStart('.') -and -not $_.Name.StartsWith('.ffconv-partial-') }); if ($f.Count) { $k=[string[]]@($f | ForEach-Object { [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($_.FullName.Replace('\','/'))) }); [Array]::Sort([Array]$k, [Array]$f, [System.Collections.IComparer][StringComparer]::Ordinal); $f[0].Name }" 2^>nul') do set "fname=%%f"
 	if not defined fname (
 		rem Два разных случая, и раньше они путались: без PowerShell имя цели вычислить
 		rem нечем, а печаталось «Нет файлов для объединения» — прямая ложь о состоянии FS.
@@ -561,7 +568,7 @@ if "%merge_files%"=="yes" (
 			rem паритет с -type f в SH) и недобитые .ffconv-partial-* прошлого прогона.
 			set "FFCONV_CONCAT=!full_path!"
 			set "FFCONV_CONCAT_U16=!full_path!.u16"
-			powershell -NoProfile "$l=@((Get-Content -Encoding unicode -LiteralPath $env:FFCONV_CONCAT_U16) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) -and -not ([System.IO.Path]::GetFileName($_)).StartsWith('.ffconv-partial-') }); $k=[string[]]@($l | ForEach-Object { [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($_.Replace('\','/'))) }); [Array]::Sort([Array]$k, [Array]$l, [System.Collections.IComparer][StringComparer]::Ordinal); [System.IO.File]::WriteAllLines($env:FFCONV_CONCAT, @($l | ForEach-Object { 'file ''' + ($_ -replace '''','''\''''') + '''' }))"
+			powershell -NoProfile "$l=@((Get-Content -Encoding unicode -LiteralPath $env:FFCONV_CONCAT_U16) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) -and (-not $env:dest_inside_source -or -not (Test-Path -LiteralPath $env:FFCONV_DST) -or -not (Get-Item -LiteralPath $_).FullName.StartsWith((Get-Item -LiteralPath $env:FFCONV_DST).FullName.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) -and -not ([System.IO.Path]::GetFileName($_)).StartsWith('.ffconv-partial-') }); $k=[string[]]@($l | ForEach-Object { [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($_.Replace('\','/'))) }); [Array]::Sort([Array]$k, [Array]$l, [System.Collections.IComparer][StringComparer]::Ordinal); [System.IO.File]::WriteAllLines($env:FFCONV_CONCAT, @($l | ForEach-Object { 'file ''' + ($_ -replace '''','''\''''') + '''' }))"
 			rem Мержим в соседний temp, а не сразу поверх цели. Прежний вызов шёл без -y на
 			rem существующий файл: ffmpeg спрашивал «File exists. Overwrite? [y/N]» и висел,
 			rem ожидая stdin, которого в batch/GUI нет. А упавший мерж оставлял partial под
@@ -577,7 +584,7 @@ if "%merge_files%"=="yes" (
 			for %%I in ("!_merge_target!") do set "_ct=%%~fI"
 			set "_merge_collision="
 			for /r "%folder_sources%" %%a in (%format_files_in_pattern%) do (
-				if /i "%%~fa"=="!_ct!" set "_merge_collision=1"
+				if not defined dest_inside_source if /i "%%~fa"=="!_ct!" set "_merge_collision=1"
 			)
 			if defined _merge_collision (
 				echo [FAIL] Объединение отклонено: результат "!_merge_target!" совпадает с одним из входов - задайте другой destination& call :log_msg "FAIL" "Объединение отклонено: результат совпадает с одним из входов"
@@ -731,6 +738,7 @@ rem а goto из тела for обрывал бы перечисление фа�
 			findstr /i /l /c:"partial file" /c:"Impossible to open" /c:"Error during demuxing" /c:"Packet corrupt" /c:"Error demuxing" "!_ea_tmp!.errors" >nul && set "_ea_rc=1"
 			del "!_ea_tmp!.errors" 2>nul
 			if not exist "!_ea_tmp!" set "_ea_rc=1"
+			for %%Z in ("!_ea_tmp!") do if "%%~zZ"=="0" set "_ea_rc=1"
 			if "!_ea_rc!"=="0" (
 				move /y "!_ea_tmp!" "!out_audio!" >nul 2>&1
 				set "_ea_rc=!errorlevel!"
@@ -816,7 +824,7 @@ rem а goto из тела for обрывал бы перечисление фа�
 							echo [FAIL] !full_path!& call :log_msg "FAIL" "!full_path!"
 							set /a "total_fail+=1"
 						)
-						rd /s /q "!_frame_work!"
+						if not exist "!_frame_work!\*.bak" rd /s /q "!_frame_work!"
 					)
 				)
 			)
@@ -850,19 +858,6 @@ rem а goto из тела for обрывал бы перечисление фа�
 			echo [FAIL] !file_name!.!current_format_out!: выход совпадает с входом — файл пропущен& call :log_msg "FAIL" "!full_path!: выход совпадает с входом - файл пропущен (задайте другой destination, префикс или формат; при [split] length имя частей заранее неизвестно, поэтому in-place отклоняется)"
 			set /a "total_fail+=1"
 			goto :eof
-		)
-
-		rem F-collision-map. Выход этого файла оспаривается другим входом (карта построена
-		rem до кодирования). Обрабатывать нельзя: кто-то из группы затрёт чужой результат.
-		rem Ключи в карте — в нижнем регистре, findstr /i снимает разницу регистра.
-		if defined _col_file (
-			rem FINDSTR разбирает обратные слеши даже с /l — шаблон требует удвоения.
-			set "_canon_find=!_canon_out:\=\\!"
-			findstr /l /i /x /c:"!_canon_find!" "!_col_file!" >nul 2>&1 && (
-				echo [FAIL] !pf_nx!: конфликт выходов — файл пропущен& call :log_msg "FAIL" "!full_path!: конфликт выходов - файл пропущен"
-				set /a "total_fail+=1"
-				goto :eof
-			)
 		)
 
 		rem D2. Выходы прошлого прогона по manifest этого входа удаляются ПОСЛЕ успеха всех
@@ -914,13 +909,25 @@ rem а goto из тела for обрывал бы перечисление фа�
 		if "!video_subtitles_status!"=="+" if not "%copy_codecs%"=="yes" if not "%audio_only%"=="yes" call :resolve_sidecar
 		set "_mf_complete="
 		set "_mf_stale="
-		if not "%overwrite_existing%"=="yes" call :manifest_is_complete "!_mf_read!" "!full_path!" "!_file_sig!"
+		if not "!overwrite_existing!"=="yes" call :manifest_is_complete
 		if defined _mf_complete (
 			if not "%dry_run%"=="yes" if not "!_mf_read!"=="!_mf!" call :migrate_legacy_manifest
 			set /a "total_skip+=1"
 			goto :eof
 		)
 
+		rem F-collision-map. Выход этого файла оспаривается другим входом (карта построена
+		rem до кодирования). Обрабатывать нельзя: кто-то из группы затрёт чужой результат.
+		rem Ключи в карте — в нижнем регистре, findstr /i снимает разницу регистра.
+		if defined _col_file (
+			rem FINDSTR разбирает обратные слеши даже с /l — шаблон требует удвоения.
+			set "_canon_find=!_canon_out:\=\\!"
+			findstr /l /i /x /c:"!_canon_find!" "!_col_file!" >nul 2>&1 && (
+				echo [FAIL] !pf_nx!: конфликт выходов — файл пропущен& call :log_msg "FAIL" "!full_path!: конфликт выходов - файл пропущен"
+				set /a "total_fail+=1"
+				goto :eof
+			)
+		)
 		if not exist "%folder_destination%!file_path!!file_name!!part_suffix_known!.!current_format_out!" set "_do_encode=1"
 		if defined _do_encode (
 				if not "%dry_run%"=="yes" (
@@ -945,7 +952,7 @@ rem а goto из тела for обрывал бы перечисление фа�
 				rem Дорожки субтитров источника: при meta sidecar идёт за ними (-map 0 -map 1),
 				rem и метка языка ставится на его номер, а не на первую встроенную дорожку.
 				set "_src_subs=0"
-				if "!video_subtitles_value!"=="meta" for /f %%s in ('findstr /i /r /c:"Stream #.*Subtitle:" "!_ff_info_tmp!" ^<nul') do set /a "_src_subs+=1"
+				if "!video_subtitles_value!"=="meta" for /f "tokens=3" %%s in ('findstr /b /l /c:"    Stream #" /c:"  Stream #" /c:"Stream #" "!_ff_info_tmp!" ^<nul') do if "%%s"=="Subtitle:" set /a "_src_subs+=1"
 				rem E4. Получение битрейта.
 				rem Берём подстроку после "bitrate: " и первый токен — число кб/с; надёжнее
 				rem позиционного tokens=6, который ломался при смене формата строки. Если ffmpeg
@@ -958,11 +965,12 @@ rem а goto из тела for обрывал бы перечисление фа�
 				set "set_video_bitrate_final="
 				if not "%audio_only%"=="yes" if "!video_bitrate_status!"=="+" if not "!video_quality_status!"=="+" (
 					set "_src_cap="
-					for /f "delims=" %%i in ('findstr /i /c:"Video:" "!_ff_info_tmp!"') do (
-						if not defined _src_cap call :kbps_from_line "%%i" _src_cap
+					for /f "tokens=3,*" %%i in ('findstr /b /l /c:"    Stream #" /c:"  Stream #" /c:"Stream #" "!_ff_info_tmp!" ^<nul') do if "%%i"=="Video:" (
+						set "_kbps_in=%%j"
+						if not defined _src_cap call :kbps_from_line
 					)
 					if not defined _src_cap (
-						for /f "delims=" %%i in ('findstr /i "bitrate:" "!_ff_info_tmp!"') do (
+						for /f "delims=" %%i in ('findstr /b /l /c:"  Duration:" /c:"Duration:" "!_ff_info_tmp!" ^<nul') do (
 							set "_br_line=%%i"
 							set "_br_line=!_br_line:*bitrate: =!"
 							for /f "tokens=1" %%j in ("!_br_line!") do set "_br_raw=%%j"
@@ -1007,7 +1015,7 @@ rem а goto из тела for обрывал бы перечисление фа�
 					rem или ошибку. Проверяем что результат цифровой; иначе duration=0, и split
 					rem пропускается, файл обрабатывается целиком.
 					set "x=" & set "y=" & set "z=" & set "frac="
-					for /f "tokens=2,3,4,5 delims=:., " %%i in ('findstr /i "Duration:" "!_ff_info_tmp!" ^<nul') do (
+					for /f "tokens=2,3,4,5 delims=:., " %%i in ('findstr /b /l /c:"  Duration:" /c:"Duration:" "!_ff_info_tmp!" ^<nul') do (
 						set "x=1%%i" & set "y=1%%j" & set "z=1%%k" & set "frac=%%l"
 					)
 					set "duration=0"
@@ -1162,7 +1170,10 @@ rem а goto из тела for обрывал бы перечисление фа�
 											if defined current_vf (set "current_vf=!current_vf!,hwdownload,format=nv12") else (set "current_vf=hwdownload,format=nv12")
 										)
 										if defined subtitles_style (
-											if defined current_vf (set "current_vf=!current_vf!,subtitles='!sub_escaped!':force_style='!subtitles_style!'") else (set "current_vf=subtitles='!sub_escaped!':force_style='!subtitles_style!'")
+											set "_style=!subtitles_style:\=\\!"
+											set "_style=!_style:'=\'\''!"
+											set "_style=!_style::=\:!"
+											if defined current_vf (set "current_vf=!current_vf!,subtitles='!sub_escaped!':force_style='!_style!'") else (set "current_vf=subtitles='!sub_escaped!':force_style='!_style!'")
 										) else (
 											if defined current_vf (set "current_vf=!current_vf!,subtitles='!sub_escaped!'") else (set "current_vf=subtitles='!sub_escaped!'")
 										)
@@ -1290,7 +1301,7 @@ exit /b
 	set "_known="
 	if exist "!_mf_read!" for /f "usebackq tokens=1,* delims==" %%K in ("!_mf_read!") do (
 		if "%%K"=="state" if "%%L"=="complete" set "_complete=1"
-		if "%%K"=="source" if /i "%%L"=="!full_path!" set "_owner=1"
+		if "%%K"=="source" for %%P in ("%%L") do if /i "%%~fP"=="!full_path!" set "_owner=1"
 		if "%%K"=="output" for /f "tokens=1,* delims=|" %%X in ("%%L") do if /i "%%~fY"=="!_target!" set "_known=1"
 	)
 	if not "!_owner!!_complete!!_known!"=="111" set "_ea_conflict=1"
@@ -1346,13 +1357,26 @@ exit /b
 		if defined _check set "_previous="
 		set "_count=0"
 		for %%G in ("!_frame_work!\*.png") do if exist "!frame_dir!\%%~nxG\" exit /b
-		for %%G in ("!_frame_work!\*.png") do (
-			copy /y "%%~fG" "!frame_dir!\%%~nxG" >nul 2>&1
+		if exist "!frame_done!\" exit /b
+		if not exist "!frame_done!" (
+			>"!frame_dir!\.frames_partial" echo pending
 			if errorlevel 1 exit /b
-			set /a "_count+=1"
 		)
-		>"!frame_done!" echo !_count! 1
-		if errorlevel 1 exit /b
+		for %%G in ("!_frame_work!\*.png") do (
+			set /a "_count+=1"
+			set "_frame_!_count!=%%~nxG"
+			if exist "!frame_dir!\%%~nxG" (
+				move /y "!frame_dir!\%%~nxG" "%%~fG.bak" >nul 2>&1
+				if errorlevel 1 goto :rollback_frames
+			)
+			move /y "%%~fG" "!frame_dir!\%%~nxG" >nul 2>&1
+			if errorlevel 1 goto :rollback_frames
+		)
+		>"!_frame_work!\complete" echo !_count! 1
+		if errorlevel 1 goto :rollback_frames
+		move /y "!_frame_work!\complete" "!frame_done!" >nul 2>&1
+		if errorlevel 1 goto :rollback_frames
+		del "!_frame_work!\*.bak" >nul 2>&1
 		if defined _previous for %%G in ("!frame_dir!\!file_name!_?????.png") do if not exist "!_frame_work!\%%~nxG" if not exist "%%~fG\" (
 			set "_old_frame=%%~nG"
 			set "_old_frame=!_old_frame:~-6!"
@@ -1368,6 +1392,18 @@ exit /b
 		if exist "!frame_dir!\.frames_partial" del "!frame_dir!\.frames_partial" 2>nul
 		set "_frame_ok=1"
 		exit /b
+
+:rollback_frames
+for /l %%I in (1,1,!_count!) do (
+	set "_name=!_frame_%%I!"
+	if exist "!_frame_work!\!_name!.bak" (
+		move /y "!_frame_work!\!_name!.bak" "!frame_dir!\!_name!" >nul || echo [WARN] Резервная копия: !_frame_work!\!_name!.bak
+	) else if not exist "!_frame_work!\!_name!" (
+		del "!frame_dir!\!_name!" 2>nul
+	)
+)
+if exist "!frame_dir!\.frames_partial" del "!frame_dir!\.frames_partial" 2>nul
+exit /b
 
 :resolve_sidecar
 	set "_sub_prefix=!folder_sources!!file_path!!input_stem!"
@@ -1402,10 +1438,10 @@ exit /b
 		set "audio_line="
 		rem Только строки Stream #...: Audio:, а не Audio: в метаданных.
 		rem Поля разбираем напрямую, без дополнительного пайпа и regex cmd.exe.
-		for /f "tokens=1,2,3,*" %%c in ('""!ffmpeg!" -nostdin -i "!_extract_probe!" 2^>^&1 ^<nul"') do if "%%c"=="Stream" if "%%e"=="Audio:" (
-			set "_audio_stream=%%d"
-			if "!_audio_stream:~0,1!"=="#" if not defined audio_line set "audio_line=Audio: %%f"
-		)
+		set "_probe_tmp=!TEMP!\ffinfo_!random!!random!.txt"
+		"!ffmpeg!" -nostdin -i "!_extract_probe!" 1>nul 2>"!_probe_tmp!"
+		for /f "tokens=3,4 delims=, " %%e in ('findstr /b /l /c:"    Stream #" /c:"  Stream #" /c:"Stream #" "!_probe_tmp!" ^<nul') do if "%%e"=="Audio:" if not defined audio_line set "audio_line=Audio: %%f"
+		del "!_probe_tmp!" 2>nul
 		rem Кодек - первое слово после "Audio: ", как в parse_media_info .sh и в .ps1.
 		rem Подстрочный поиск "Audio: aac" принимал и aac_latm (DVB .ts): CMD писал .m4a
 		rem там, где SH/PS1 пишут .mka.
@@ -1681,23 +1717,25 @@ set "_lm_line=[%date% %time:~0,8%] [%~1] %~2"
 endlocal
 exit /b
 
-rem --- F25. Извлечь число перед " kb/s" из строки ffmpeg (напр. `..., 1808 kb/s, ...`).
-rem     Аргументы: %1 = строка, %2 = имя выходной переменной (число кб/с или пусто).
-rem     Число — последний токен перед " kb/s"; скобки из `h264 (High)` убираются, иначе
-rem     ломают FOR-набор. Не-число (resolution `1920x1080`, `tbn`) отсекается digit-check.
+rem Читаем только число непосредственно перед kb/s. Вывод ffmpeg не попадает в CALL.
 :kbps_from_line
-setlocal enabledelayedexpansion
-set "_line=%~1"
-set "_head=!_line: kb/s=|!"
+if not "!_kbps_in:(attached pic)=!"=="!_kbps_in!" exit /b
+if "!_kbps_in: kb/s=!"=="!_kbps_in!" exit /b
+set "_head=!_kbps_in: kb/s=|!"
 for /f "tokens=1 delims=|" %%p in ("!_head!") do set "_head=%%p"
-set "_head=!_head:(=!"
-set "_head=!_head:)=!"
 set "_num="
-for %%b in (!_head!) do set "_num=%%b"
-set "_d="
-for /f "delims=0123456789" %%n in ("!_num!a") do set "_d=%%n"
-if "!_d!"=="a" (endlocal & set "%~2=%_num%" & exit /b)
-endlocal & exit /b
+:_kbps_digit
+if not defined _head exit /b
+if "!_head:~-1!"==" " (
+	if defined _num set "_src_cap=!_num!"
+	exit /b
+)
+set "_digit="
+for %%D in (0 1 2 3 4 5 6 7 8 9) do if "!_head:~-1!"=="%%D" set "_digit=%%D"
+if not defined _digit exit /b
+set "_num=!_digit!!_num!"
+set "_head=!_head:~0,-1!"
+goto :_kbps_digit
 
 rem --- Manifest готовности: input -> outputs -> completion state ---
 :init_manifest_state
@@ -1757,9 +1795,9 @@ rem те же настройки дают те же имена частей. П�
 :manifest_is_complete
 set "_mf_complete="
 set "_mf_stale="
-set "_mfp=%~1"
-set "_mfsrc=%~2"
-set "_mfsig=%~3"
+set "_mfp=!_mf_read!"
+set "_mfsrc=!full_path!"
+set "_mfsig=!_file_sig!"
 if not exist "!_mfp!" exit /b
 rem S15. state=complete - через for /f, а не findstr /x: findstr /x строку с одним LF
 rem (manifest от .sh) не находит, и такой manifest для CMD не был законченным никогда.

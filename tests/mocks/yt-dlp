@@ -14,10 +14,10 @@
 #                         ввода (пароль хранилища браузера и т.п.)
 # ============================================================
 
-LOG_FILE="${MOCK_YTDLP_LOG:-/tmp/mock_ytdlp_calls.txt}"
+LOG_FILE="${MOCK_YTDLP_LOG:-}"
 FAIL="${MOCK_YTDLP_FAIL:-0}"
 
-echo "$@" >> "$LOG_FILE"
+[ -z "$LOG_FILE" ] || echo "$@" >> "$LOG_FILE"
 
 # Если --version
 if [[ "$*" == *"--version"* ]]; then

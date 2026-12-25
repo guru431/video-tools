@@ -64,13 +64,34 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: |
-          choco install ffmpeg yt-dlp --yes --no-progress --limit-output
+          choco install yt-dlp --version=2026.10.26 --yes --no-progress --limit-output
+          if ($LASTEXITCODE -ne 0) { throw "yt-dlp installation failed" }
+          choco install ffmpeg --version=8.0.1 --yes --no-progress --limit-output
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed (rc=$LASTEXITCODE)" }
           ffmpeg -version
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg is not available (rc=$LASTEXITCODE)" }
 
       # STRICT_SKIP=1: отсутствующий cmd/powershell/ffmpeg означает неполное покрытие.
       # Ограничения ФС (например перевод строки в имени на Windows) допустимы.
+      - name: Check native applications and ZIP contents
+        shell: pwsh
+        run: |
+          $env:VIDEO_TEST_FFMPEG_DIR = Split-Path -Parent (Get-Command ffmpeg.exe).Source
+          foreach ($app in 'ffmpeg','yt-dlp') {
+            cargo clippy --locked --all-targets --manifest-path "$app/rust/Cargo.toml" -- -D warnings
+            if ($LASTEXITCODE) { throw "Clippy failed for $app" }
+            python "$app/rust/build.py" --out "$env:RUNNER_TEMP/native"
+            if ($LASTEXITCODE) { throw "Native build failed for $app" }
+          }
+          cargo test --locked --manifest-path yt-dlp/rust/Cargo.toml -- --ignored
+          if ($LASTEXITCODE) { throw "Audio test failed" }
+          git archive --format=zip -o "$env:RUNNER_TEMP/video.zip" HEAD
+          if ($LASTEXITCODE) { throw "git archive failed" }
+          $zip = [IO.Compression.ZipFile]::OpenRead("$env:RUNNER_TEMP/video.zip")
+          try {
+            if ($zip.Entries.FullName -match '^(tests|tools|scripts|\.github|\.githooks)/') { throw "Development files in ZIP" }
+          } finally { $zip.Dispose() }
+
       - name: Run full suite (missing test tools = failure)
         shell: bash
         env:

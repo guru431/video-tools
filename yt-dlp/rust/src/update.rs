@@ -31,6 +31,10 @@ fn check(code: i32) -> Result<()> {
 }
 
 pub fn latest(proxy: &Proxy) -> Result<(String, String)> {
+    ensure!(
+        !proxy.enabled() || proxy.kind == "http",
+        "Проверка обновлений поддерживает только HTTP-прокси"
+    );
     let mut body = Vec::new();
     unsafe {
         let address = wide(&proxy.address());
@@ -84,6 +88,10 @@ pub fn latest(proxy: &Proxy) -> Result<(String, String)> {
             &mut size,
             null_mut(),
         ))?;
+        ensure!(
+            !matches!(status, 403 | 429),
+            "Лимит GitHub API (HTTP {status})"
+        );
         ensure!(status == 200, "GitHub HTTP {status}");
         let mut buf = [0u8; 16384];
         loop {

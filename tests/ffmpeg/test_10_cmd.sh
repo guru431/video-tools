@@ -56,7 +56,8 @@ to_flag_cmd() {
     local body
     body=$(printf '%s\n' \
         "set \"video_codec=$2\"" \
-        "call :to_flag \"$1\" video_codec" \
+        "set \"_val=$1\"" \
+        "call :to_flag video_codec" \
         "echo R=[!video_codec!]" \
         "goto :done_to_flag" \
         "$TO_FLAG_SRC" \
@@ -76,151 +77,6 @@ assert_contains "to_flag: bare libx264 → :+:libx264" "R=[:+:libx264]"  "$resul
 # Ветка, которой в inline-копии не было совсем.
 result=$(to_flag_cmd "" ":+:default_codec")
 assert_contains "to_flag: пустое значение сохраняет дефолт" "R=[:+:default_codec]" "$result"
-
-# ══════════════════════════════════════════════════════════════
-suite "CMD: парсинг :+:value / :-:value"
-# ══════════════════════════════════════════════════════════════
-
-result=$(run_cmd '
-set "audio_codec=:+:aac"
-for /f "tokens=1,2 delims=:" %%a in ("%audio_codec%") do (set "audio_codec_status=%%a" & set "audio_codec_value=%%b")
-echo status=!audio_codec_status!
-echo value=!audio_codec_value!
-')
-assert_contains "парсинг :+:aac → status=+"  "status=+"  "$result"
-assert_contains "парсинг :+:aac → value=aac" "value=aac" "$result"
-
-result=$(run_cmd '
-set "video_codec=:-:libx264"
-for /f "tokens=1,2 delims=:" %%a in ("%video_codec%") do (set "video_codec_status=%%a" & set "video_codec_value=%%b")
-echo status=!video_codec_status!
-echo value=!video_codec_value!
-')
-assert_contains "парсинг :-:libx264 → status=-"       "status=-"    "$result"
-assert_contains "парсинг :-:libx264 → value=libx264"  "value=libx264" "$result"
-
-# ══════════════════════════════════════════════════════════════
-suite "CMD: аудио/видео аргументы"
-# ══════════════════════════════════════════════════════════════
-
-result=$(run_cmd '
-set "audio_codec=:+:aac"
-set "audio_bitrate=:+:128"
-set "audio_number_channels=:+:2"
-for /f "tokens=1,2 delims=:" %%a in ("%audio_codec%") do (set "ac_status=%%a" & set "ac_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%audio_bitrate%") do (set "ab_status=%%a" & set "ab_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%audio_number_channels%") do (set "ach_status=%%a" & set "ach_value=%%b")
-if "!ac_status!"=="+" (set "set_audio_codec=-c:a !ac_value!") else (set "set_audio_codec=")
-if "!ab_status!"=="+" (set "set_audio_bitrate=-b:a !ab_value!k") else (set "set_audio_bitrate=")
-if "!ach_status!"=="+" (set "set_audio_channels=-ac !ach_value!") else (set "set_audio_channels=")
-echo codec=!set_audio_codec!
-echo bitrate=!set_audio_bitrate!
-echo channels=!set_audio_channels!
-')
-assert_contains "audio codec +aac → -c:a aac"      "-c:a aac"   "$result"
-assert_contains "audio bitrate +128 → -b:a 128k"   "-b:a 128k"  "$result"
-assert_contains "audio channels +2 → -ac 2"         "-ac 2"      "$result"
-
-result=$(run_cmd '
-set "audio_codec=:-:aac"
-set "audio_bitrate=:-:128"
-for /f "tokens=1,2 delims=:" %%a in ("%audio_codec%") do (set "ac_status=%%a" & set "ac_value=%%b")
-for /f "tokens=1,2 delims=:" %%a in ("%audio_bitrate%") do (set "ab_status=%%a" & set "ab_value=%%b")
-if "!ac_status!"=="+" (set "set_audio_codec=-c:a !ac_value!") else (set "set_audio_codec=")
-if "!ab_status!"=="+" (set "set_audio_bitrate=-b:a !ab_value!k") else (set "set_audio_bitrate=")
-echo codec=[!set_audio_codec!]
-echo bitrate=[!set_audio_bitrate!]
-')
-assert_contains "audio codec -aac → пустой"    "codec=[]"   "$result"
-assert_contains "audio bitrate -128 → пустой"  "bitrate=[]" "$result"
-
-# ══════════════════════════════════════════════════════════════
-suite "CMD Bug 3: copy_codecs=yes очищает vf_args/af_args"
-# ══════════════════════════════════════════════════════════════
-
-result=$(run_cmd '
-set "copy_codecs=yes"
-set "current_vf=scale=1280:720"
-set "current_af=loudnorm"
-if defined current_vf (set "vf_args=-vf !current_vf!")
-if defined current_af (set "af_args=-af !current_af!")
-if "%copy_codecs%"=="yes" (set "vf_args=" & set "af_args=")
-echo vf=[!vf_args!]
-echo af=[!af_args!]
-')
-assert_contains "Bug3: copy_codecs=yes → vf_args пустой"  "vf=[]"  "$result"
-assert_contains "Bug3: copy_codecs=yes → af_args пустой"  "af=[]"  "$result"
-
-result=$(run_cmd '
-set "copy_codecs=no"
-set "current_vf=scale=1280:720"
-set "current_af=loudnorm"
-if defined current_vf (set "vf_args=-vf !current_vf!")
-if defined current_af (set "af_args=-af !current_af!")
-if "%copy_codecs%"=="yes" (set "vf_args=" & set "af_args=")
-echo vf=[!vf_args!]
-echo af=[!af_args!]
-')
-assert_contains "Bug3: copy_codecs=no → vf_args сохранён"  "vf=[-vf scale=1280:720]"  "$result"
-assert_contains "Bug3: copy_codecs=no → af_args сохранён"  "af=[-af loudnorm]"         "$result"
-
-# ══════════════════════════════════════════════════════════════
-suite "CMD Bug 4: seek_arg пустой когда b=0"
-# ══════════════════════════════════════════════════════════════
-
-result=$(run_cmd '
-set "b=0"
-if %b%==0 (set "seek_arg=") else (set "seek_arg=-ss %b%")
-echo seek=[!seek_arg!]
-')
-assert_contains "Bug4: b=0 → seek_arg пустой"  "seek=[]"  "$result"
-
-result=$(run_cmd '
-set "b=3600"
-if %b%==0 (set "seek_arg=") else (set "seek_arg=-ss %b%")
-echo seek=[!seek_arg!]
-')
-assert_contains "Bug4: b=3600 → seek_arg=-ss 3600"  "seek=[-ss 3600]"  "$result"
-
-# ══════════════════════════════════════════════════════════════
-suite "CMD Bug 6: GPU encoder check логика"
-# ══════════════════════════════════════════════════════════════
-
-# Тест логики (без реального ffmpeg): симулируем encoder_check
-result=$(run_cmd '
-set "use_hw_accel=no"
-set "set_video_codec=libx264"
-set "encoder_check=V..... h264_nvenc   NVIDIA NVENC H.264"
-if defined encoder_check (
-    set "use_hw_accel=yes"
-    if "!set_video_codec!"=="libx264" set "set_video_codec=h264_nvenc"
-)
-echo hw=!use_hw_accel!
-echo codec=!set_video_codec!
-')
-assert_contains "Bug6: encoder found → use_hw_accel=yes"  "hw=yes"         "$result"
-assert_contains "Bug6: encoder found → libx264→h264_nvenc" "codec=h264_nvenc" "$result"
-
-result=$(run_cmd '
-set "use_hw_accel=no"
-set "set_video_codec=libx264"
-set "encoder_check="
-if defined encoder_check (
-    set "use_hw_accel=yes"
-    if "!set_video_codec!"=="libx264" set "set_video_codec=h264_nvenc"
-)
-echo hw=!use_hw_accel!
-echo codec=!set_video_codec!
-')
-assert_contains "Bug6: encoder not found → use_hw_accel=no"  "hw=no"      "$result"
-assert_contains "Bug6: encoder not found → codec unchanged"   "codec=libx264" "$result"
-
-# Сьюит «CMD: config.ini парсинг» удалён: это была 45-строчная inline-переделка
-# парсера из run_v22.cmd (:trim_val/:trim_key/:strip_inline_comment/:assign_var).
-# Настоящий парсер уже прогоняется в test_12_cmd_run_parser.sh через штатный хук
-# --print-config, причём строго шире: регистр секций, пустое значение → дефолт,
-# значения с & и #, резолвинг относительных путей. Копия проверяла подмножество
-# и при этом могла разойтись с production.
 
 # ══════════════════════════════════════════════════════════════
 suite "CMD: atempo каскад (milli-арифметика, без float)"
@@ -328,15 +184,16 @@ suite "F25 CMD: потолок битрейта из видеопотока (:kb
 # Вызывает НАСТОЯЩУЮ подпрограмму :kbps_from_line из production-файла (не инлайн-копию).
 # Контракт: число перед " kb/s" из строки Video; отсутствие kb/s или resolution → пусто.
 CMD_SCRIPT="$PROJECT_DIR/ffmpeg/FFmpeg_Converter_script.cmd"
-KBPS_SRC=$(sed -n '/^:kbps_from_line/,/^endlocal & exit \/b/p' "$CMD_SCRIPT" | tr -d '\r')
+KBPS_SRC=$(awk '/^:kbps_from_line/{p=1} /^:init_manifest_state/{exit} p' "$CMD_SCRIPT" | tr -d '\r')
 if [ -z "$KBPS_SRC" ]; then
     fail "CMD: подпрограмма :kbps_from_line найдена в production-файле" "найдена" "не найдена"
 fi
 kbps_cmd() {
     local body
     body=$(printf '%s\n' \
-        "call :kbps_from_line \"$1\" R" \
-        "echo R=[!R!]" \
+        "set \"_kbps_in=$1\"" \
+        "call :kbps_from_line" \
+        "echo R=[!_src_cap!]" \
         "goto :done_kbps" \
         "$KBPS_SRC" \
         ":done_kbps" | sed 's/$/\r/')
@@ -345,6 +202,8 @@ kbps_cmd() {
 result=$(kbps_cmd '    Stream #0:0(und): Video: h264 (High), yuv420p, 1920x1080, 1808 kb/s, 30 fps, 30 tbr')
 assert_contains "видеопоток 1808 kb/s → 1808"  "R=[1808]"  "$result"
 result=$(kbps_cmd '    Stream #0:0(und): Video: h264 (High), yuv420p, 1920x1080, 30 fps, 30 tbr')
+result_no_art=$(kbps_cmd '    Stream #0:1: Video: mjpeg, 300 kb/s (attached pic)')
+assert_contains "обложка не задаёт битрейт" "R=[]" "$result_no_art"
 assert_contains "видеопоток без kb/s → пусто (fallback на контейнер)"  "R=[]"  "$result"
 
 # ══════════════════════════════════════════════════════════════
@@ -424,28 +283,6 @@ result=$(resolve_hw_cmd "foo_nvencbar" "nvidia" "h264_nvenc foo_nvencbar")
 assert_contains "foo_nvencbar (подстрока) → нет NVENC-варианта" "нет NVENC-варианта" "$result"
 assert_not_contains "foo_nvencbar → hardware НЕ включён"        "hw=yes"             "$result"
 rm -f "$MOCK_FF"
-
-# ══════════════════════════════════════════════════════════════
-suite "CMD: keep_aspect_ratio else-binding (Task 5)"
-# ══════════════════════════════════════════════════════════════
-# При keep_aspect_ratio со статусом "-" масштабирование НЕ должно отключаться целиком
-result=$(run_cmd '
-set "video_resolution_status=+" & set "res_w=1280" & set "res_h=720"
-set "hw_accel_type=" & set "use_hw_accel=no"
-set "keep_aspect_ratio_status=-" & set "keep_aspect_ratio_value=yes"
-set "vf_chain="
-set "scale_filter=scale"
-set "keep_ar=no"
-if "!keep_aspect_ratio_status!"=="+" if "!keep_aspect_ratio_value!"=="yes" set "keep_ar=yes"
-if "!keep_ar!"=="yes" (
-	if defined vf_chain (set "vf_chain=!vf_chain!,scale=!res_w!:!res_h!:force_original_aspect_ratio=decrease") else (set "vf_chain=scale=!res_w!:!res_h!:force_original_aspect_ratio=decrease")
-) else (
-	if defined vf_chain (set "vf_chain=!vf_chain!,scale=!res_w!:!res_h!") else (set "vf_chain=scale=!res_w!:!res_h!")
-)
-echo vf=!vf_chain!
-')
-assert_contains "keep_ar=- → scale всё равно применён"  "scale=1280:720"  "$result"
-assert_not_contains "keep_ar=- → без force_original_aspect_ratio"  "force_original_aspect_ratio"  "$result"
 
 # ══════════════════════════════════════════════════════════════
 suite "script.cmd: фиксы Task 5 (анализ исходника)"

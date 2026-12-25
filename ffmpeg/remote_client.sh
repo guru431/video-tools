@@ -136,7 +136,7 @@ remote_op_for_config() {
 		p="$p,\"bitrate\":$((10#$(remote_decimal "$video_bitrate_value") * 1000)),\"bitrate_cap_source\":true"
 	fi
 
-	[ "$video_resolution_status" = "+" ] && p="$p,\"resolution\":\"$video_resolution_value\""
+	[ "$video_resolution_status" = "+" ] && p="$p,\"resolution\":\"$(remote_json_escape "$video_resolution_value")\""
 	# Статус ключа значим ровно так же, как значение: локальный путь требует «+»
 	# (script.sh: scale_backend/pad), и `keep_aspect_ratio = -yes` локально означает
 	# «выключено», а удалённо уезжало как true — один config.ini давал разную геометрию.
@@ -168,7 +168,7 @@ remote_op_for_config() {
 	# либо 400 на каждом файле (уже ПОСЛЕ полной загрузки видео), либо молчаливое
 	# игнорирование. Тот же путь проходила и --remote-selftest.
 	if [ "$video_subtitles_status" = "+" ] && [ "$sub_found" = "1" ]; then
-		p="$p,\"subtitles\":\"$video_subtitles_value\""
+		p="$p,\"subtitles\":\"$(remote_json_escape "$video_subtitles_value")\""
 		[ -n "$subtitles_style" ] && \
 			p="$p,\"subtitle_style\":\"$(remote_json_escape "$subtitles_style")\""
 	fi
@@ -180,12 +180,12 @@ remote_op_for_config() {
 	# проходила, и публиковался movie.mp4 с MKV внутри. Тихо неверный результат.
 	# Значение — после отображения локального пути (remote_container).
 	remote_container
-	p="$p,\"container\":\"$REMOTE_CONTAINER\""
+	p="$p,\"container\":\"$(remote_json_escape "$REMOTE_CONTAINER")\""
 	p="$p,\"threads\":$(remote_decimal "${threads:-4}")"
 
-	[ "$gpu_preset_status" = "+" ] && p="$p,\"preset\":\"$gpu_preset_value\""
-	[ "$gpu_tune_status" = "+" ]   && p="$p,\"tune\":\"$gpu_tune_value\""
-	[ "$gpu_rc_status" = "+" ]     && p="$p,\"rc\":\"$gpu_rc_value\""
+	[ "$gpu_preset_status" = "+" ] && p="$p,\"preset\":\"$(remote_json_escape "$gpu_preset_value")\""
+	[ "$gpu_tune_status" = "+" ]   && p="$p,\"tune\":\"$(remote_json_escape "$gpu_tune_value")\""
+	[ "$gpu_rc_status" = "+" ]     && p="$p,\"rc\":\"$(remote_json_escape "$gpu_rc_value")\""
 
 	# `codec` без статуса «+» означает «звук не трогаем» — локально скрипт не ставит
 	# -c:a вовсе. Тогда bitrate/channels/rate бессмысленны: перекодирования нет, и
@@ -193,13 +193,13 @@ remote_op_for_config() {
 	# решает по-своему). Отправляем только сам copy.
 	local a
 	if [ "$audio_codec_status" = "+" ]; then
-		a="\"codec\":\"${audio_codec_value}\""
+		a="\"codec\":\"$(remote_json_escape "${audio_codec_value}")\""
 		# audio.bitrate служба принимает в КБИТ/С (целое 8–640, подставляет `-b:a Nk`),
 		# а video.bitrate выше — в бит/с. Асимметрия намеренная: ×1000 здесь не нужен.
 		[ "$audio_bitrate_status" = "+" ]         && a="$a,\"bitrate\":$(remote_decimal "$audio_bitrate_value")"
 		[ "$audio_number_channels_status" = "+" ] && a="$a,\"channels\":$(remote_decimal "$audio_number_channels_value")"
 		[ "$audio_sampling_rate_status" = "+" ]   && a="$a,\"rate\":$(remote_decimal "$audio_sampling_rate_value")"
-		[ "$audio_normalize_status" = "+" ]       && a="$a,\"normalize\":\"$audio_normalize_value\""
+		[ "$audio_normalize_status" = "+" ] && [[ $audio_normalize_value != [Nn][Oo][Nn][Ee] ]] && a="$a,\"normalize\":\"$(remote_json_escape "$audio_normalize_value")\""
 	else
 		a="\"codec\":\"copy\""
 	fi
@@ -218,108 +218,90 @@ remote_op_for_config() {
 	printf '%s\n{%s}\n' "$op" "$p"
 }
 
-# --- JSON: разбор плоских полей ---
-# Своего разборщика ровно столько, сколько нужно: ответы службы плоские, а
-# зависимости от `jq` быть не должно — в Git Bash его нет, и на машине
-# владельца это основная платформа.
-#
-# Ключ ищем с открывающей кавычкой и двоеточием, иначе "job" совпал бы с
-# началом "job_id" и вернул чужое значение.
-#
-# Значение без кавычек (число, true/false) берём классом «всё до разделителя», а
-# не перечислением через \| : альтернация в BRE — расширение GNU sed, и BSD sed
-# на macOS считает её литералом. Подстановка тогда молча не срабатывает, функция
-# возвращает пустоту вместо числа, и падает это только на macOS-джобе CI.
-# Кавычка исключена из класса намеренно: пустая строка ("") обязана дать пустой
-# результат, как и раньше, а не два символа кавычек.
-#
-# `.*"key"` — ЖАДНЫЙ префикс, то есть sed берёт ПОСЛЕДНЕЕ вхождение ключа в строке.
-# Для плоского ответа это одно и то же, но ответы вложенные: у
-# {"state":"running","steps":[{"state":"done"}]} поле state читалось как "done", и
-# клиент считал завершённой задачу, которая ещё идёт. Берём ПЕРВОЕ вхождение: срезаем
-# всё до первого `"key"` отдельным шагом, а значение вынимаем уже из хвоста.
-#
-# Разбор — регулярными выражениями самого bash, а не `tr`/`sed`/`head`: функция
-# зовётся на каждом ответе службы, и прежние конвейеры стоили около восьми
-# процессов на поле (в Git Bash процесс — 30–250 мс). Выражения те же, что были у
-# sed: строковое значение в кавычках, иначе — бескавычечное до разделителя.
-# Проверяет объект JSON и читает одно поле верхнего уровня. Режим type различает
-# пустую строку, null и отсутствие поля, в том числе при захвате вывода через $().
+# Один поток токенов. RS разбивает ответ на небольшие куски между кавычками,
+# включая в BSD awk. Для type и value массивы сегментов не накапливаются.
 remote_json_field() {
-	local json="$1" key="$2" mode="${3:-value}"
-	printf '%s\n' "$json" | LC_ALL=C awk -v key="$key" -v mode="$mode" '
-	function ws() { sub(/^[ \t\r\n]+/, "", rest) }
-	function take(ch) {
-		ws()
-		if (substr(rest, 1, 1) != ch) return 0
-		rest = substr(rest, 2)
-		return 1
-	}
-	function string_token() {
-		if (!match(rest, /^"([^"\\\000-\037]|\\(["\\\/bfnrt]|u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]))*"/)) exit 1
-		token = substr(rest, 2, RLENGTH - 2)
-		rest = substr(rest, RLENGTH + 1)
-	}
-	function value(depth, capture,   ch, name, item) {
-		if (depth > 100) exit 1
-		ws()
-		ch = substr(rest, 1, 1)
-		if (ch == "{") {
-			take("{")
-			if (!take("}")) {
-				do {
-					ws()
-					string_token()
-					name = token
-					if (!take(":")) exit 1
-					ws()
-					item = length(rest)
-					value(depth + 1, depth == 0 && key == name && mode == "elements")
-					if (depth == 0 && name == key) {
-						selected = token; selected_type = kind
-						raw = substr(original, length(original) - item + 1, item - length(rest))
-					}
-				} while (take(","))
-				if (!take("}")) exit 1
+	printf '%s\n' "$1" | remote_json_read "$2" "${3:-value}"
+}
+
+remote_json_read() {
+	LC_ALL=C awk -v key="$1" -v mode="${2:-value}" '
+	function advance(   s,n,q) {
+		while (pos > count) {
+			if ((getline s) <= 0) { tok=""; return }
+			if (quoted) {
+				while (match(s, /\\+$/) && RLENGTH % 2) {
+					if ((getline q) <= 0) exit 1
+					s=s "\"" q
+				}
+				quoted=0
+				if (s !~ /^([^"\\\000-\037]|\\(["\\\/bfnrt]|u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]))*$/) exit 1
+				tok="\"" s "\""
+				return
 			}
-			kind = "object"
-		} else if (ch == "[") {
-			take("[")
-			if (!take("]")) {
-				do {
-					ws()
-					item = length(rest)
-					value(depth + 1, 0)
-					if (capture) entries = entries substr(original, length(original) - item + 1, item - length(rest)) "\n"
-				} while (take(","))
-				if (!take("]")) exit 1
-			}
-			kind = "array"
-		} else if (ch == "\"") {
-			string_token()
-			kind = "string"
-			return
-		} else {
-			if (!match(rest, /^(null|true|false|-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?)/)) exit 1
-			token = substr(rest, 1, RLENGTH)
-			rest = substr(rest, RLENGTH + 1)
-			kind = token == "null" ? "null" : "scalar"
-			return
+			if (first) { sub(/^\357\273\277/, "", s); first=0 }
+			quoted=1
+			gsub(/[[\]{}:,]/," & ",s)
+			count=split(s,part,/[ \t\r\n]+/)
+			pos=1
+			if (part[1]=="") pos++
+			if (part[count]=="") count--
 		}
-		token = ""
+		tok=part[pos++]
 	}
-	{ rest = rest $0 "\n" }
-	END {
-		ws()
-		if (substr(rest, 1, 1) != "{") exit 1
-		original = rest
-		value(0, 0)
-		ws()
-		if (rest != "") exit 1
-		if (mode == "type" && selected_type != "") print selected_type
-		if (mode == "value" && (selected_type == "string" || selected_type == "scalar")) print selected
-		if (mode == "raw" && selected_type != "") print raw
-		if (mode == "elements" && selected_type == "array") printf "%s", entries
+	function consume() {
+		if (recording) output[++used]=tok
+		advance()
+	}
+	function value(depth, matched, capture,   obj,end,name,i,selected,child,kind,word) {
+		if (depth>100) exit 1
+		selected=(matched && depth==levels)
+		if (selected && mode=="raw") recording=1
+		if (tok=="{" || tok=="[") {
+			obj=(tok=="{"); end=obj?"}":"]"; kind=obj?"object":"array"
+			consume()
+			if (tok!=end) {
+				i=0
+				while (1) {
+					if (obj) {
+						if (substr(tok,1,1)!="\"") exit 1
+						name=substr(tok,2,length(tok)-2)
+						consume()
+						if (tok!=":") exit 1
+						consume()
+					} else name=i++
+					child=(matched && depth<levels && ("k" name)==("k" path[depth+1]))
+					if (selected && !obj && mode=="elements") recording=1
+					word=mode=="words" && (selected || capture)
+					if (word && !obj && substr(tok,1,1)=="\"") output[++used]=tok " "
+					value(depth+1,child,word && obj && (name=="gpu" || name=="cpu"))
+					if (selected && !obj && mode=="elements") { recording=0; output[++used]="\n" }
+					if (tok!=",") break
+					consume()
+				}
+			}
+			if (tok!=end) exit 1
+			consume()
+		} else {
+			if (substr(tok,1,1)=="\"") kind="string"
+			else if (tok=="null") kind="null"
+			else if (tok ~ /^(true|false|-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?)$/) kind="scalar"
+			else exit 1
+			if (selected) result=(kind=="string"?substr(tok,2,length(tok)-2):tok)
+			consume()
+		}
+		if (selected) { type=kind; recording=0 }
+	}
+	BEGIN {
+		RS="\""; first=1; pos=1
+		levels=split(key,path,/[.]/)
+		advance()
+		if (tok!="{") exit 1
+		value(0,1,0)
+		if (tok!="" || !quoted) exit 1
+		if (mode=="type" && type!="") print type
+		if (mode=="value" && (type=="string" || type=="scalar")) print result
+		for (i=1;i<=used;i++) printf "%s",output[i]
 	}'
 }
 
@@ -398,7 +380,7 @@ remote_http() {
 		REMOTE_HTTP_CODE="000"; return 1
 	}
 	remote_tmp_add "$err_file"
-	out="$(remote_curl_auth | "$curl_bin" --config - "${args[@]}" "${remote_endpoint}${path}" 2>"$err_file")" || {
+	out="$(remote_curl_auth | "$curl_bin" -q --globoff --proto =http,https --config - "${args[@]}" --url "${remote_endpoint}${path}" 2>"$err_file")" || {
 		REMOTE_HTTP_CODE="000"
 		local why; why="$(head -3 "$err_file" | tr '\n' ' ')"
 		[ -n "$why" ] && echo "[ПРЕДУПРЕЖДЕНИЕ] curl: $why" >&2
@@ -512,97 +494,9 @@ remote_resolve_api_key() {
 	return 0
 }
 
-# Семейство кодека поддержано службой? Служба перечисляет ЭНКОДЕРЫ
-# (h264_nvenc, libx264, …), а мы отправляем СЕМЕЙСТВО (h264) — см.
-# remote_map_codec. Поэтому сверяем по семейству: наличие h264_nvenc означает,
-# что h264 служба посчитает. Сверять литерально («нет libx264 → отказ») нельзя:
-# это противоречило бы самому отображению, ради которого оно и заведено.
-# tr '\n' ' ' — pretty-printed JSON: без склейки строк список энкодеров, разбитый
-# на строки, не находится вовсе, и «служба не объявила» принимало ЛЮБОЙ кодек.
-remote_caps_encoders() {
-	# Форм у поля ДВЕ, и обе законны: плоский список ["h264_nvenc", …] и объект
-	# по месту счёта {"gpu":[…],"cpu":[…]} — вторую служба отдаёт с
-	# args_version 2. Прежний разбор знал только первую, на второй возвращал
-	# пустоту, и preflight честно печатал «служба объявила пустой список
-	# энкодеров — считать нечем», хотя энкодеры в ответе были. Удалённый счёт
-	# не работал вовсе, и увидеть это мог только --remote-selftest: мок curl
-	# отдаёт форму v1.
-	#
-	# Поэтому берём ЗНАЧЕНИЕ ключа целиком (список или объект) и вынимаем из
-	# него все строки в кавычках. Имена вложенных ключей ("gpu"/"cpu") сначала
-	# срезаем вместе с двоеточием — иначе они попали бы в перечень наравне с
-	# энкодерами и оказались бы в сообщении об ошибке.
-	# Альтернацию \| в sed понимает только GNU: BSD sed на macOS считает её
-	# литералом и молча возвращает пустоту — то есть ровно тот отказ, который
-	# здесь и чинится. Поэтому форму выбирает оболочка, а sed зовётся под каждую
-	# отдельно.
-	#
-	# Разбор — средствами самого bash (preflight идёт на каждом прогоне, а прежний
-	# конвейер tr/sed/grep стоил с десяток процессов), семантика прежняя:
-	# значение берётся после ПОСЛЕДНЕГО `"encoders"\s*:\s*` (как у жадного `.*` sed),
-	# список — до первой `]`, объект — до первой `}`, ключи `"имя":` вырезаются, а
-	# строки в кавычках перечисляются через пробел.
-	local s="${1//$'\n'/ }" head="" v="" re_colon='^[[:space:]]*:[[:space:]]*'
-	local re_key='"[A-Za-z_][A-Za-z0-9_]*"[[:space:]]*:[[:space:]]*' m out=""
-	while :; do
-		case "$s" in *'"encoders"'*) ;; *) return 0 ;; esac
-		head="${s%\"encoders\"*}"
-		v="${s##*\"encoders\"}"
-		if [[ $v =~ $re_colon ]]; then
-			v="${v#"${BASH_REMATCH[0]}"}"
-			break
-		fi
-		s="$head"
-	done
-	case "$v" in
-		\[*) case "$v" in *']'*) v="${v%%]*}]" ;; *) v="" ;; esac ;;
-		\{*) case "$v" in *'}'*) v="${v%%\}*}}" ;; *) v="" ;; esac ;;
-		*)   return 0 ;;
-	esac
-	while [[ $v =~ $re_key ]]; do
-		m="${BASH_REMATCH[0]}"
-		out="$out${v%%"$m"*}"
-		v="${v#*"$m"}"
-	done
-	remote_quoted_words "$out$v"
-	printf '%s' "$REMOTE_WORDS"
-}
-
-# REMOTE_WORDS ← все строки в кавычках из $1, каждая с пробелом после — то же,
-# что `grep -o '"[^"]*"' | tr '\n' ' '`.
-remote_quoted_words() {
-	local rest="$1" re='"[^"]*"' m
-	REMOTE_WORDS=""
-	while [[ $rest =~ $re ]]; do
-		m="${BASH_REMATCH[0]}"
-		REMOTE_WORDS="$REMOTE_WORDS$m "
-		rest="${rest#*"$m"}"
-	done
-}
-
-# Список контейнеров берётся из ops.transcode.values.container. Хвост режем
-# от ПЕРВОГО "transcode" и в нём ищем ПЕРВЫЙ "container": у соседних операций
-# (concat, remux) свои списки, и жадный поиск подставил бы чужой. Не нашли —
-# молчим и ничего не проверяем: отсутствие поля не повод отказывать.
-remote_caps_containers() {
-	local tail re='^[[:space:]]*:[[:space:]]*\[([^]]*)\]'
-	tail="${1//$'\n'/ }"
-	case "$tail" in *'"transcode"'*) ;; *) return 0 ;; esac
-	tail="${tail#*\"transcode\"}"
-	case "$tail" in *'"container"'*) ;; *) return 0 ;; esac
-	tail="${tail#*\"container\"}"
-	[[ $tail =~ $re ]] || return 0
-	remote_quoted_words "${BASH_REMATCH[1]}"
-	printf '%s' "$REMOTE_WORDS"
-}
-
-# Пустой список ("encoders": []) и отсутствие ключа — РАЗНЫЕ вещи. Первое означает
-# «служба не умеет ничего», второе — «служба ничего не сказала», и раньше оба
-# приводили к «принять любой кодек».
-remote_caps_declared() {
-	case "${1//$'\n'/ }" in *'"encoders"'*) return 0 ;; esac
-	return 1
-}
+remote_caps_encoders() { remote_json_field "$1" encoders words; }
+remote_caps_containers() { remote_json_field "$1" ops.transcode.values.container words; }
+remote_caps_declared() { [ -n "$(remote_json_field "$1" encoders type)" ]; }
 
 remote_caps_has_codec() {
 	local family="$1" list="$2"
@@ -656,18 +550,12 @@ remote_validate_config() {
 	if [ "$video_resolution_status" = "+" ] && ! [[ $video_resolution_value =~ $resolution_re ]]; then
 		echo "[ОШИБКА] [video] resolution ожидается в виде ШИРИНАxВЫСОТА." >&2; ok=1
 	fi
-	if [ "$audio_codec_status" != "+" ] && { [ "$audio_bitrate_status" = "+" ] ||
-	   [ "$audio_number_channels_status" = "+" ] || [ "$audio_sampling_rate_status" = "+" ] ||
-	   { [ "$audio_normalize_status" = "+" ] && [ "$audio_normalize_value" != "none" ]; }; }; then
-		echo "[ОШИБКА] Для изменения параметров звука на удалённой службе включите [audio] codec." >&2
-		ok=1
-	fi
 	if [ "$video_bitrate_status" = "+" ]; then
 		case "$video_bitrate_value" in
 			''|*[!0-9]*) echo "[ОШИБКА] [video] bitrate ожидается числом в кбит/с без суффикса (получено: '${video_bitrate_value}')." >&2; ok=1 ;;
 		esac
 	fi
-	if [ "$audio_bitrate_status" = "+" ]; then
+	if [ "$audio_codec_status" = "+" ] && [ "$audio_bitrate_status" = "+" ]; then
 		case "$audio_bitrate_value" in
 			''|*[!0-9]*) echo "[ОШИБКА] [audio] bitrate ожидается числом в кбит/с без суффикса (получено: '${audio_bitrate_value}')." >&2; ok=1 ;;
 		esac
@@ -682,9 +570,9 @@ remote_validate_config() {
 		{ remote_validate_int "$video_quality_value" "[video] quality (CRF/CQ)" || ok=1; }
 	[ "$video_number_frames_status" = "+" ] && \
 		{ remote_validate_int "$video_number_frames_value" "[video] number_frames (fps)" || ok=1; }
-	[ "$audio_number_channels_status" = "+" ] && \
+	[ "$audio_codec_status" = "+" ] && [ "$audio_number_channels_status" = "+" ] && \
 		{ remote_validate_int "$audio_number_channels_value" "[audio] number_channels" || ok=1; }
-	[ "$audio_sampling_rate_status" = "+" ] && \
+	[ "$audio_codec_status" = "+" ] && [ "$audio_sampling_rate_status" = "+" ] && \
 		{ remote_validate_int "$audio_sampling_rate_value" "[audio] sampling_rate" || ok=1; }
 	remote_validate_int "${threads:-4}" "[performance] threads" || ok=1
 	# speed — дробное: «1.5» допустимо, «1,5» и «быстро» нет (точка одна, не по краям).
@@ -703,6 +591,9 @@ remote_preflight() {
 		echo "[ОШИБКА] [remote] enabled = yes, но адрес службы пуст. Задайте [remote] endpoint в config.ini (или переменную окружения TRANSCODE_URL)." >&2
 		return 1
 	fi
+	[[ $remote_endpoint =~ ^https?://[^/?#[:space:]@]+(/[^?#[:space:]]*)?$ ]] || {
+		echo "[ОШИБКА] [remote] endpoint: требуется адрес HTTP или HTTPS." >&2; return 1
+	}
 	remote_validate_config || return 1
 	remote_resolve_api_key || return 1
 	if [ -z "$remote_api_key" ]; then
@@ -743,11 +634,11 @@ remote_preflight() {
 		return 1
 	fi
 	REMOTE_CAPS_ENCODERS="$(remote_caps_encoders "$caps")"
-	local limits
-	limits="$(remote_json_field "$caps" limits raw)"
-	REMOTE_CHUNK_SIZE="$(remote_json_field "$limits" chunk_size || remote_json_field "$caps" chunk_size)"
-	[ -n "$REMOTE_CHUNK_SIZE" ] || REMOTE_CHUNK_SIZE=$((32 * 1024 * 1024))
-	REMOTE_CAPS_WAIT_MAX="$(remote_json_field "$limits" wait_timeout_max_s || remote_json_field "$caps" wait_timeout_max_s)"
+	REMOTE_CHUNK_SIZE="$(remote_json_field "$caps" limits.chunk_size)"
+	[ -n "$REMOTE_CHUNK_SIZE" ] || REMOTE_CHUNK_SIZE="$(remote_json_field "$caps" chunk_size)"
+	[[ $REMOTE_CHUNK_SIZE =~ ^[1-9][0-9]{0,8}$ ]] || REMOTE_CHUNK_SIZE=$((32 * 1024 * 1024))
+	REMOTE_CAPS_WAIT_MAX="$(remote_json_field "$caps" limits.wait_timeout_max_s)"
+	[ -n "$REMOTE_CAPS_WAIT_MAX" ] || REMOTE_CAPS_WAIT_MAX="$(remote_json_field "$caps" wait_timeout_max_s)"
 	REMOTE_CAPS_CONTAINERS="$(remote_caps_containers "$caps")"
 	# Энкодер — здесь, а не на каждом файле. Контракт preflight именно такой:
 	# «отказать на сотом файле из двухсот дороже, чем на нулевом». Раньше список
@@ -1028,7 +919,7 @@ remote_upload_sidecar_clear() {
 # типичных идентификаторов служб.
 remote_valid_id() {
 	case "$1" in
-		''|*[!A-Za-z0-9._-]*) return 1 ;;
+		''|.|*[!A-Za-z0-9._-]*) return 1 ;;
 		*..*) return 1 ;;
 	esac
 	return 0
@@ -1051,6 +942,7 @@ remote_upload() {
 	REMOTE_UPLOAD_ID=""
 	REMOTE_UPLOAD_DURATION=""
 	size="$(file_size "$file")"
+	[ "$size" -gt 0 ] 2>/dev/null || { echo "[ОШИБКА] Пустой файл: $file" >&2; return 1; }
 
 	uid="$(remote_upload_sidecar_read "$file")"
 	# Sidecar мог быть отредактирован: к его идентификатору тот же контракт,
@@ -1093,7 +985,7 @@ remote_upload() {
 		# «../jobs/x y» из ответа службы иначе адресовал бы чужой ресурс.
 		remote_valid_id "$uid" || { echo "[ОШИБКА] Служба вернула недопустимый upload_id." >&2; return 1; }
 		chunk="$(remote_json_field "$answer" chunk_size)"
-		[ -n "$chunk" ] && [ "$chunk" -gt 0 ] 2>/dev/null && REMOTE_CHUNK_SIZE="$chunk"
+		if [[ $chunk =~ ^[1-9][0-9]{0,8}$ ]]; then REMOTE_CHUNK_SIZE="$chunk"; fi
 		offset=0
 		remote_upload_sidecar_write "$file" "$uid"
 	fi
@@ -1111,12 +1003,17 @@ remote_upload() {
 		#
 		# Повтор отправки куска: разрыв на 90-м проценте трёхгигабайтного файла
 		# не должен стоить всего файла (спека, §8).
-		local try=1 sent="no"
+		local try=1 sent=no end=$((offset+this)) received
 		remote_retry_delay
 		while [ "$try" -le "$tries" ]; do
-			if remote_upload_chunk "$uid" "$file" "$offset" \
-				$((offset + this - 1)) "$size"; then sent="yes"; break; fi
-			remote_retryable_code "$REMOTE_HTTP_CODE" || break
+			if remote_upload_chunk "$uid" "$file" "$offset" "$((end-1))" "$size"; then sent=yes; break; fi
+			remote_retryable_code "$REMOTE_HTTP_CODE" || [ "$REMOTE_HTTP_CODE" = 409 ] || break
+			remote_http_retry GET "/uploads/$uid"
+			[ "$REMOTE_HTTP_CODE" = 200 ] || return 1
+			received=$(remote_json_field "$REMOTE_HTTP_BODY" received raw) || return 1
+			[[ $received =~ ^[0-9]+$ ]] && [ "$received" -ge "$offset" ] && [ "$received" -le "$end" ] || return 1
+			offset=$received
+			if [ "$offset" -eq "$end" ]; then sent=yes; break; fi
 			try=$((try + 1))
 			if [ "$try" -le "$tries" ]; then
 				echo "[ПРЕДУПРЕЖДЕНИЕ] Повтор отправки куска ${offset} (попытка $try из $tries)." >&2
@@ -1124,7 +1021,7 @@ remote_upload() {
 			fi
 		done
 		[ "$sent" = "yes" ] || return 1
-		offset=$((offset + this))
+		offset=$end
 		remote_report_upload "$offset" "$size" "$file"
 	done
 
@@ -1194,18 +1091,50 @@ remote_upload() {
 #
 # Потолок времени свой: 32 МБ на медленном канале живут дольше REMOTE_MAX_TIME,
 # рассчитанного на короткие запросы.
+REMOTE_AUTH_DIR=""
+remote_private_dir() {
+	[ -z "$REMOTE_AUTH_DIR" ] || return 0
+	local dir win
+	dir=$(umask 077; mktemp -d "${results_dir:-${TMPDIR:-/tmp}}/ffconv_auth_XXXXXX") || return 1
+	case "$OSTYPE" in
+		msys*|cygwin*)
+			win=$(cygpath -aw "$dir") || return 1
+			FFCONV_PRIVATE_TEMP="$win" powershell.exe -NoProfile -NonInteractive -Command '
+    $ErrorActionPreference = "Stop"
+    $dir = Get-Item -LiteralPath $env:FFCONV_PRIVATE_TEMP
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $sid = $identity.User
+    if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a temporary directory without a reparse point."
+    }
+    $owner = $dir.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier])
+    if ($owner -ne $sid -and $owner -ne $identity.Owner) {
+        throw "Unexpected owner of the temporary directory."
+    }
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        $sid, "FullControl", "ContainerInherit, ObjectInherit", "None", "Allow"))
+    $dir.SetAccessControl($acl)
+			' </dev/null || { rmdir -- "$dir"; return 1; } ;;
+		*) chmod 700 "$dir" || { rmdir -- "$dir"; return 1; } ;;
+	esac
+	REMOTE_AUTH_DIR=$dir
+}
+
 remote_upload_chunk() {
 	local uid="$1" file="$2" from="$3" to="$4" total="$5"
 	local curl_bin="${CURL_BIN:-curl}" out cfg err rc
 	local this=$((to - from + 1))
-	cfg="$(mktemp "${TMPDIR:-/tmp}/ffconv_auth_XXXXXX")" || {
-		echo "[ОШИБКА] Не удалось создать временный файл для ключа службы." >&2
-		REMOTE_HTTP_CODE="000"; return 1
-	}
+	REMOTE_HTTP_CODE=local
+	remote_private_dir || { echo "[ОШИБКА] Не удалось защитить каталог ключа службы." >&2; return 1; }
+	cfg=$(umask 077; mktemp "$REMOTE_AUTH_DIR/request_XXXXXX") || return 1
 	remote_tmp_add "$cfg"
-	# Права снимаем ДО записи ключа: между mktemp и chmod файл пуст.
-	chmod 600 "$cfg" 2>/dev/null
-	remote_curl_auth > "$cfg"
+	case "$OSTYPE" in
+		msys*|cygwin*) ;;
+		*) chmod 600 "$cfg" || { remote_tmp_rm "$cfg"; return 1; } ;;
+	esac
+	remote_curl_auth > "$cfg" || { remote_tmp_rm "$cfg"; return 1; }
 	# Файл для stderr создаётся БЕЗУСЛОВНО: перенаправление нельзя получить
 	# раскрытием переменной. `${err:+2>"$err"}` разворачивается не в редирект, а в
 	# лишний АРГУМЕНТ `2>/tmp/…`, и curl честно отвечает «URL rejected: Bad
@@ -1217,14 +1146,14 @@ remote_upload_chunk() {
 	}
 	remote_tmp_add "$err"
 	out="$( { tail -c "+$((from + 1))" "$file" 2>/dev/null | head -c "$this"; } | \
-		"$curl_bin" --config "$cfg" -sS -X PATCH \
+		"$curl_bin" -q --globoff --proto =http,https --config "$cfg" -sS -X PATCH \
 		--connect-timeout "${REMOTE_CONNECT_TIMEOUT:-10}" \
 		--max-time "${REMOTE_CHUNK_MAX_TIME:-1800}" \
 		-H "Content-Range: bytes ${from}-${to}/${total}" \
 		-H "Content-Type: application/octet-stream" \
 		--data-binary "@-" \
 		-w '\n%{http_code} %{size_upload}' \
-		"${remote_endpoint}/uploads/${uid}" 2>"$err")"
+		--url "${remote_endpoint}/uploads/${uid}" 2>"$err")"
 	rc=$?
 	remote_tmp_rm "$cfg"
 	if [ "$rc" -ne 0 ]; then
@@ -1279,8 +1208,8 @@ remote_job_body() {
 		p="${p%\}},\"subtitle_upload_id\":\"$sub_uid\"}"
 	fi
 	local body="{\"upload_id\":\"$uid\",\"op\":\"$op\",\"params\":$p"
-	body="$body,\"prefer\":\"${remote_prefer:-auto}\""
-	body="$body,\"wait_timeout\":${remote_wait_timeout:-1800}"
+	body="$body,\"prefer\":\"$(remote_json_escape "${remote_prefer:-auto}")\""
+	body="$body,\"wait_timeout\":$(remote_decimal "${remote_wait_timeout:-1800}")"
 	# overwrite_existing = yes обязан отключить дедупликацию службы: иначе
 	# «перезаписать заново» вернуло бы прежний результат с reused: true.
 	[ "$overwrite_existing" = "yes" ] && body="$body,\"no_reuse\":true"
@@ -1379,9 +1308,10 @@ remote_dry_run() {
 remote_stall_seconds() {
 	local s="${remote_stall_timeout:-900}" w="${remote_wait_timeout:-1800}"
 	[ "$s" -gt 0 ] 2>/dev/null || s=900
+	s=$((10#$s))
 	if [ "${1:-}" = "waiting_gpu" ]; then
 		case "$w" in ''|*[!0-9]*) w=1800 ;; esac
-		s=$((s + w))
+		s=$((s + 10#$w))
 	fi
 	printf '%s' "$s"
 }
@@ -1400,6 +1330,7 @@ remote_poll_seconds() {
 }
 remote_wait() {
 	local jid="$1" label="$2" polls=0 answer state
+	remote_valid_id "$jid" || return 1
 	remote_poll_seconds
 	local poll_interval="$REMOTE_POLL_INTERVAL"
 	remote_attempt_count "${REMOTE_POLL_MAX_FAILS:-}" REMOTE_POLL_MAX_FAILS 5
@@ -1450,8 +1381,9 @@ remote_wait() {
 				# длина с суммой длин файлов не совпадает по определению.
 				if [ -z "$REMOTE_RESULT_SHA256" ] && [ -z "$REMOTE_RESULT_SIZE" ]; then
 					remote_http GET "/jobs/$jid/outputs"
-					if [ "$REMOTE_HTTP_CODE" = "200" ] && 					   [ "$(remote_json_field "$REMOTE_HTTP_BODY" count)" = "1" ]; then
-						REMOTE_RESULT_SIZE="$(remote_json_field "$REMOTE_HTTP_BODY" bytes)"
+					if [ "$REMOTE_HTTP_CODE" = "200" ] && [ "$(remote_json_field "$REMOTE_HTTP_BODY" count raw)" = 1 ]; then
+						REMOTE_RESULT_SIZE="$(remote_json_field "$REMOTE_HTTP_BODY" outputs.0.bytes raw)"
+						[[ $REMOTE_RESULT_SIZE =~ ^[0-9]+$ ]] || REMOTE_RESULT_SIZE=""
 					fi
 				fi
 				show_progress_bar 100 "$label" "кодирование"; printf "\n"
@@ -1506,6 +1438,7 @@ remote_wait() {
 # происходит» неотличимы от зависания.
 remote_fetch() {
 	local jid="$1" dst="$2" label="${3:-$2}" curl_bin="${CURL_BIN:-curl}" code err why
+	remote_valid_id "$jid" || return 1
 	show_progress_bar 0 "$label" "скачивание"
 	# stderr curl'а — в файл, как в remote_http: «обрыв» без причины (DNS, TLS, отказ
 	# прокси, застой 600 с) на самой долгой сетевой фазе — диагноз, по которому
@@ -1528,11 +1461,11 @@ remote_fetch() {
 	remote_retry_delay; pause="$REMOTE_RETRY_DELAY"
 	while :; do
 		rm -f -- "$dst"
-		code="$(remote_curl_auth | "$curl_bin" --config - -sS -X GET \
+		code="$(remote_curl_auth | "$curl_bin" -q --globoff --proto =http,https --config - -sS -X GET \
 		--connect-timeout "${REMOTE_CONNECT_TIMEOUT:-10}" \
 		--speed-limit 1 --speed-time 600 \
 		-o "$dst" -w '%{http_code}' \
-		"${remote_endpoint}/jobs/${jid}/result" 2>"$err")" || code=000
+		--url "${remote_endpoint}/jobs/${jid}/result" 2>"$err")" || code=000
 		[ "$code" = 200 ] && break
 		if [ "$try" -ge "$tries" ] || ! remote_retryable_code "$code"; then
 			why="$(head -3 "$err" | tr '\n' ' ')"
@@ -1584,7 +1517,7 @@ remote_fetch() {
 # Брошенная задача продолжит держать карту, ради вежливости к которой служба
 # и построена. Поэтому DELETE шлём даже когда уходим по прерыванию.
 remote_cancel() {
-	[ -n "${1:-}" ] || return 0
+	remote_valid_id "${1:-}" || return 0
 	remote_http DELETE "/jobs/$1" >/dev/null 2>&1
 	return 0
 }

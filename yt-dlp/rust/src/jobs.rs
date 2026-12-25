@@ -126,6 +126,9 @@ fn check_audio(plan: &Plan, format: &str, probe: &Path, stop: &AtomicBool) -> Re
             entries.push(format!("{} {id}", provider.to_lowercase()))
         }
     }
+    if entries.is_empty() {
+        return Ok(ok && plan.archive.as_deref().is_some_and(nonempty));
+    }
     if let Some(path) = &plan.archive {
         append_archive(path, entries)?
     }
@@ -159,6 +162,42 @@ fn archive_contains_only_confirmed_tracks_once() {
         assert!(!check_audio(&p, "mp3", Path::new(""), &Default::default()).unwrap());
     }
     assert_eq!(lines(&archive).unwrap(), ["youtube A"]);
+    fs::write(&p.audio, "").unwrap();
+    assert!(check_audio(&p, "mp3", Path::new(""), &Default::default()).unwrap());
+    fs::write(&archive, "").unwrap();
+    assert!(!check_audio(&p, "mp3", Path::new(""), &Default::default()).unwrap());
+    fs::remove_file(&archive).unwrap();
+    assert!(!check_audio(&p, "mp3", Path::new(""), &Default::default()).unwrap());
+}
+
+fn mask_proxy(line: &str, proxy: &Proxy) -> String {
+    static URL: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+        regex_lite::Regex::new(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s]+:[^/\s]+@").unwrap()
+    });
+    let mut text = line.to_owned();
+    if proxy.auth() {
+        if let Some(url) = proxy.url() {
+            text = text.replace(&url, "[прокси]");
+        }
+        text = text.replace(&format!("{}:{}@", proxy.user, proxy.pass), "***@");
+    }
+    URL.replace_all(&text, "${1}***@").into_owned()
+}
+
+#[test]
+fn log_masks_proxy_variants() {
+    let proxy = Proxy {
+        user: "name".into(),
+        pass: "p@ss".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        mask_proxy(
+            &format!("http://{}@example.org  name:p@ss@host", "name:p%40ss"),
+            &proxy
+        ),
+        "http://***@example.org  ***@host"
+    );
 }
 
 pub struct Job {
@@ -231,11 +270,7 @@ impl Job {
                 unpack |= ["extract", "unpack", ".dll", "pyinstaller"]
                     .iter()
                     .any(|tag| lower.contains(tag));
-                let mut text = line.to_owned();
-                if let Some(url) = s.proxy.url() {
-                    text = text.replace(&url, "[прокси]")
-                }
-                self.log(text, YELLOW);
+                self.log(mask_proxy(line, &s.proxy), YELLOW);
             } else if let Some(pct) = line
                 .strip_prefix("[download]")
                 .and_then(|s| s.trim().split_once('%'))
@@ -256,7 +291,7 @@ impl Job {
                 } else {
                     WHITE
                 };
-                self.log(line, color)
+                self.log(mask_proxy(line, &s.proxy), color)
             }
         })?;
         let media = lines(&plan.media)?;

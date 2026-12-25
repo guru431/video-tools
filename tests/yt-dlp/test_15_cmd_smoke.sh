@@ -286,6 +286,15 @@ assert_not_contains "vot без перевода не зовётся" "vot-cli-l
 assert_file_exists "файл загрузки создан" "$TMP_DIR/_video_/Mock Video Title.mp4"
 
 # ══════════════════════════════════════════════════════════════
+for cookie in 1:chrome 2:firefox 3:edge; do
+    run_menu url="$YT_URL" quality=3 cookie="${cookie%:*}" translate=0 audiofmt=0 sb=0 subsvid=0
+    assert_contains "браузер $cookie" "--cookies-from-browser | ${cookie#*:}" "$SMOKE_LOG"
+done
+MOCK_ACOUNT=0 run_menu url="https://www.youtube-nocookie.com/embed/clip" quality=3 cookie=0 translate=2 ov=0.5 tv=0.9 audiofmt=0 sb=0 subsvid=0
+assert_contains "mix без исходного звука" "[1:a]volume=0.9[aout]" "$SMOKE_LOG"
+assert_not_contains "mix без обращения к отсутствующей дорожке" "[0:a]volume" "$SMOKE_LOG"
+assert_contains "проверка ошибок FFmpeg" "-nostdin | -xerror" "$SMOKE_LOG"
+
 suite "CMD yt-dlp: сквозной прогон — AI-перевод (mix)"
 # ══════════════════════════════════════════════════════════════
 run_menu url="$YT_URL" quality=3 cookie=0 translate=2 ov=0.5 tv=0.9 audiofmt=0 sb=0 subsvid=0
@@ -404,6 +413,9 @@ suite "CMD yt-dlp: провал загрузки → ненулевой код �
 # Скрипт запускают из cron/CI, и «ошибка» обязана быть видна кодом, а не только
 # цветом консоли.
 MOCK_DLP_RC=1 run_menu url="$YT_URL" quality=3 cookie=0 translate=0 audiofmt=0 sb=0 subsvid=0
+assert_eq "ошибка загрузки" 1 "$SMOKE_RC"
+MOCK_DLP_RC=1 run_menu url="$YT_URL" quality=3 cookie=0 translate=1 audiofmt=0 sb=0 subsvid=0
+assert_not_contains "при провале загрузки перевод не запускается" "vot-cli-live ARGS:" "$SMOKE_LOG"
 assert_eq "код возврата 1" "1" "$SMOKE_RC"
 assert_contains "сообщение об ошибке загрузки" "Ошибка при загрузке!" "$SMOKE_OUT"
 

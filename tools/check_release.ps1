@@ -112,6 +112,7 @@ try {
     try { $dirty = [bool](& git -C $root status --porcelain 2>$null) } catch { $dirty = $true }
 
     if ($ManifestOnly -or $Verify) {
+    Assert-Ps2Exe (Join-Path $PSScriptRoot "ps2exe.ps1")
         $manifestOld = Join-Path $root 'release-manifest.json'
         $old = Get-Content -LiteralPath $manifestOld -Raw | ConvertFrom-Json
         $builtAt = $old.source_commit

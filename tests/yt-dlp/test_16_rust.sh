@@ -6,7 +6,7 @@ suite "Video Downloader R — Windows"
 case "$OSTYPE" in
     msys*|cygwin*)
         if ! command -v cargo >/dev/null 2>&1; then
-            skip "Rust GUI" "cargo не установлен"
+            if [ "${CI:-}" = true ]; then skip_required "Rust GUI" "cargo не установлен"; else skip "Rust GUI" "cargo не установлен"; fi
         elif cargo test --locked --manifest-path "$TESTS_DIR/../yt-dlp/rust/Cargo.toml"; then
             pass "Rust GUI: cargo test --locked"
         else

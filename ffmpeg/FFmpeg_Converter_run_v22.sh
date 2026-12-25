@@ -125,6 +125,16 @@ load_ffconv_config() {
 					break
 				fi
 				[ -n "${!_vn:-}" ] || $_quiet || echo "WARN: переменная $_vn не задана" >&2
+				local marker='${'$_vn'}' replacement="${!_vn:-}" remainder
+				if [[ $replacement == *"$marker"*"$marker"* ]]; then
+					echo 'WARN: рекурсивное удвоение переменной окружения' >&2
+					value=""; break
+				fi
+				remainder="${value//"$marker"/}"
+				if (( ${#remainder} + (${#value}-${#remainder}) / ${#marker} * ${#replacement} > 1000000 )); then
+					echo 'WARN: подстановка переменных превысила допустимую длину' >&2
+					value=""; break
+				fi
 				value="${value//\$\{$_vn\}/${!_vn:-}}"
 			done
 			if [ "$_sub_guard" -eq 32 ] && [[ "$value" == *'${'*'}'* ]]; then

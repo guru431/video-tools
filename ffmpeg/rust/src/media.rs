@@ -70,7 +70,7 @@ pub fn gpu_encoder(c: &Config, stop: &AtomicBool) -> Result<String> {
             "-f",
             "lavfi",
             "-i",
-            "color=size=64x64:duration=0.1",
+            "color=size=1280x720:duration=0.1",
             "-c:v",
             &name,
             "-frames:v",
@@ -94,7 +94,7 @@ pub struct Info {
 }
 impl Info {
     pub fn parse(text: &str) -> Self {
-        let duration = Regex::new(r"Duration:\s+([0-9]+):([0-9]+):([0-9.]+)")
+        let duration = Regex::new(r"(?m)^ {0,2}Duration:\s+([0-9]+):([0-9]+):([0-9.]+)")
             .unwrap()
             .captures(text)
             .map_or(0., |m| {
@@ -103,30 +103,28 @@ impl Info {
                     + m[3].parse::<f64>().unwrap_or_default()
             });
         let bitrate = [
-            r"Stream #[^\n]*Video:[^\n]*?([0-9]+)\s*kb/s",
-            r"bitrate:\s+([0-9]+)\s*kb/s",
+            r"^ {0,4}Stream #[0-9]+:[0-9]+\S*: Video:.*?([0-9]+)\s*kb/s",
+            r"^ {0,2}Duration:.*bitrate:\s+([0-9]+)\s*kb/s",
         ]
         .iter()
         .find_map(|r| {
-            Regex::new(r)
-                .unwrap()
-                .captures(text)?
+            let pattern = Regex::new(r).unwrap();
+            text.lines()
+                .filter(|s| !s.contains("(attached pic)"))
+                .find_map(|s| pattern.captures(s))?
                 .get(1)?
                 .as_str()
                 .parse()
                 .ok()
         });
-        let audio = Regex::new(r"^Stream #\S+: Audio: ").unwrap();
+        let audio = Regex::new(r"^ {0,4}Stream #[0-9]+:[0-9]+\S*: Audio: ").unwrap();
+        let subtitle = Regex::new(r"^ {0,4}Stream #[0-9]+:[0-9]+\S*: Subtitle: ").unwrap();
         let tracks = text
             .lines()
-            .map(str::trim)
             .filter(|s| audio.is_match(s))
-            .map(String::from)
+            .map(|s| s.trim().to_owned())
             .collect();
-        let subs = text
-            .lines()
-            .filter(|s| s.trim().starts_with("Stream #") && s.contains("Subtitle:"))
-            .count();
+        let subs = text.lines().filter(|s| subtitle.is_match(s)).count();
         Self {
             duration,
             bitrate,
@@ -152,6 +150,7 @@ impl Info {
             .first()
             .and_then(|s| s.split_once("Audio: ")?.1.split_whitespace().next())
             .unwrap_or("")
+            .trim_end_matches(',')
         {
             "aac" => "m4a",
             "mp3" => "mp3",
@@ -186,6 +185,7 @@ pub fn ffmpeg(w: &Work, values: &[String], duration: f64) -> Result<()> {
     }
     let mut errors = vec![];
     let mut failed = None;
+    let mut previous = None;
     let rc = execute(&mut cmd, &w.stop, 0, |stderr, line| {
         if stderr {
             let s = line.to_ascii_lowercase();
@@ -211,7 +211,10 @@ pub fn ffmpeg(w: &Work, values: &[String], duration: f64) -> Result<()> {
             .and_then(|v| v.parse::<u64>().ok())
             && duration > 0.
         {
-            w.progress("FFmpeg", ((t as f64 / 10000.) / duration).min(99.) as u32)
+            let pct = ((t as f64 / 10000.) / duration).min(99.) as u32;
+            if previous.replace(pct) != Some(pct) {
+                w.progress("FFmpeg", pct)
+            }
         }
     })?;
     if let Some(e) = failed {
@@ -317,7 +320,7 @@ pub fn silences(w: &Work, input: &Path) -> Result<Vec<u32>> {
         w.c.get("split.silence_duration")
     );
     let mut start = None;
-    let re = Regex::new(r"silence_(start|end):\s+(-?[0-9.]+)")?;
+    let re = Regex::new(r"silence_(start|end):\s+(-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)")?;
     let rc = execute(
         command(&w.c.ff)
             .args(["-nostdin", "-nostats", "-i"])
@@ -450,16 +453,20 @@ pub struct Encoding {
     pub af: Vec<String>,
     pub signature: String,
 }
+pub fn audio_format(c: &Config) -> (&'static str, &'static str) {
+    match c.flag("audio.codec").unwrap_or("") {
+        "aac" => ("m4a", "aac"),
+        "libopus" | "opus" => ("opus", "libopus"),
+        "flac" => ("flac", "flac"),
+        "libvorbis" | "vorbis" => ("ogg", "libvorbis"),
+        _ => ("mp3", "libmp3lame"),
+    }
+}
+
 impl Encoding {
     pub fn new(c: &Config, input: &Path, hw: &str) -> Self {
         let audio_only = c.mode() == Mode::Audio;
-        let (aext, acodec) = match c.flag("audio.codec").unwrap_or("") {
-            "aac" => ("m4a", "aac"),
-            "libopus" | "opus" => ("opus", "libopus"),
-            "flac" => ("flac", "flac"),
-            "libvorbis" | "vorbis" => ("ogg", "libvorbis"),
-            _ => ("mp3", "libmp3lame"),
-        };
+        let (aext, acodec) = audio_format(c);
         let format = if audio_only { aext } else { c.container() };
         let ext = if c.mode() == Mode::Copy {
             input.extension().unwrap().to_string_lossy().into_owned()
@@ -677,7 +684,13 @@ impl Encoding {
                 let mut f = format!("subtitles='{escaped}'");
                 let style = c.get("other.subtitles_style");
                 if !style.is_empty() {
-                    f += &format!(":force_style='{}'", style.replace('\'', r"\'\''"))
+                    f += &format!(
+                        ":force_style='{}'",
+                        style
+                            .replace('\\', r"\\")
+                            .replace('\'', r"\'\''")
+                            .replace(':', r"\:")
+                    )
                 }
                 vf.push(f);
                 if let Some(pts) = pts {

@@ -268,6 +268,8 @@ rem (.youtube.com / .youtu.be). Строковое сравнение, а не f
 rem /R-regexp findstr здесь ненадёжен (ложно матчил notyoutube.com), а substring
 rem (:~-N) надёжно якорит конец. notyoutube.com и youtube.com.evil.tld отсекаются.
 if /I "!_host!"=="youtube.com"       set "platform=youtube"
+if /I "!_host!"=="youtube-nocookie.com" set "platform=youtube"
+if /I "!_host:~-21!"==".youtube-nocookie.com" set "platform=youtube"
 if /I "!_host!"=="youtu.be"          set "platform=youtube"
 if /I "!_host:~-12!"==".youtube.com" set "platform=youtube"
 if /I "!_host:~-9!"==".youtu.be"     set "platform=youtube"
@@ -806,16 +808,22 @@ if not "%translate_lang%"=="" (
             call :iso6392 "%translate_orig_lang%" _lang_orig3
             call :iso6392 "%translate_lang%" _lang_trans3
             if "%translate_mode%"=="dual_track" (
-                "!ff_cmd!" -y -i "!video_file!" -i "!trans_file!" -map 0:v -map 0:a? -map 1:a -map 0:s? -map 0:t? -c:v copy -c:a copy -c:a:!orig_a_count! !a_codec! -b:a:!orig_a_count! 192k -c:s copy -metadata:s:a:0 language=!_lang_orig3! -metadata:s:a:0 title="Original" -metadata:s:a:0 handler_name="Original" -metadata:s:a:!orig_a_count! language=!_lang_trans3! -metadata:s:a:!orig_a_count! title="AI Translation" -metadata:s:a:!orig_a_count! handler_name="AI Translation" -disposition:a:0 default "!output_file!" 2>nul
+                "!ff_cmd!" -nostdin -xerror -y -i "!video_file!" -i "!trans_file!" -map 0:v -map 0:a? -map 1:a -map 0:s? -map 0:t? -c:v copy -c:a copy -c:a:!orig_a_count! !a_codec! -b:a:!orig_a_count! 192k -c:s copy -metadata:s:a:0 language=!_lang_orig3! -metadata:s:a:0 title="Original" -metadata:s:a:0 handler_name="Original" -metadata:s:a:!orig_a_count! language=!_lang_trans3! -metadata:s:a:!orig_a_count! title="AI Translation" -metadata:s:a:!orig_a_count! handler_name="AI Translation" -disposition:a:0 default "!output_file!"
             )
             if "%translate_mode%"=="replace" (
-                "!ff_cmd!" -y -i "!video_file!" -i "!trans_file!" -map 0:v -map 1:a -map 0:s? -map 0:t? -c:v copy -c:a !a_codec! -b:a 192k -c:s copy -metadata:s:a:0 language=!_lang_trans3! -metadata:s:a:0 title="AI Translation" -metadata:s:a:0 handler_name="AI Translation" "!output_file!" 2>nul
+                "!ff_cmd!" -nostdin -xerror -y -i "!video_file!" -i "!trans_file!" -map 0:v -map 1:a -map 0:s? -map 0:t? -c:v copy -c:a !a_codec! -b:a 192k -c:s copy -metadata:s:a:0 language=!_lang_trans3! -metadata:s:a:0 title="AI Translation" -metadata:s:a:0 handler_name="AI Translation" "!output_file!"
             )
             if "%translate_mode%"=="mix" (
-                "!ff_cmd!" -y -i "!video_file!" -i "!trans_file!" -filter_complex "[0:a]volume=!translate_orig_vol![a0];[1:a]volume=!translate_trans_vol![a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]" -map 0:v -map "[aout]" -map 0:s? -map 0:t? -c:v copy -c:a !a_codec! -b:a 192k -c:s copy -metadata:s:a:0 language=!_lang_trans3! -metadata:s:a:0 title="AI Translation" -metadata:s:a:0 handler_name="AI Translation" "!output_file!" 2>nul
+	set "_mix=[0:a]volume=!translate_orig_vol![a0];[1:a]volume=!translate_trans_vol![a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]"
+	if "!orig_a_count!"=="0" (
+		echo [WARN] В видео нет звука. Использую только перевод.
+		set "_mix=[1:a]volume=!translate_trans_vol![aout]"
+	)
+                "!ff_cmd!" -nostdin -xerror -y -i "!video_file!" -i "!trans_file!" -filter_complex "!_mix!" -map 0:v -map "[aout]" -map 0:s? -map 0:t? -c:v copy -c:a !a_codec! -b:a 192k -c:s copy -metadata:s:a:0 language=!_lang_trans3! -metadata:s:a:0 title="AI Translation" -metadata:s:a:0 handler_name="AI Translation" "!output_file!"
             )
 
             set "ff_rc=!errorlevel!"
+if exist "!output_file!" for %%Z in ("!output_file!") do if "%%~zZ"=="0" set "ff_rc=1"
             if "!ff_rc!"=="0" (
                 if exist "!output_file!" (
                     set "translation_target=!video_file!"

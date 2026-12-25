@@ -11,7 +11,7 @@ rem   MOCK_FFMPEG_FAIL=1    — вернуть exit code 1 (эмуляция п�
 rem   MOCK_FFMPEG_LOG       — файл лога argv
 rem   MOCK_FFMPEG_DURATION  — длительность в баннере (по умолчанию 00:01:00.00)
 rem   MOCK_FFMPEG_BITRATE   — битрейт КОНТЕЙНЕРА в баннере (по умолчанию 2000)
-rem   MOCK_FFMPEG_VIDEO_BITRATE — битрейт ВИДЕОПОТОКА в строке Stream (по умолчанию 4523)
+rem   MOCK_FFMPEG_VIDEO_BITRATE — битрейт ВИДЕОПОТОКА в строке Stream (по умолчанию 1808)
 rem   MOCK_FFMPEG_AUDIO_CODEC   — кодек в строке Stream ... Audio (по умолчанию aac)
 rem   MOCK_FFMPEG_SILENCE       — пары silence_start/silence_end через запятую,
 rem                               например "10:20,40:50" (для silencedetect)
@@ -27,7 +27,7 @@ if defined MOCK_FFMPEG_LOG >>"%MOCK_FFMPEG_LOG%" echo %ARGS%
 
 if not defined MOCK_FFMPEG_DURATION set "MOCK_FFMPEG_DURATION=00:01:00.00"
 if not defined MOCK_FFMPEG_BITRATE  set "MOCK_FFMPEG_BITRATE=2000"
-if not defined MOCK_FFMPEG_VIDEO_BITRATE set "MOCK_FFMPEG_VIDEO_BITRATE=4523"
+if not defined MOCK_FFMPEG_VIDEO_BITRATE set "MOCK_FFMPEG_VIDEO_BITRATE=1808"
 if not defined MOCK_FFMPEG_AUDIO_CODEC   set "MOCK_FFMPEG_AUDIO_CODEC=aac"
 
 rem -version: воркер спрашивает его первым делом, чтобы понять, доступен ли ffmpeg.
@@ -43,18 +43,26 @@ rem дочерних cmd на КАЖДЫЙ вызов мока, а моков з
 rem которой пайпы убраны из production-CMD (валидация URL, expand_env).
 if not "!ARGS:-encoders=!"=="!ARGS!" (
     echo Encoders:
+    for %%E in (libx264 libx265 libsvtav1) do echo  V..... %%E            mock encoder
     if /i "%MOCK_FFMPEG_ENCODERS%"=="nvenc" (
         echo  V....D h264_nvenc            NVIDIA NVENC H.264 encoder
         echo  V....D hevc_nvenc            NVIDIA NVENC hevc encoder
+        echo  V....D av1_nvenc            NVIDIA NVENC AV1 encoder
     )
     if /i "%MOCK_FFMPEG_ENCODERS%"=="qsv" (
         echo  V....D h264_qsv              H.264 QSV encoder
         echo  V....D hevc_qsv              HEVC QSV encoder
+        echo  V....D av1_qsv              AV1 QSV encoder
     )
+    if /i not "!MOCK_FFMPEG_ENCODERS!"=="nvenc" if /i not "!MOCK_FFMPEG_ENCODERS!"=="qsv" for %%E in (!MOCK_FFMPEG_ENCODERS!) do echo  V....D %%E            mock encoder
     exit /b 0
 )
 
 rem С -v error настоящий ffmpeg печатает только ошибки, и первая — исходная.
+if defined MOCK_FFMPEG_DUMP if "%~2"=="-i" if "%~4"=="" (
+    type "!MOCK_FFMPEG_DUMP!" >&2
+    exit /b 1
+)
 if defined MOCK_FFMPEG_ERR echo !MOCK_FFMPEG_ERR!>&2
 
 rem Баннер с метаданными: реальный ffmpeg пишет его в stderr.
@@ -99,6 +107,7 @@ rem файл, а воркер справедливо проверяет публ
 rem пишем непустой контент, а не создаём 0-байтовый «успех». Разбор идёт через :find_out —
 rem SHIFT-цикл надёжнее `for %%a in (%ARGS%)`, который глобит токены и терял выход.
 set "OUT="
+set "_mux="
 goto :find_out
 :output_found
 rem Проверки — на delayed-expansion (enabledelayedexpansion включён выше), БЕЗ пайпа
@@ -110,11 +119,19 @@ if defined OUT (
     if "!OUT:~0,1!"=="-" set "_skip=1"
     if /i "!OUT!"=="null" set "_skip=1"
     if not "!OUT!"=="!OUT:pipe:=!" set "_skip=1"
-    if /i "!OUT:~-4!"==".png" for %%F in ("!OUT!") do set "OUT=%%~dpFfixture_00001.png"
+    if not defined _skip if not defined _mux (
+        set "_known="
+        for %%E in (mp4 mkv webm mov avi ts flv wmv m4v 3gp mpg mpeg m4a mp3 opus flac ogg oga mka wav aac ac3 wma png jpg jpeg bmp gif webp srt vtt ass) do for %%F in ("!OUT!") do if /i "%%~xF"==".%%E" set "_known=1"
+        if not defined _known goto :bad_mux
+    )
+    if /i "!OUT:~-4!"==".png" set "OUT=!OUT:%%05d=00001!"
     if not defined _skip >"!OUT!" echo MOCK-FFMPEG-OUTPUT
 )
 if "%MOCK_FFMPEG_FAIL%"=="1" exit /b 1
 exit /b 0
+
+:bad_mux
+exit /b 1
 
 :write_progress
 if "%~1"=="" goto :eof
@@ -138,7 +155,8 @@ rem Выход ffmpeg стоит ПОСЛЕ последнего входа, а 
 rem этого информационный вызов `ffmpeg -i <вход>` (без выходного файла) затирал сам
 rem вход строкой MOCK-FFMPEG-OUTPUT. Сброс OUT на каждом -i — паритет с bash-моком
 rem (там -i в SKIP_OPTS): `-v error -i файл` тоже не делает выходом "error".
-if /i "%~1"=="-i" (set "OUT=" & shift & shift & goto :find_out)
+if /i "%~1"=="-i" (set "OUT=" & set "_mux=" & shift & shift & goto :find_out)
+if /i "%~1"=="-f" (set "_mux=1" & shift & shift & goto :find_out)
 if /i not "%~1"=="-y" if /i not "%~1"=="-n" set "OUT=%~1"
 shift
 goto :find_out

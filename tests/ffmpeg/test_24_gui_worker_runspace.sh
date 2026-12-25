@@ -54,10 +54,10 @@ assert_contains "воркер берёт каталог из guiAppDir" '$guiApp
 assert_contains "модуль подключается по отсутствию функции, а не по пути" \
     'Get-Command Set-RemoteActive' "$worker_src"
 assert_contains "модуль ASR подключается по отсутствию функции" 'Get-Command Invoke-AsrRun' "$worker_src"
-# stderr нативных команд обязан уходить в конвейер, иначе он оседает в Streams.Error.
-for _m in "-vn -c:a copy" "fps=1/" "-f concat -safe 0"; do
-    _line=$(grep -F -- "$_m" "$WORKER" | grep -F '& $ffmpeg' | head -1)
-    assert_contains "stderr дренируется в конвейер: $_m" '2>&1 | ForEach-Object' "$_line"
+assert_contains "stderr читается независимо от цикла отмены" '$child.StandardError.ReadToEndAsync()' "$worker_src"
+for _m in "'-vn','-c:a','copy'" "fps=1/" "'-f','concat','-safe','0'"; do
+    _line=$(grep -F -- "$_m" "$WORKER" | grep -F 'Invoke-FFmpegProcess' | head -1)
+    assert_contains "stderr выводится через хост: $_m" '| ForEach-Object { Write-Host' "$_line"
 done
 
 if [ -z "$PS_BIN" ]; then

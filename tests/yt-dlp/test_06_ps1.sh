@@ -44,14 +44,14 @@ assert_contains "тестовый guard (YTDLP_TEST)"     "if (\$env:YTDLP_TEST 
 assert_contains "config override (YTDLP_CONFIG)"  'if ($env:YTDLP_CONFIG)'         "$src"
 # F9: ffmpeg резолвится рядом со скриптом, не только PATH.
 assert_contains "ffmpeg резолвер \$ffmpegBin"     '$ffmpegLocal = Join-Path $scriptDir "ffmpeg.exe"' "$src"
-assert_contains "мерж через \$ffmpegBin"          '& $ffmpegBin @ffArgs'           "$src"
+assert_contains "мерж через \$ffmpegBin"          '& $ffmpegBin -nostdin -xerror -v error @ffArgs'           "$src"
 
 # Существующие инварианты GUI (перенесены из прошлой версии).
 assert_not_contains "нет массового Stop-Process yt-dlp"  'Get-Process -Name "yt-dlp"'  "$src"
 null_cnt=$(grep -cF '$global:downloadProcess = $null' "$DLP_PS1")
 assert_eq "downloadProcess обнуляется только в init"  "1"  "$null_cnt"
 assert_contains "guard перед WaitForExit"  'if ($proc) { $proc.WaitForExit(); $exitCode = $proc.ExitCode }'  "$src"
-assert_contains "merge: проверка LASTEXITCODE"  '$LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $outputFile)'  "$src"
+assert_contains "merge: проверка LASTEXITCODE"  '$LASTEXITCODE -eq 0 -and [IO.File]::Exists($outputFile) -and (Get-Item -LiteralPath $outputFile).Length -gt 0'  "$src"
 assert_contains "vot stderr ReadToEndAsync (нет deadlock)"  "ReadToEndAsync()"  "$src"
 assert_contains "qualityMap audio=0"  '"audio" = 0'  "$src"
 assert_contains "translate исключает audio (qi>=1)"  '$qi -ge 1 -and $qi -le 6'  "$src"

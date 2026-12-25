@@ -185,6 +185,9 @@ assert_eq "\${1ABC} остаётся литералом" 'subtitles_style=${1ABC
 assert_contains "недопустимое имя → WARN" "недопустимое имя переменной окружения" "$env_out"
 assert_eq "допустимое имя по-прежнему подставляется" "dry_run=yes" \
     "$(printf '%s\n' "$env_out" | grep '^dry_run=' | head -1)"
+printf '[video]\r\ncodec = +pre${FF_T_LITERAL}/end\r\n' > "$TMP_DIR/config.ini"
+literal=$(FF_T_LITERAL='a%PATH%&b' cmd //c "$WIN_RUN --print-config" < /dev/null 2>&1 | tr -d '\r')
+assert_contains "значение окружения не раскрывается как команда CMD" 'video_codec=:+:prea%PATH%&b/end' "$literal"
 # Растущая самоссылка: значение меняется на каждом шаге, и проверка «подстановка
 # обязана менять значение» цикл не останавливала. Потолок — 32 подстановки, как в
 # SH и PS1: результат тот же, что у них, — ${…} и 32 хвоста.

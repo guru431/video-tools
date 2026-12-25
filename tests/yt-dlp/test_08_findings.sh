@@ -132,7 +132,7 @@ cat > "$WORK/bin/ffmpeg" <<FFEOF
 #!/bin/bash
 echo "\$@" >> "$FF_LOG"
 for last in "\$@"; do :; done
-touch "\$last" 2>/dev/null
+printf data > "\$last" 2>/dev/null
 exit 0
 FFEOF
 chmod +x "$WORK/bin/ffmpeg"
@@ -203,7 +203,7 @@ cat > "$W2/bin/ffmpeg" <<FFEOF
 #!/bin/bash
 echo "\$@" >> "$FF2_LOG"
 for last in "\$@"; do :; done
-touch "\$last" 2>/dev/null
+printf data > "\$last" 2>/dev/null
 exit 0
 FFEOF
 cat > "$W2/bin/ffprobe" <<'FPEOF'
@@ -248,6 +248,7 @@ OUT=$(
         bash "$SH_SCRIPT" --config "$CFG" --quality 720 "https://youtube.com/watch?v=abc" 2>&1
 )
 RC14=$?
+assert_eq "F14: пустой манифест → exit 1" 1 "$RC14"
 assert_contains "F14: пустой манифест → явная ошибка" "не сообщил ни одного медиафайла" "$OUT"
 rm -f "$CFG"; rm -rf "$W2"
 
@@ -425,7 +426,7 @@ cat > "$W4/bin/ffmpeg" <<FFEOF
 #!/bin/bash
 echo "\$@" >> "$FF4_LOG"
 for last in "\$@"; do :; done
-touch "\$last" 2>/dev/null
+printf data > "\$last" 2>/dev/null
 exit 0
 FFEOF
 # ffprobe сообщает ДВЕ оригинальные аудиодорожки.

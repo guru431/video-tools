@@ -90,6 +90,62 @@ for d in "${docs[@]}"; do
 done
 assert_empty "нет markdown-ссылок в никуда" "$broken_links"
 
+# Compute the heading IDs once for all files. Work in bytes on both BSD awk
+# and gawk so that the Cyrillic case map is independent of installed locales.
+bad_anchors=$(LC_ALL=C awk '
+function lower(s,    i,c,out) {
+    for(i=1;i<=length(s);i++) {
+        c=substr(s,i,1)
+        if(c=="\320" || c=="\321") {
+            c=substr(s,i++,2)
+            if(c in ru) c=ru[c]
+        }
+        out=out tolower(c)
+    }
+    return out
+}
+function canonical(s,    a,n,i,j,b,r) {
+    n=split(s,a,"/"); j=0
+    for(i=1;i<=n;i++) {
+        if(a[i]=="" || a[i]==".") continue
+        if(a[i]=="..") {j--; continue}
+        b[++j]=a[i]
+    }
+    for(i=1;i<=j;i++) r=r "/" b[i]
+    return r
+}
+BEGIN {
+    upper="АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
+    small="абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+    for(i=1;i<=length(upper);i+=2) ru[substr(upper,i,2)]=substr(small,i,2)
+}
+FNR==1 {doc=canonical(FILENAME); fenced=0; dir=doc; sub(/[^/]+$/,"",dir)}
+/^[ \t]*(```|~~~)/ {fenced=!fenced; next}
+fenced {next}
+{
+    sub(/\r$/,"")
+    if ($0 ~ /^#{1,6} /) {
+        s=$0; sub(/^#+ +/,"",s); sub(/ +#*$/,"",s)
+        gsub(/<[^>]+>|—|–|«|»|→|↔|…|“|”|№|·/,"",s)
+        gsub(/[^a-zA-Z0-9_ \200-\377-]/,"",s)
+        gsub(/ /,"-",s)
+        base=doc "#" lower(s); slug=base
+        for(i=1;slug in ids;i++) slug=base "-" i
+        ids[slug]=1
+    }
+    s=$0
+    while(match(s,/\]\(([^():# ]*\.md)?#[^ )]+\)/)) {
+        link=substr(s,RSTART+2,RLENGTH-3); s=substr(s,RSTART+RLENGTH)
+        split(link,a,"#")
+        target=(a[1]==""?doc:canonical(dir a[1])) "#" a[2]
+        refs[target]=FILENAME ":" FNR " " link
+    }
+}
+END {for(k in refs) if(!(k in ids)) print refs[k]}
+' "${docs[@]}") || fail "разбор якорей" "успех" "ошибка awk"
+assert_empty "локальные якоря ведут к заголовкам" "$bad_anchors"
+
+
 # ══════════════════════════════════════════════════════════════
 suite "пути в inline-коде и командах документации существуют"
 # ══════════════════════════════════════════════════════════════

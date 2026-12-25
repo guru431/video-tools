@@ -17,7 +17,8 @@
 		$startMs, $endMs = foreach ($field in @('start', 'end')) {
 			$stamp = $timing.Groups[$field].Value.Replace(',', '.')
 			if (($stamp.Split(':')).Count -eq 2) { $stamp = "00:$stamp" }
-			[TimeSpan]::Parse($stamp, $culture).TotalMilliseconds
+			$h,$m,$s = $stamp.Split(':')
+			(3600 * [double]$h + 60 * [double]$m + [double]::Parse($s,$culture)) * 1000
 		}
 		if ($startMs -ge $upperBound -or $endMs -le $lowerBound) { continue }
 		$newStart = ([Math]::Max($startMs, $lowerBound) - $lowerBound) / $Speed

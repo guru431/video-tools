@@ -6,7 +6,7 @@ case "$OSTYPE" in
     msys*|cygwin*)
         project="$TESTS_DIR/../ffmpeg/rust"
         if ! command -v cargo >/dev/null 2>&1; then
-            skip "Video Converter R" "cargo не установлен"
+            if [ "${CI:-}" = true ]; then skip_required "Video Converter R" "cargo не установлен"; else skip "Video Converter R" "cargo не установлен"; fi
         elif cargo test --locked --manifest-path "$project/Cargo.toml"; then
             pass "Video Converter R: cargo test --locked"
         else

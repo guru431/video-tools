@@ -7,7 +7,7 @@
 #   MOCK_FFMPEG_ENCODERS=qsv   — вернуть "qsv" при -encoders
 #   MOCK_FFMPEG_ENCODERS=       — пустой список (по умолчанию)
 #   MOCK_FFMPEG_FAIL=1         — вернуть exit code 1
-#   MOCK_FFMPEG_LOG=           — путь к файлу лога (по умолчанию /tmp/mock_ffmpeg_calls.txt)
+#   MOCK_FFMPEG_LOG=           — путь к файлу лога (только при заданном пути)
 #   MOCK_FFMPEG_SILENCE="10:12 25:27" — при -af silencedetect эмитить пары
 #                                       silence_start/silence_end (секунды)
 #   MOCK_FFMPEG_NO_AUDIO=1     — в выводе -i нет строки Stream … Audio
@@ -15,7 +15,7 @@
 #   MOCK_FFMPEG_SUBS=N         — в выводе -i N дорожек «Stream … Subtitle»
 # ============================================================
 
-LOG_FILE="${MOCK_FFMPEG_LOG:-/tmp/mock_ffmpeg_calls.txt}"
+LOG_FILE="${MOCK_FFMPEG_LOG:-}"
 ENCODERS="${MOCK_FFMPEG_ENCODERS:-}"
 FAIL="${MOCK_FFMPEG_FAIL:-0}"
 BITRATE="${MOCK_FFMPEG_BITRATE:-2000}"
@@ -27,14 +27,14 @@ DURATION="${MOCK_FFMPEG_DURATION:-00:01:00.00}"
 AUDIO_CODEC="${MOCK_FFMPEG_AUDIO_CODEC:-aac}"
 
 # Записать полный вызов в лог
-echo "$@" >> "$LOG_FILE"
+[ -z "$LOG_FILE" ] || echo "$@" >> "$LOG_FILE"
 
 # Если -encoders — вернуть список кодеков
 if [[ "$*" == *"-encoders"* ]]; then
     echo "Encoders:"
-    echo " V..... libx264"
-    echo " V..... libx265"
-    echo " V..... libsvtav1"
+    echo " V..... libx264            mock encoder"
+    echo " V..... libx265            mock encoder"
+    echo " V..... libsvtav1            mock encoder"
     # Настоящие имена, а не "${ENCODERS}_example": скрипт обязан искать КОНКРЕТНЫЙ
     # энкодер (h264_nvenc), а на фиктивном имени такую проверку не написать —
     # мок удовлетворял только подстрочному grep -q nvenc.
@@ -42,9 +42,9 @@ if [[ "$*" == *"-encoders"* ]]; then
     # явный список ("h264_nvenc hevc_nvenc") — чтобы проверять отсутствие av1_nvenc.
     case "$ENCODERS" in
         "") ;;
-        nvenc) echo " V....D h264_nvenc"; echo " V....D hevc_nvenc"; echo " V....D av1_nvenc" ;;
-        qsv)   echo " V....D h264_qsv";   echo " V....D hevc_qsv";   echo " V....D av1_qsv" ;;
-        *)     for _e in $ENCODERS; do echo " V....D $_e"; done ;;
+        nvenc) echo " V....D h264_nvenc            mock encoder"; echo " V....D hevc_nvenc            mock encoder"; echo " V....D av1_nvenc            mock encoder" ;;
+        qsv)   echo " V....D h264_qsv            mock encoder";   echo " V....D hevc_qsv            mock encoder";   echo " V....D av1_qsv            mock encoder" ;;
+        *)     for _e in $ENCODERS; do echo " V....D $_e            mock encoder"; done ;;
     esac
     exit 0
 fi
@@ -57,6 +57,7 @@ fi
 
 # С -v error настоящий ffmpeg печатает только ошибки, и первая — исходная: по ней
 # распознавание называет причину сбоя извлечения звука.
+if [ -n "${MOCK_FFMPEG_DUMP:-}" ] && [ "$#" = 3 ] && [ "$2" = -i ]; then cat "$MOCK_FFMPEG_DUMP" >&2; exit 1; fi
 [ -n "${MOCK_FFMPEG_ERR:-}" ] && printf '%s\n' "$MOCK_FFMPEG_ERR" >&2
 
 # При наличии -i — всегда выводить медиа-информацию в stderr

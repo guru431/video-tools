@@ -154,12 +154,7 @@ impl Work {
         };
         let (_, list) = capture(&c.ff, &["-hide_banner", "-encoders"], 5, &self.stop)?;
         let audio = if c.mode() == Mode::Audio {
-            match c.flag("audio.codec") {
-                Some("opus") => Some("libopus"),
-                Some("vorbis") => Some("libvorbis"),
-                Some("mp3") => Some("libmp3lame"),
-                s => s,
-            }
+            Some(audio_format(c).1)
         } else {
             c.flag("audio.codec")
         };
@@ -329,14 +324,19 @@ impl Work {
             }
         }
         for (i, p) in files.iter().enumerate() {
-            self.check()?;
+            if self.check().is_err() {
+                sum.left = files.len() - i;
+                break;
+            }
             let label = p.file_name().unwrap().to_string_lossy();
             let _ = self
                 .tx
                 .send(Event::File(i + 1, files.len(), label.to_string()));
             self.log(&format!("[{}/{}] {}", i + 1, files.len(), p.display()));
             let stem = base(c, p);
-            let result = if collisions.contains(&i) {
+            let result = if collisions.contains(&i)
+                && !matches!(mode, Mode::Video | Mode::Audio | Mode::Copy)
+            {
                 Err(anyhow::anyhow!(
                     "Совпадают имена выходов. Включите save_old_extension"
                 ))
@@ -346,10 +346,14 @@ impl Work {
                     Mode::Extract => self.extract(p, &stem, &probes[&i]),
                     Mode::Sheet | Mode::Frames => self.frames(p, &stem),
                     Mode::Asr => asr.as_ref().unwrap().file(&self, p, &stem),
-                    _ => self.convert(p, &stem, &hw, remote.as_ref()),
+                    _ => self.convert(p, &stem, &hw, remote.as_ref(), collisions.contains(&i)),
                 }
             };
-            self.check()?;
+            if result.is_err() && self.check().is_err() {
+                sum.left = files.len() - i;
+                break;
+            }
+            let finished = result.is_ok();
             match result {
                 Ok(None) => {
                     sum.skipped += 1;
@@ -384,7 +388,9 @@ impl Work {
                 }
             }
             let _ = self.tx.send(Event::Counts(sum.ok, sum.failed, sum.skipped));
-            self.progress("Обработано", 100);
+            if finished {
+                self.progress("Обработано", 100);
+            }
         }
         sum.fallback = self.fallback.get();
         self.log(&format!(
@@ -622,6 +628,7 @@ impl Work {
         stem: &Path,
         hw: &str,
         remote: Option<&Remote>,
+        collision: bool,
     ) -> Result<Option<Vec<PathBuf>>> {
         let c = &self.c;
         let mut enc = Encoding::new(c, p, hw);
@@ -644,6 +651,10 @@ impl Work {
         if manifest.complete && !c.overwrite() {
             return Ok(None);
         }
+        ensure!(
+            !collision,
+            "Совпадают имена выходов. Включите save_old_extension"
+        );
         // v22 keeps an existing decodable output even when settings changed.
         // Check before probing or uploading the source on thin clients.
         let first = if c.flag("split.start").map(seconds).transpose()?.unwrap_or(0) > 0 {
@@ -712,7 +723,9 @@ impl Work {
             enc.encode(self, p, &info, *clip, sub.as_ref(), tmp)?;
         }
         stage.commit(self, || manifest.save(p, &enc.signature, &outputs))?;
-        manifest.clean(self, stem, &enc.ext, &outputs)?;
+        if let Err(e) = manifest.clean(self, stem, &enc.ext, &outputs) {
+            self.log(&format!("Не удалось очистить прежние результаты: {e:#}"))
+        }
         Ok(Some(outputs))
     }
 }

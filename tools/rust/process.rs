@@ -46,9 +46,11 @@ impl Tree {
     }
     fn stop(&self, child: &mut Child) {
         if self.0.is_null() || unsafe { TerminateJobObject(self.0, 1) } == 0 {
-            let _ = command(Path::new("taskkill.exe"))
-                .args(["/PID", &child.id().to_string(), "/T", "/F"])
-                .output();
+            if let Ok(path) = crate::system_binary(r"System32\taskkill.exe") {
+                let _ = command(&path)
+                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .output();
+            }
             let _ = child.kill();
         }
         let _ = child.wait();

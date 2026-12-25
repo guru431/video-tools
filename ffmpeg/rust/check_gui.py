@@ -368,7 +368,7 @@ class Service(BaseHTTPRequestHandler):
         self.request_body()
         server = self.server
         if self.path == "/speech/limits":
-            self.reply(dict(max_seconds=server.limit, job_timeout_sec=60, max_bytes=2000000,
+            self.reply(dict(max_seconds=server.limit, job_timeout_sec=60, max_bytes=0,
                             device="cpu", languages=["ru"], diarization=True))
         elif self.path == "/v1/capabilities":
             self.reply(dict(args_version=2, limits=dict(chunk_size=13001),
@@ -376,7 +376,7 @@ class Service(BaseHTTPRequestHandler):
         elif self.path == "/v1/uploads/u":
             self.reply(dict(received=len(server.upload)))
         elif self.path == "/v1/uploads/u/probe":
-            self.reply(dict(duration=2.4))
+            self.reply(dict(duration=2.4), 404 if getattr(server, "conflict", False) else 200)
         elif self.path == "/v1/jobs/job":
             self.reply(dict(state=server.state, progress=50))
         elif self.path == "/v1/jobs/job/outputs":
@@ -394,7 +394,16 @@ class Service(BaseHTTPRequestHandler):
         if self.server.interrupt and start > 0:
             self.reply({}, 400)
             return
+        if getattr(self.server, "partial", False):
+            self.server.partial = False
+            self.server.upload += data[:len(data)//2]
+            self.reply(b"\xff", 503)
+            return
         self.server.upload += data
+        if getattr(self.server, "lost_ack", False):
+            self.server.lost_ack = False
+            self.reply({}, 409)
+            return
         self.reply(dict(received=len(self.server.upload)))
 
     def do_POST(self):
@@ -404,7 +413,7 @@ class Service(BaseHTTPRequestHandler):
             assert b"fLaC" in data and b"whisperx" in data
             server.asr += 1
             if server.asr == 1:
-                self.reply({}, 503)
+                self.reply(b"\xff", 503)
             else:
                 self.reply((FIX / "basic.json").read_bytes(), server.asr_code)
         elif self.path == "/v1/uploads":
@@ -413,12 +422,12 @@ class Service(BaseHTTPRequestHandler):
             self.reply(dict(upload_id="u"))
         elif self.path == "/v1/uploads/u/complete":
             assert json.loads(data) == dict(size=len(server.upload), sha256=hashlib.sha256(server.upload).hexdigest())
-            self.reply(dict(status="complete"))
+            self.reply(dict(status="complete"), 409 if getattr(server, "conflict", False) else 200)
         elif self.path == "/v1/jobs":
             job = json.loads(data)
             assert job["upload_id"] == "u" and job["params"]["codec"] == "h264"
             server.jobs.append(job)
-            self.reply(dict(job_id="job"))
+            self.reply(dict(job_id=getattr(server, "jid", "job")))
         else:
             self.reply({}, 404)
 
@@ -445,14 +454,16 @@ def services(root, run, video):
             remote = ("[options]\noverwrite_existing=yes\n[remote]\nenabled=yes\n"
                       f"endpoint={url}/v1/\napi_key=test-only\n")
             run(remote, "--dry-run")
-            command = remote.replace("api_key=test-only", "api_key_command=Write-Output 'test-only'")
+            command = remote.replace("api_key=test-only", "api_key_command=if ('я' -eq [char]1103) { Write-Output 'test-only' }")
             assert "test-only" not in run(command, "--dry-run")
             assert not server.created
             previous = (out / video.name).read_bytes()
             run(remote, rc=1)
             assert len(server.upload) == 13001
             server.interrupt = False
+            server.partial = server.lost_ack = True
             run(remote, rc=1)
+            assert not server.partial and not server.lost_ack
             assert server.upload == video.read_bytes() and server.created == 1
             assert (out / video.name).read_bytes() == previous
             assert len(server.jobs) == 1
@@ -460,6 +471,13 @@ def services(root, run, video):
             assert "Возобновление" in run(remote)
             assert len(server.jobs) == 1 and not list(root.rglob("*.ffconv.upload"))
             assert (out / video.name).read_bytes() == video.read_bytes()
+            server.conflict = True
+            run(remote, rc=1)
+            assert not list(root.rglob("*.ffconv.upload"))
+            server.conflict = False
+            for server.jid in (".", "../uploads/x"):
+                assert "job_id" in run(remote, rc=1)
+            server.jid = "job"
             server.caps = 403
             assert "Локальная обработка не началась" in run(remote + "on_failure=local\n", rc=1)
             server.caps = 200

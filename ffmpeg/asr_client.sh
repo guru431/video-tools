@@ -161,10 +161,10 @@ asr_curl_args() {
 	ASR_CURL_ARGS=(-sS --connect-timeout 10 --max-time "$(( ASR_LIM_JOB_TIMEOUT + 300 + (bytes + 124999) / 125000 ))")
 	asr_tls_args "$base"
 	[ ${#ASR_TLS_ARGS[@]} -gt 0 ] && ASR_CURL_ARGS+=("${ASR_TLS_ARGS[@]}")
-	ASR_CURL_ARGS+=(-F "file=@${part};type=audio/flac" -F "model=whisperx"
-		-F "language=${asr_language}" -F "diarize=${diar}")
-	[ -n "${asr_num_speakers:-}" ] && ASR_CURL_ARGS+=(-F "num_speakers=${asr_num_speakers}")
-	ASR_CURL_ARGS+=(-o "$out" -w '%{http_code}' "${base}/speech/transcriptions")
+	ASR_CURL_ARGS+=(-F "file=@${part};type=audio/flac" --form-string "model=whisperx"
+		--form-string "language=${asr_language}" --form-string "diarize=${diar}")
+	[ -n "${asr_num_speakers:-}" ] && ASR_CURL_ARGS+=(--form-string "num_speakers=${asr_num_speakers}")
+	ASR_CURL_ARGS+=(-o "$out" -w '%{http_code}' --url "${base}/speech/transcriptions")
 	return 0
 }
 
@@ -294,7 +294,7 @@ asr_curl_run() {
 	shift
 	asr_escape_dq "${asr_api_key:-}"
 	out="$(cd "$dir" && printf 'header = "Authorization: Bearer %s"\n' "$ASR_ESCAPED" \
-		| "${CURL_BIN:-curl}" --config - "$@" 2>curl.err)"
+		| "${CURL_BIN:-curl}" -q --globoff --proto =http,https --config - "$@" 2>curl.err)"
 	ASR_CURL_RC=$?
 	ASR_HTTP_CODE="$out"
 	case "$ASR_HTTP_CODE" in ''|*[!0-9]*) ASR_HTTP_CODE="000" ;; esac
@@ -313,10 +313,11 @@ asr_select_endpoint() {
 	asr_split_endpoints "${asr_endpoint:-}"
 	for (( i = 0; i < ${#ASR_ENDPOINTS[@]}; i++ )); do
 		u="${ASR_ENDPOINTS[i]}"
+		case "$u" in http://*) echo "[ПРЕДУПРЕЖДЕНИЕ] $u — открытый http: ключ и звук идут по сети незашифрованными." ;; esac
 		asr_tls_args "$u"
 		rm -f "$ASR_RUN_DIR/limits.json"
 		asr_curl_run "$ASR_RUN_DIR" -sS --connect-timeout 5 --max-time 15 \
-			${ASR_TLS_ARGS[@]+"${ASR_TLS_ARGS[@]}"} -o limits.json -w '%{http_code}' "$u/speech/limits"
+			${ASR_TLS_ARGS[@]+"${ASR_TLS_ARGS[@]}"} -o limits.json -w '%{http_code}' --url "$u/speech/limits"
 		if [ "$ASR_CURL_RC" = "90" ]; then
 			ASR_STOP_REASON="сертификат $u не совпал с закреплённым ключом [asr] pinned_pubkey (curl 90) — соединение оборвано"
 			return 1
@@ -423,7 +424,7 @@ asr_transcribe_part() {
 	asr_classify "$ASR_CURL_RC" "$ASR_HTTP_CODE" "$ASR_RUN_DIR/$resp"
 	if [ "$ASR_OUTCOME" = "ok" ]; then
 		local kind
-		if ! kind=$(remote_json_field "$(< "$ASR_RUN_DIR/$resp")" segments type) || [ "$kind" != array ]; then
+		if ! kind=$(remote_json_read segments type < "$ASR_RUN_DIR/$resp") || [ "$kind" != array ]; then
 			ASR_OUTCOME="file"; ASR_REASON="в ответе сервера нет массива segments"
 		fi
 	fi
@@ -475,9 +476,6 @@ asr_preflight() {
 				return 1 ;;
 		esac
 	fi
-	case "$ASR_BASE" in
-		http://*) echo "[ПРЕДУПРЕЖДЕНИЕ] $ASR_BASE — открытый http: ключ и звук идут по сети незашифрованными." ;;
-	esac
 	# Без учёта регистра — как .ps1, который приводит значение к нижнему.
 	if [ "${asr_diarize:-yes}" = "yes" ]; then
 		case "$ASR_LIM_DIARIZATION" in
@@ -695,15 +693,14 @@ asr_render() {
 asr_restore_transcript() (
 	local input="$1" out work body chunks chunk response offset first_len=0
 	local -a pairs=()
+	case "$input" in /*|[A-Za-z]:[\\/]*) ;; *) input="./$input" ;; esac
 	case "$input" in *.asr.json) ;; *) echo "Ожидается файл .asr.json" >&2; exit 1 ;; esac
 	[ -r "$input" ] || exit 1
 	out="${input%.asr.json}.txt"
 	[ ! -e "$out" ] || { echo "Файл уже существует: $out" >&2; exit 1; }
 	work=$(mktemp -d "${out}.restore.XXXXXX") || exit 1
 	trap 'rm -rf -- "$work"' EXIT
-	body=$(< "$input")
-	body="${body//$'\n'/ }"
-	if ! chunks=$(remote_json_field "$body" chunks type); then
+	if ! chunks=$(remote_json_read chunks type < "$input"); then
 		echo "Некорректный JSON: $input" >&2; exit 1
 	fi
 	if [ "$chunks" = array ]; then
@@ -716,9 +713,9 @@ asr_restore_transcript() (
 			local part="$work/${#pairs[@]}.json"
 			printf '%s\n' "$response" > "$part" || exit 1
 			pairs+=("$part" "$offset")
-		done < <(remote_json_field "$body" chunks elements)
+		done < <(remote_json_read chunks elements < "$input")
 	else
-		[ "$(remote_json_field "$body" segments type)" = array ] || exit 1
+		[ "$(remote_json_read segments type < "$input")" = array ] || exit 1
 		pairs=("$input" 0)
 	fi
 	[ "${#pairs[@]}" -gt 0 ] || exit 1
@@ -760,8 +757,8 @@ asr_file() {
 	local full_path="$1" name="${1##*/}"
 	if [ "$dest_inside_source" = "yes" ]; then
 		canon_path "$full_path"
-		case "$CANON_PATH" in
-			"$canon_destination"/*)
+		collision_key "$CANON_PATH"; case "$COLLISION_KEY" in
+			"${canon_destination%/}"/*)
 				log_msg "SKIP" "внутри каталога назначения (собственный выход): $name"
 				put_result "skip"
 				return 0 ;;
@@ -806,11 +803,8 @@ asr_file() {
 
 	# Длительность и звук — тот же разбор `ffmpeg -i`, что у конвертера.
 	local media_info audio_tracks=0
-	media_info=$("$ffmpeg" -nostdin -i "$full_path" 2>&1)
-	parse_media_info "$media_info"
-	while IFS= read -r line; do
-		[[ $line == *"Stream #"*"Audio:"* ]] && audio_tracks=$((audio_tracks + 1))
-	done <<< "$media_info"
+	probe_media "$full_path"
+	audio_tracks=$MI_AUDIO
 	if [ "$audio_tracks" -lt "${asr_audio_track:-1}" ]; then
 		log_msg "FAIL" "$name: нет звуковой дорожки №${asr_audio_track:-1}"
 		put_result "fail"
@@ -852,14 +846,14 @@ asr_file() {
 		printf -v part 'part_%03d.flac' "$i"; printf -v resp 'resp_%03d.json' "$i"
 		tlen="$len"; [ "$i" -eq $(( n - 1 )) ] && tlen=""
 		asr_extract_args "$full_path" "$off" "$tlen" "$n" "$ASR_RUN_DIR/$part"
-		if ! "$ffmpeg" "${ASR_FF_ARGS[@]}" 2>"$ASR_RUN_DIR/ffmpeg.err" || [ ! -s "$ASR_RUN_DIR/$part" ]; then
+		if ! run_ffmpeg_cancellable "${ASR_FF_ARGS[@]}" 2>"$ASR_RUN_DIR/ffmpeg.err" || [ ! -s "$ASR_RUN_DIR/$part" ]; then
 			asr_first_line "$ASR_RUN_DIR/ffmpeg.err"
 			log_msg "FAIL" "$name: не удалось извлечь звук (часть $((i + 1))/$n)${ASR_LINE:+: $ASR_LINE}"
 			asr_file_cleanup; put_result "fail"
 			return 0
 		fi
 		psz="$(file_size "$ASR_RUN_DIR/$part")"
-		if [ -n "$ASR_LIM_MAX_BYTES" ] && [ "$psz" -gt "$ASR_LIM_MAX_BYTES" ]; then
+		if [ "${ASR_LIM_MAX_BYTES:-0}" -gt 0 ] && [ "$psz" -gt "$ASR_LIM_MAX_BYTES" ]; then
 			log_msg "FAIL" "$name: часть $((i + 1))/$n больше предела сервера ($ASR_LIM_MAX_BYTES байт)"
 			asr_file_cleanup; put_result "fail"
 			return 0
@@ -899,7 +893,7 @@ asr_file() {
 		asr_file_cleanup; put_result "fail"
 		return 0
 	fi
-	local backup_json="$ASR_TMP_JSON.bak" published=no
+	local backup_json="$ASR_TMP_JSON.bak" published=no publishing_asr=yes
 	if [ ! -e "$out_json" ] || { [ "$overwrite_existing" = yes ] && cp -p -- "$out_json" "$backup_json"; }; then
 		if [ ! -d "$out_json" ] && mv -f -- "$ASR_TMP_JSON" "$out_json"; then
 			if { [ "$overwrite_existing" = yes ] || [ ! -e "$out_txt" ]; } && [ ! -d "$out_txt" ] && mv -f -- "$ASR_TMP_TXT" "$out_txt"; then
@@ -913,6 +907,7 @@ asr_file() {
 			rm -f -- "$backup_json"
 		fi
 	fi
+	publishing_asr=no
 	if [ "$published" = yes ] && [ -f "$out_json" ] && [ -f "$out_txt" ]; then
 		rm -f -- "$backup_json"
 		now_s; el=$(( NOW_S - started ))

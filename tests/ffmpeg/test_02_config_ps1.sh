@@ -37,7 +37,10 @@ command -v pwsh &>/dev/null && PS_CMD="pwsh"
 # вместо '^\[([^\]]+)\]$' и потерянный .Trim() на возврате. Из-за этого сьюит
 # «PS1 vs Bash: паритет» сравнивал КОПИЮ с настоящим bash-парсером — то есть
 # не мог обнаружить расхождение, ради которого существовал.
-RUN_PS1="$PROJECT_DIR/ffmpeg/FFmpeg_Converter_run_v22.ps1"
+PARSER_DIR=$(mktemp -d "${TMPDIR:-/tmp}/ffmpeg_parser_XXXXXX") || exit 1
+trap 'rm -rf "$PARSER_DIR"' EXIT
+cp "$PROJECT_DIR"/ffmpeg/FFmpeg_Converter_run_v22.* "$PARSER_DIR/" || exit 1
+RUN_PS1="$PARSER_DIR/FFmpeg_Converter_run_v22.ps1"
 if [ ! -f "$RUN_PS1" ]; then
     suite "PowerShell config parsing"
     fail "production-скрипт на месте" "$RUN_PS1" "файл не найден — тест проверял бы копию, а не production"
@@ -171,7 +174,7 @@ EOF
 # Загружаем bash read_config. Имя файла менялось v11→v22 — берём первое существующее,
 # иначе тест бесшумно пропускает сравнение и даёт ложный fail на пустых значениях.
 RUN_SH=""
-for cand in "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_run_v22.sh" "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_run.sh"; do
+for cand in "$PARSER_DIR/FFmpeg_Converter_run_v22.sh" "$PROJECT_DIR/ffmpeg/FFmpeg_Converter_run.sh"; do
     [ -f "$cand" ] && RUN_SH="$cand" && break
 done
 if [ -n "$RUN_SH" ]; then

@@ -63,7 +63,7 @@ printf '%s' '{"asr_ver":"x\u0000y","segments":[{"start":0,"text":"\u0000","speak
         printf '{"start":%d.25,"end":%d.9,"text":" r%d \\u0434 \\"q\\"","speaker":"SPEAKER_0%d","confidence":0.%d,"words":[]}' \
             "$_i" "$_i" "$_i" $(( _i % 3 )) $(( _i % 10 ))
     done
-    printf '],"stages":{"transcribe":{"status":"ok"},"diarize":{"status":"failed"}},"warnings":["w"],"audio_seconds":2000.5,"processing_seconds":999.9}'
+    printf '],"stages":{"transcribe":{"status":"failed"},"diarize":{"status":"failed"}},"warnings":["w"],"audio_seconds":2000.5,"processing_seconds":999.9}'
 } > "$WORK/big.json"
 
 # ── .sh ──
@@ -154,5 +154,8 @@ assert_contains "настоящая ошибка осталась" "diarize=fail
 if cmp -s "$WORK/sh_odd.txt" "$WORK/ps_odd.txt"; then pass "NUL и одиночные суррогаты: текст байт в байт"
 else fail "NUL и одиночные суррогаты: текст байт в байт" "совпадение" "$(diff "$WORK/sh_odd.txt" "$WORK/ps_odd.txt" 2>&1 | head -8)"; fi
 
+assert_eq "потоковая проверка 2000 сегментов" array "$(remote_json_read segments type < "$WORK/big.json")"
+source "$TESTS_DIR/lib/rust_parity.sh"
+VIDEO_ASR_FIXTURES="$(_w "$WORK")" check_rust_fixture ffmpeg tests::transcript_parity
 rm -rf "$WORK"
 summary

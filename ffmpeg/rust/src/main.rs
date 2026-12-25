@@ -3,8 +3,7 @@ mod asr;
 mod config;
 mod http;
 mod media;
-#[path = "../../../tools/rust/process.rs"]
-mod process;
+use video_common::{process, wide};
 mod remote;
 mod run;
 mod state;
@@ -12,9 +11,6 @@ mod state;
 mod tests;
 mod ui;
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
 use anyhow::{Result, bail};
 use config::Config;
 use run::{Event, Work};
@@ -33,7 +29,12 @@ fn timestamp() -> String {
     )
 }
 
-fn doctor(c: &Config) -> String {
+fn doctor(c: &Config) -> (String, bool) {
+    let asr = c.mode() == config::Mode::Asr;
+    let remote = c.remote() && !asr;
+    let mut ok = (c.ff.is_file() || remote)
+        && (!(asr || remote) || c.curl.is_file())
+        && (!asr || !c.get("asr.endpoint").is_empty());
     let mut lines = vec![format!("Каталог приложения: {}", c.base.display())];
     for (path, name, reason) in [
         (
@@ -92,9 +93,24 @@ fn doctor(c: &Config) -> String {
         },
         c.dest().display()
     ));
-    lines.push(state::report(c).unwrap_or_else(|e| e.to_string()));
-    lines.join("\n")
+    lines.push(state::report(c).unwrap_or_else(|e| {
+        ok = false;
+        e.to_string()
+    }));
+    (lines.join("\n"), ok)
 }
+static CLI_STOP: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
+unsafe extern "system" fn interrupt(kind: u32) -> i32 {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
+    if matches!(kind, CTRL_C_EVENT | CTRL_BREAK_EVENT)
+        && let Some(stop) = CLI_STOP.get()
+    {
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        return 1;
+    }
+    0
+}
+
 fn cli(args: &[String]) -> Result<bool> {
     if let [arg, file] = args
         && arg == "--asr-restore"
@@ -119,8 +135,9 @@ fn cli(args: &[String]) -> Result<bool> {
             return Ok(true);
         }
         "--doctor" => {
-            println!("{}", doctor(&c));
-            return Ok(true);
+            let (report, ok) = doctor(&c);
+            println!("{report}");
+            return Ok(ok);
         }
         "--dry-run" => c.set("other.dry_run", "yes"),
         "--remote-selftest" => {
@@ -135,6 +152,10 @@ fn cli(args: &[String]) -> Result<bool> {
         }
         "--run" => (),
         _ => bail!("Неизвестный параметр. Справка — --help"),
+    }
+    let _ = CLI_STOP.set(stop.clone());
+    unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(interrupt), 1);
     }
     let log = std::thread::spawn(move || {
         for event in rx {

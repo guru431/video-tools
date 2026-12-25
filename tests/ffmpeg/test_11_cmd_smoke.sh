@@ -123,6 +123,22 @@ assert_contains "DRY-RUN сохраняет литеральный % в имен
 assert_not_contains "имя с % не искажено (нет '50 off.mp4')" "50 off.mp4" "$output"
 assert_contains "DRY-RUN команда содержит -c:v libx264" "-c:v libx264" "$output"
 assert_contains "keep_aspect: CPU scale+pad с force_divisible_by=2" "scale=trunc(min(1280\,720*dar)/2)*2:trunc(min(720\,1280/dar)/2)*2,setsar=1,pad=1280:720" "$output"
+assert_contains "включён AAC" "-c:a aac" "$output"
+assert_contains "аудиобитрейт" "-b:a 128k" "$output"
+assert_contains "частота кадров" "-r 30" "$output"
+build_and_run 'set "keep_aspect_ratio=:-:yes"
+set "audio_bitrate=:-:128"
+set "video_quality=:+:23"'
+assert_contains "без сохранения пропорций" "scale=1280:720" "$SMOKE_OUT"
+assert_not_contains "битрейт выключен" "-b:a 128k" "$SMOKE_OUT"
+assert_contains "качество" "-crf 23" "$SMOKE_OUT"
+build_and_run 'set "copy_codecs=yes"
+set "audio_normalize=:+:loudnorm"'
+assert_contains "копирование потоков" "-c copy" "$SMOKE_OUT"
+for opt in -vf -af -ss; do assert_not_contains "copy без $opt" " $opt " "$SMOKE_OUT"; done
+build_and_run 'set "start_coding=:+:01-00-00"'
+assert_contains "ненулевое начало" "-ss 3600" "$SMOKE_OUT"
+
 assert_contains "итоговая сводка напечатана" "Опубликовано результатов:" "$output"
 
 # D7. dry_run только печатает команды: корень destination создавался до и вне

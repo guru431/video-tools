@@ -10,8 +10,8 @@
 
 ffmpeg:
   # Полный трёхплатформенный паритет: каждый ключ читается в run.sh И run.cmd И run.ps1.
-  rule: "read in run.sh AND run.cmd AND run.ps1"
-  platforms: [sh, cmd, ps1]
+  rule: "read in run.sh AND run.cmd AND run.ps1 AND WinForms AND Rust"
+  platforms: [sh, cmd, ps1, winforms, rust]
   exceptions:
     # Параллелизм файлов — только Bash (пул фоновых подоболочек); в .cmd/.ps1 игнорируется, но ключ
     # там всё равно присутствует (читается/логируется), поэтому в общем правиле остаётся.
@@ -21,6 +21,13 @@ ffmpeg:
     # смещениям, sha256 и разбора JSON. Ключи в .cmd читаются и дают явное
     # предупреждение, поэтому в общем правиле трёхплатформенного паритета
     # остаются — здесь фиксируется именно расхождение ПОВЕДЕНИЯ.
+    cmd_unsupported:
+      - split_by_silence
+      - silence_duration
+      - silence_threshold
+      - tracks
+      - contact_sheet
+      - frame_interval
     sh_ps1_only_behavior:
       - enabled
       - endpoint
@@ -45,9 +52,8 @@ ffmpeg:
       - audio_track
 
 yt-dlp:
-  # Нет мёртвых ключей: каждый читается хотя бы в .sh ИЛИ .ps1.
-  rule: "read in .sh OR .ps1 (no dead keys)"
-  platforms: [sh, ps1]
+  rule: "read in SH AND PS1 AND Rust except sh_only"
+  platforms: [sh, ps1, rust]
   exceptions:
     # CMD (Downloading_from_YouTube_v22.cmd) — интерактивный CLI, config.ini НЕ читает.
     cmd: "interactive-only CLI; does not read config.ini (sanctioned)"

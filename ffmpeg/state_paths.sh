@@ -2,6 +2,8 @@
 
 ffconv_state_paths() {
 	local original="${1%/}" state key legacy digest
+	[ -n "$original" ] || original=/
+	case "$original" in [a-zA-Z]:) original="$original/" ;; esac
 	manifest_windows_destination=""
 	manifest_legacy_root=""
 	case "$OSTYPE" in

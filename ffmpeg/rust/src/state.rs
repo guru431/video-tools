@@ -106,7 +106,7 @@ fn walk(
         let path = e.path();
         let ft = e.file_type()?;
         if ft.is_dir() {
-            if exclude != Some(&key(&path)) && !path.is_symlink() {
+            if exclude != Some(&key(&long_path(&path))) && !path.is_symlink() {
                 walk(&path, exclude, visit)?
             }
         } else if path.is_file() {
@@ -132,7 +132,7 @@ pub fn inputs(c: &Config, all: bool) -> Result<Vec<PathBuf>> {
     let dest = key(&long_path(&c.dest()));
     let exclude = dest
         .starts_with(&(key(&long_path(&src)) + "/"))
-        .then(|| key(&c.dest()));
+        .then_some(dest);
     walk(&src, exclude.as_deref(), &mut |p| {
         if let Some(ext) = p.extension() {
             let ext = ext.to_string_lossy().to_ascii_lowercase();
@@ -354,12 +354,25 @@ impl Manifest {
         let raw = match contents {
             Some(data) => data,
             None if !prev.exists() => return Ok(result),
-            None => fs::read_to_string(prev).context("Не удалось прочитать манифест")?,
+            None => match fs::read_to_string(prev) {
+                Ok(data) => data,
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return Ok(result),
+                Err(e) => return Err(e).context("Не удалось прочитать манифест"),
+            },
         };
         let text = raw.trim_start_matches('\u{feff}');
         let field = |key: &str| text.lines().find_map(|s| s.strip_prefix(key));
         if field("state=") != Some("complete")
-            || field("source=").is_none_or(|s| key(Path::new(s)) != key(input))
+            || field("source=").is_none_or(|s| {
+                let b = s.as_bytes();
+                let path =
+                    if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
+                        PathBuf::from(format!("{}:{}", &s[1..2], &s[2..]))
+                    } else {
+                        PathBuf::from(s)
+                    };
+                key(&long_path(&path)) != key(&long_path(input))
+            })
         {
             return Ok(result);
         }
@@ -417,14 +430,18 @@ impl Manifest {
                         ));
                     } else {
                         w.log(&format!("Удаление прежнего результата: {}", old.display()));
-                        fs::remove_file(old)?
+                        if let Err(e) = fs::remove_file(old) {
+                            w.log(&format!("Не удалось удалить {}: {e}", old.display()))
+                        }
                     }
                 }
             }
         }
         if !w.c.dry() {
-            if let Some(p) = &self.legacy {
-                fs::remove_file(p)?
+            if let Some(p) = &self.legacy
+                && let Err(e) = fs::remove_file(p)
+            {
+                w.log(&format!("Не удалось удалить {}: {e}", p.display()))
             }
             if w.c.remote() && self.upload.is_file() {
                 fs::remove_file(&self.upload)?

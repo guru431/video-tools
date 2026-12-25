@@ -22,8 +22,11 @@ source "$TESTS_DIR/lib/framework.sh"
 # Хуже того, копии закрепляли ложное утверждение: тест уверял, что ffmpeg-парсер не
 # делает подстановку ${VAR} и оставляет её литералом. Оба production-парсера её делают.
 PROJECT_DIR="$(cd "$TESTS_DIR/.." && pwd)"
-RUN_SH="$PROJECT_DIR/ffmpeg/FFmpeg_Converter_run_v22.sh"
-RUN_PS1="$PROJECT_DIR/ffmpeg/FFmpeg_Converter_run_v22.ps1"
+PARSER_DIR=$(mktemp -d "${TMPDIR:-/tmp}/ffmpeg_parser_XXXXXX") || exit 1
+trap 'rm -rf "$PARSER_DIR"' EXIT
+cp "$PROJECT_DIR"/ffmpeg/FFmpeg_Converter_run_v22.* "$PARSER_DIR/" || exit 1
+RUN_SH="$PARSER_DIR/FFmpeg_Converter_run_v22.sh"
+RUN_PS1="$PARSER_DIR/FFmpeg_Converter_run_v22.ps1"
 for _f in "$RUN_SH" "$RUN_PS1"; do
     if [ ! -f "$_f" ]; then
         suite "Кросс-парсерный паритет"
@@ -68,7 +71,7 @@ Read-Config '$key' '$section' '$default' 6>\$null
 # прогон оставлял его в рабочем дереве — ночной auto-commit подобрал этот артефакт
 # как исходник. Уборка — через trap, а не только в конце файла.
 CFG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/test_parity_XXXXXX")"
-trap 'rm -rf "$CFG_DIR"' EXIT
+trap 'rm -rf "$CFG_DIR" "$PARSER_DIR"' EXIT
 CONFIG_FILE="$CFG_DIR/config.ini"
 cat > "$CONFIG_FILE" << 'EOCONFIG'
 [tricky]
@@ -238,9 +241,9 @@ suite "F28: относительный log_file резолвится от пап
 # Контракт (README.md): относительные пути config.ini считаются от папки скрипта.
 # source/destination так и делали, а log_file оставался относительно cwd процесса —
 # запуск из другого каталога (ярлык, планировщик) уносил лог в случайное место.
-# В репозиторном config.ini log_file задан относительным, поэтому после резолвинга
+# По умолчанию log_file задан относительным, поэтому после резолвинга
 # он обязан стать абсолютным и лежать рядом со скриптом.
-FF_DIR="$PROJECT_DIR/ffmpeg"
+FF_DIR="$PARSER_DIR"
 
 # SH: $log_file уже посчитан при source "$RUN_SH" выше (конвейер под main-гардом).
 case "$log_file" in
@@ -331,7 +334,16 @@ if cmd //c "exit 0" &>/dev/null; then
     _limit_out=$(cmd //c "$RUN_CMD_WIN --print-config" < /dev/null 2>&1 | tr -d '\r')
     assert_contains "CMD: лимит назван" 'WARN: превышен лимит подстановок' "$_limit_out"
 fi
-unset VIDEO_EXPAND_LIMIT
+export VIDEO_EXPAND_DOUBLE='${VIDEO_EXPAND_DOUBLE}${VIDEO_EXPAND_DOUBLE}'
+CONFIG_FILE="$TESTS_DIR/fixtures/config_parity.ini"
+assert_eq "BOM, дубликат и комментарий в общей фикстуре" "title # part" "$(read_config log_file other 2>/dev/null)"
+assert_empty "рекурсивное удвоение ограничено" "$(read_config double probe 2>/dev/null)"
+if [ "$HAVE_PS1" = true ]; then
+    assert_eq "PS1: общий INI" "title # part" "$(run_ps1_readconfig "$(cygpath -aw "$CONFIG_FILE")" log_file other '-')"
+fi
+source "$TESTS_DIR/lib/rust_parity.sh"
+check_rust_fixture ffmpeg tests::config_parity
+unset VIDEO_EXPAND_LIMIT VIDEO_EXPAND_DOUBLE
 
 # ── Cleanup ───────────────────────────────────────────────────
 rm -rf "$CFG_DIR"

@@ -30,7 +30,7 @@ assert_contains "Quote-WinArg присутствует"               "function 
 assert_contains "Join-WinArgs присутствует"               "function Join-WinArgs"  "$ps1"
 # ffmpeg для мержа — через резолвер \$ffmpegBin, не bare `& ffmpeg`.
 assert_not_contains "нет bare '& ffmpeg @ffArgs'"         '& ffmpeg @ffArgs'  "$ps1"
-assert_contains "мерж через \$ffmpegBin"                  '& $ffmpegBin @ffArgs'  "$ps1"
+assert_contains "мерж через \$ffmpegBin"                  '& $ffmpegBin -nostdin -xerror -v error @ffArgs'  "$ps1"
 
 # ── yt-dlp CMD: GUID temp-dir, резолвер ffmpeg ────────────────────────────
 suite "guardrails: yt-dlp CMD temp-dir/ffmpeg"
@@ -40,7 +40,7 @@ assert_contains "temp-dir через GUID (не голый %RANDOM%)"  "[guid]::
 # дальше по файлу используется !SCRIPT_DIR!.
 assert_contains "путь скрипта снят до setlocal"          'set "SCRIPT_DIR=%~dp0"'  "$ycmd"
 assert_contains "ffmpeg-резолвер (рядом со скриптом)"    '!SCRIPT_DIR!ffmpeg.exe'  "$ycmd"
-assert_contains "мерж через !ff_cmd!"                     '"!ff_cmd!" -y'  "$ycmd"
+assert_contains "мерж через !ff_cmd!"                     '"!ff_cmd!" -nostdin -xerror -y'  "$ycmd"
 
 # ── ffmpeg CMD: детект имён с '!' ─────────────────────────────────────────
 suite "guardrails: ffmpeg CMD '!'-детект"
@@ -429,7 +429,7 @@ done
 # assert — ровно тот дефект, ради которого писалась проверка числа файлов выше.
 _stale_counts=""
 # Части инструкций по тестам и выпуску живут в тематических справочниках.
-_guides=("$TESTING_F" "$PROJECT_DIR/docs/constraints.md" "$PROJECT_DIR/tools/README.md" "$PROJECT_DIR/yt-dlp/rust/README.md")
+_guides=("$TESTING_F" "$PROJECT_DIR/docs/constraints.md" "$PROJECT_DIR/tools/README.md" "$PROJECT_DIR/yt-dlp/rust/README.md" "$PROJECT_DIR/ffmpeg/rust/README.md")
 for _d in "$README_F" "$README_RU_F" "${_guides[@]}" "$PROJECT_DIR/CLAUDE.md" "$PROJECT_DIR/AGENTS.md"; do
     [ -f "$_d" ] || continue
     if ! { : < "$_d"; } 2>/dev/null; then
@@ -481,16 +481,17 @@ suite "PowerShell: Test-Path/Get-Content по пути только с -LiteralP
 # run_v22.ps1 печатает «не найден script.ps1» при существующем файле.
 # Контракт: в продуктовых .ps1 у Test-Path всегда -LiteralPath (вендоренный ps2exe.ps1
 # исключён — сторонний код со своим стилем).
-_np_hits=""
-while IFS= read -r _f; do
-    case "$(basename "$_f")" in ps2exe.ps1) continue ;; esac
-    # Ловим `Test-Path $var` / `Test-Path "..."` без -LiteralPath сразу после команды.
-    # Комментарии режем: строки вида «# Test-Path ниже дал бы ложный SUCCESS»
-    # описывают ровно этот класс дефекта и не являются вызовом.
-    _h=$(sed 's/#.*//' "$_f" | grep -nE 'Test-Path[[:space:]]+[^-]' | head -1)
-    [ -n "$_h" ] && _np_hits="$_np_hits $(basename "$_f"):${_h%%:*}"
-done < <(find "$PROJECT_DIR/ffmpeg" "$PROJECT_DIR/yt-dlp" "$PROJECT_DIR/tools" -name '*.ps1' 2>/dev/null)
-assert_empty "нет Test-Path без -LiteralPath в продуктовых .ps1" "$_np_hits"
+_np_hits=$(find "$PROJECT_DIR/ffmpeg" "$PROJECT_DIR/yt-dlp" "$PROJECT_DIR/tools" "$PROJECT_DIR/scripts" -name '*.ps1' ! -name ps2exe.ps1 -exec awk '
+{
+    sub(/#.*/, "")
+    n=split($0, commands, /[;|]/)
+    for (i=1;i<=n;i++) {
+        cmd=tolower(commands[i])
+        if (cmd ~ /(^|[^[:alnum:]_-])(get-content|test-path|remove-item)[[:space:]]/ &&
+            cmd !~ /[[:space:]]-literalpath[[:space:]]/) print FILENAME ":" FNR
+    }
+}' {} +)
+assert_empty "Test-Path, Get-Content, Remove-Item используют -LiteralPath" "$_np_hits"
 
 # Обратная сторона того же контракта. У Test-Path -LiteralPath есть, у New-Item — НЕТ
 # (ни в одной версии PowerShell). Точечная правка «дописать -LiteralPath рядом стоящим
@@ -507,18 +508,6 @@ while IFS= read -r _f; do
 done < <(find "$PROJECT_DIR/ffmpeg" "$PROJECT_DIR/yt-dlp" -name '*.ps1' 2>/dev/null)
 assert_empty "нет New-Item в продуктовых .ps1 (у него нет -LiteralPath)" "$_ni_hits"
 
-# Третья сторона того же контракта — удаление. Тут цена ошибки тише и потому дольше
-# живёт: -Path трактует путь как маску, Remove-Item на %TEMP% с '[' или ']' (имя
-# учётной записи, распакованный архив) не находит НИЧЕГО и молча оставляет каталог
-# перевода и concat-списки лежать до ручной чистки. Ошибку не видно в логе вовсе:
-# -ErrorAction SilentlyContinue рядом гасит и её.
-_ri_hits=""
-while IFS= read -r _f; do
-    case "$(basename "$_f")" in ps2exe.ps1) continue ;; esac
-    _h=$(sed 's/#.*//' "$_f" | grep -nE 'Remove-Item[[:space:]]+([^-]|-Path)' | head -1)
-    [ -n "$_h" ] && _ri_hits="$_ri_hits $(basename "$_f"):${_h%%:*}"
-done < <(find "$PROJECT_DIR/ffmpeg" "$PROJECT_DIR/yt-dlp" "$PROJECT_DIR/tools" -name '*.ps1' 2>/dev/null)
-assert_empty "нет Remove-Item без -LiteralPath в продуктовых .ps1" "$_ri_hits"
 
 # ══════════════════════════════════════════════════════════════
 suite "GUI ffmpeg: следы отладки, детект curl, умолчание parallel_files"
@@ -580,7 +569,7 @@ suite "yt-dlp SH: ffmpeg-мерж перевода с -nostdin"
 # а ffmpeg без -nostdin входит в transcode-режим и вычитывает stdin — остаток манифеста
 # съедался, и второй/третий файл молча оставался без перевода. Тот же инвариант уже
 # закреплён для главного вызова ffmpeg в ffmpeg/test_05_filters.sh.
-n_merge=$(printf '%s\n' "$ysh" | grep -cF -- '"$FFMPEG" -nostdin -y -i "$video_file"')
+n_merge=$(printf '%s\n' "$ysh" | grep -cF -- '"$FFMPEG" -nostdin -xerror -y -i "$video_file"')
 assert_eq "все три ветки мержа (dual_track/replace/mix) с -nostdin" "3" "$n_merge"
 assert_not_contains "нет вызова мержа без -nostdin" '"$FFMPEG" -y -i "$video_file"' "$ysh"
 
@@ -982,10 +971,11 @@ suite "silencedetect: отрицательные метки не теряютс�
 # ══════════════════════════════════════════════════════════════
 # ffmpeg печатает и "silence_start: -0.0261224". Шаблон без знака давал ПУСТОЕ
 # значение (SH ронял awk на "(+12.3)/2", PS1 молча выбрасывал всю паузу).
-assert_contains "SH: шаблон silence_start учитывает знак"  "silence_start: -?[0-9.]+" "$ffsh"
-assert_contains "SH: шаблон silence_end учитывает знак"    "silence_end: -?[0-9.]+"   "$ffsh"
-assert_contains "PS1: шаблон silence_start учитывает знак" 'silence_start:\s+(-?[\d.]+)' "$ffps1"
-assert_contains "PS1: шаблон silence_end учитывает знак"   'silence_end:\s+(-?[\d.]+)'   "$ffps1"
+assert_contains "SH: время со знаком и экспонентой" '(-?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?)' "$ffsh"
+for field in silence_start silence_end; do
+    assert_contains "SH: $field использует полное число" "$field:[[:space:]]+\$number" "$ffsh"
+    assert_contains "PS1: $field со знаком и экспонентой" "$field:"'\s+(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)' "$ffps1"
+done
 
 # ══════════════════════════════════════════════════════════════
 suite "переносимость: моки исполняемы, sed без GNU-расширений"

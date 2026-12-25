@@ -112,8 +112,14 @@ function Expand-ConfigEnv {
             $script:startupWarnings += "config.ini: переменная окружения $vn не задана — подставлена пустая строка."
             $ev = ''
         }
-        $Value = $Value.Replace('${' + $vn + '}', $ev)
+        $count = [regex]::Matches($Value,[regex]::Escape($m.Value)).Count
+        if ($Value.Length + [long]$count * ($ev.Length - $m.Length) -gt 1000000) {
+            $script:startupWarnings += 'WARN: подстановка переменных превысила допустимую длину'
+            return ''
+        }
+        $Value = $Value.Replace($m.Value, $ev)
     }
+    if ($i -eq 32 -and $Value -match '\$\{[^}]*\}') { $script:startupWarnings += 'Превышен лимит 32 подстановок переменных окружения.' }
     return $Value
 }
 
@@ -130,14 +136,15 @@ if (Test-Path -LiteralPath $configFile) {
         }
         if ($curSection -and $line -match '^([^=]+?)\s*=\s*(.*)') {
             $_k = "${curSection}::$($Matches[1].Trim())"
+            if ($script:_configCache.ContainsKey($_k)) { continue }
             $val = $Matches[2]
-            if ($val -match '^("[^"]*"|''[^'']*'')\s*(?:#.*)?$') {
+            if ($val -match '^("[^"]*"|''[^'']*'')(?: #.*)?$') {
                 $val = $Matches[1]
             } elseif ($val -notmatch '^["'']') {
-                $val = ($val -replace '\s+#.*', '').TrimEnd()
+                $val = ($val -replace ' #.*', '').TrimEnd()
             }
             $val = Expand-ConfigEnv $val
-            if (-not $script:_configCache.ContainsKey($_k)) { $script:_configCache[$_k] = (Remove-ConfigQuotes $val) }
+            $script:_configCache[$_k] = Remove-ConfigQuotes $val
         }
     }
 }
@@ -196,7 +203,7 @@ $cfg_proxyPass = ""
 # Логин и пароль делятся по ПЕРВОМУ ':' — двоеточие в пароле допустимо, в логине нет.
 function Split-ProxyUrl {
     param([string]$Raw)
-    if ($Raw -notmatch '^(https?|socks5h|socks4a|socks[45]?)://(?:([^:]+):(.+)@)?(\[[^\]]+\]|[^:/]+)(?::(\d+))?') {
+    if ($Raw -notmatch '^(https?|socks5h|socks4a|socks[45]?)://(?:([^:]+):(.+)@)?(\[[^\]]+\]|[^@:/\s?#]+)(?::(\d+))?/?$') {
         return $null
     }
     # Логин/пароль в URL закодированы процентами (p%40ss), а поля GUI держат их как
@@ -295,6 +302,16 @@ $cfg_cookieFile = Expand-HomePath $cfg_cookieFile
 $cfg_archiveFile = Expand-HomePath $cfg_archiveFile
 $cfg_transOrigVol  = Read-Config "original_volume"    "translation" "0.3"
 $cfg_transTransVol = Read-Config "translation_volume" "translation" "1.0"
+foreach ($key in 'transOrigVol','transTransVol') {
+    $value = Get-Variable -Name "cfg_$key" -ValueOnly
+    $number = [decimal]0
+    if ($value -notmatch '^[0-9]+(?:\.[0-9]+)?$' -or
+        ![decimal]::TryParse($value,[Globalization.NumberStyles]::AllowDecimalPoint,[Globalization.CultureInfo]::InvariantCulture,[ref]$number)) {
+        $default = if ($key -eq 'transOrigVol') { '0.3' } else { '1.0' }
+        $script:startupWarnings += "[translation] Неверная громкость $key. Использую $default."
+        Set-Variable -Name "cfg_$key" -Value $default
+    }
+}
 $cfg_transOrigLang = Read-Config "original_lang"      "translation" "en"
 # Потолок времени на один вызов vot-cli-live; 0 = без ограничения. Паритет с .sh.
 $cfg_keepOriginal  = Read-ConfigBool "keep_original" "translation" "false"
@@ -402,7 +419,7 @@ function Get-Platform {
     }
     # Якорь по границе домена ('$' в конце): youtube.com.evil.tld тоже не матчится.
     switch -Regex ($urlHost) {
-        '(^|\.)(youtube\.com|youtu\.be)$' { return 'YouTube' }
+        '(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)$' { return 'YouTube' }
         '(^|\.)rutube\.ru$'               { return 'RuTube' }
         '(^|\.)vk\.com$'                  { return 'VK Video' }
         '(^|\.)twitch\.tv$'               { return 'Twitch' }
@@ -468,7 +485,7 @@ function Stop-ProcessTree {
         # Через ProcessStartInfo, а не `& taskkill`: EXE собран с -noConsole,
         # и прямой вызов консольной утилиты мигал бы окном консоли.
         $tk = New-Object System.Diagnostics.ProcessStartInfo
-        $tk.FileName        = "taskkill.exe"
+        $tk.FileName        = Join-Path $env:SystemRoot 'System32\taskkill.exe'
         $tk.Arguments       = "/PID $($Proc.Id) /T /F"
         $tk.UseShellExecute = $false
         $tk.CreateNoWindow  = $true
@@ -746,6 +763,7 @@ $btnCheckUpdate.Add_Click({
     $btnCheckUpdate.Text    = "Запрос..."
     $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
     try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $webArgs = @{
             Uri             = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
             UseBasicParsing = $true
@@ -758,14 +776,12 @@ $btnCheckUpdate.Add_Click({
             $pHost = $textProxyHost.Text
             $pPort = $textProxyPort.Text
             # .NET Framework WebProxy не умеет SOCKS → проверка обновлений через SOCKS невозможна.
-            if ($pType -match "^socks") {
+            if ($pType -ne 'http') {
                 $lnkUpdateResult.Links.Clear()
-                $lnkUpdateResult.Text = "проверка недоступна через SOCKS"
+                $lnkUpdateResult.Text = "проверка недоступна через $pType"
                 $lnkUpdateResult.ForeColor = [System.Drawing.Color]::Gray
                 return
             }
-            # ServicePointManager не поддерживает https:// как схему прокси — используем http://
-            # SOCKS уже отклонён выше; остальные типы используют HTTP-прокси.
             $proxyUri = "http://${pHost}"
             if (-not [string]::IsNullOrWhiteSpace($pPort)) { $proxyUri += ":${pPort}" }
             $webArgs.Proxy = $proxyUri
@@ -783,6 +799,7 @@ $btnCheckUpdate.Add_Click({
         $latestVersion = $response.tag_name
         $asset         = $response.assets | Where-Object { $_.name -eq "yt-dlp.exe" } | Select-Object -First 1
         $downloadUrl   = if ($asset) { $asset.browser_download_url } else { "https://github.com/yt-dlp/yt-dlp/releases/latest" }
+        if (!$downloadUrl.StartsWith('https://github.com/yt-dlp/yt-dlp/releases/', [StringComparison]::Ordinal)) { throw 'Некорректная ссылка выпуска' }
 
         if ($currentVersion -eq $latestVersion) {
             $lnkUpdateResult.Links.Clear()
@@ -800,7 +817,8 @@ $btnCheckUpdate.Add_Click({
     }
     catch {
         $lnkUpdateResult.Links.Clear()
-        $lnkUpdateResult.Text      = "ошибка запроса"
+        $status = [int]$_.Exception.Response.StatusCode
+        $lnkUpdateResult.Text = if ($status -in 403,429) { "Лимит GitHub API (HTTP $status)" } else { 'ошибка запроса' }
         $lnkUpdateResult.ForeColor = [System.Drawing.Color]::Firebrick
         $script:updateUrl          = ""
     }
@@ -822,7 +840,7 @@ $lnkUpdateResult.Add_LinkClicked({
     # Process.Start открывает значение оболочкой: не-http схема (file:, ms-*) или
     # путь к исполняемому файлу запустились бы как есть. Значение приходит из
     # ответа GitHub API — доверять ему на слово незачем.
-    if ($script:updateUrl -match '^https://') {
+    if ($script:updateUrl.StartsWith('https://github.com/yt-dlp/yt-dlp/releases/', [StringComparison]::Ordinal)) {
         [System.Diagnostics.Process]::Start($script:updateUrl) | Out-Null
     }
 })
@@ -965,7 +983,7 @@ $queueMenu.Add_Opening({
         $item.Tag = $file
         $item.Add_Click({
             param($sender, $eventArgs)
-            Start-Process explorer.exe -ArgumentList ('/select,"' + $sender.Tag + '"')
+            Start-Process (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('/select,"' + $sender.Tag + '"')
         })
     }
 })
@@ -1349,7 +1367,7 @@ $comboCookies.Add_SelectedIndexChanged({
 })
 
 # Прослушивание не меняет исходник и использует уже полученный перевод.
-function Show-MixPreview([string]$Video, [string]$Voice, [string]$Directory) {
+function Show-MixPreview([string]$Video, [string]$Voice, [string]$Directory,[bool]$HasAudio=$true) {
     $dialog = [Windows.Forms.Form]::new()
     $dialog.Text = 'Сведение звука'
     $dialog.StartPosition = 'CenterParent'
@@ -1368,7 +1386,8 @@ function Show-MixPreview([string]$Video, [string]$Voice, [string]$Directory) {
         $field.DecimalPlaces = 2
         $field.Increment = 0.05
         $field.Maximum = [decimal]::MaxValue
-        $field.Value = [Math]::Max([decimal]0,[decimal]$value)
+        $number = [decimal]0
+        if ([decimal]::TryParse($value,[Globalization.NumberStyles]::AllowDecimalPoint,$culture,[ref]$number)) { $field.Value = $number }
         $levels += $field
         $dialog.Controls.AddRange(@($label,$field))
     }
@@ -1398,6 +1417,7 @@ function Show-MixPreview([string]$Video, [string]$Voice, [string]$Directory) {
                 $offset = [Math]::Max(0.0,[double]$Matches[1] - 0.25).ToString($culture)
             }
             $filter = "[0:a]volume=$a[a0];[1:a]volume=$b[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0"
+            if (!$HasAudio) { $filter = "[1:a]volume=$b" }
             & $ffmpegBin -nostdin -v error -y -ss $offset -i $Video -ss $offset -i $Voice -filter_complex $filter -vn -t 10 -ac 2 -c:a pcm_s16le $preview 2>&1 | Out-Null
             if ($LASTEXITCODE) { throw 'Не удалось создать отрывок.' }
             # Воспроизведение из памяти не держит WAV открытым для следующего запуска FFmpeg.
@@ -2139,14 +2159,17 @@ $btnStart.Add_Click({
                 $archiveSkipped = $false
             if ($dlManifest -and !$retryOnce -and $cfg_useArchive -eq "true" -and $qi -lt 7 -and (Test-Path -LiteralPath $dlManifest)) {
                     $archiveSkipped = (@(Get-ManifestLines $dlManifest |
-                                         Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -eq 0)
+                                         Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -eq 0) -and ($qi -ne 0 -or ([IO.File]::Exists($archivePath) -and (Get-Item -LiteralPath $archivePath).Length -gt 0))
                 }
 
-            if ($retryOnce -and !$queueItem.Files.Count) { $failure = 'файл не получен'; $failCount++ }
                 if ($archiveSkipped) {
                 Update-QueueRow $queueItem 'в архиве'
                 $skipCount++
                     Append-Output "Пропущено (уже в архиве): [$platform]  $currentUrl" ([System.Drawing.Color]::Yellow)
+                } elseif (!$queueItem.Files.Count -or ($qi -eq 0 -and !$audioEntries.Count)) {
+                    $failure = if ($qi -eq 0) { 'нет аудио' } else { 'файл не получен' }
+                    $failCount++
+                    Append-Output $failure ([Drawing.Color]::Red)
                 } else {
                 if ($retryOnce) { foreach ($file in $queueItem.Files) { Append-Output "Файл: $file" } }
 
@@ -2333,15 +2356,25 @@ $btnStart.Add_Click({
                                             -show_entries stream=index -of csv=p=0 $latestVideo.FullName 2>$null |
                                             Where-Object { $_ -match '\S' })
                                         if ($LASTEXITCODE -eq 0) { $origACount = $probe.Count }
-                                    } catch { $origACount = 1 }
+                                } catch {
+                                    if ($transMode -eq 'mix') {
+                                        $streams = & $ffmpegBin -nostdin -hide_banner -i $latestVideo.FullName 2>&1 | Out-String
+                                        if ($streams -match 'Stream #' -and $streams -notmatch ': Audio: ') { $origACount = 0 }
+                                    }
+                                }
                                     # F4: -map 0:s? -map 0:t? + -c:s copy сохраняют субтитры/вложения
                                     # исходника — иначе встроенные субтитры исчезают после мержа перевода.
                                     $origLang3  = ConvertTo-Iso6392 $cfg_transOrigLang
                                     $transLang3 = ConvertTo-Iso6392 $transLang
                                     if ($transMode -eq 'mix') {
-                                        $balance = @(Show-MixPreview $latestVideo.FullName $transFile.FullName $mergeDir)
+                                        $balance = @(Show-MixPreview $latestVideo.FullName $transFile.FullName $mergeDir ($origACount -gt 0))
                                         if (!$balance.Count) { throw 'Сведение отменено, оригинал сохранён.' }
                                         $cfg_transOrigVol, $cfg_transTransVol = $balance
+                                    $mixFilter = "[0:a]volume=$cfg_transOrigVol[a0];[1:a]volume=$cfg_transTransVol[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]"
+                                    if (!$origACount) {
+                                        Append-Output 'В видео нет звука. Использую только перевод.' ([Drawing.Color]::Yellow)
+                                        $mixFilter = "[1:a]volume=$cfg_transTransVol[aout]"
+                                    }
                                     }
                                     $ffArgs = switch ($transMode) {
                                         "dual_track" { @("-y", "-i", $latestVideo.FullName, "-i", $transFile.FullName,
@@ -2362,15 +2395,15 @@ $btnStart.Add_Click({
                                                          "-metadata:s:a:0", "title=AI Translation",
                                                          "-metadata:s:a:0", "handler_name=AI Translation", $outputFile) }
                                         "mix"        { @("-y", "-i", $latestVideo.FullName, "-i", $transFile.FullName,
-                                                         "-filter_complex", "[0:a]volume=$cfg_transOrigVol[a0];[1:a]volume=$cfg_transTransVol[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]",
+                                        "-filter_complex", $mixFilter,
                                                          "-map", "0:v", "-map", "[aout]", "-map", "0:s?", "-map", "0:t?",
                                                          "-c:v", "copy", "-c:a", $mergeACodec, "-b:a", "192k", "-c:s", "copy",
                                                          "-metadata:s:a:0", "language=$transLang3",
                                                          "-metadata:s:a:0", "title=AI Translation",
                                                          "-metadata:s:a:0", "handler_name=AI Translation", $outputFile) }
                                     }
-                                    & $ffmpegBin @ffArgs 2>&1 | Out-Null
-                                    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $outputFile)) {
+                                $mergeErrors = & $ffmpegBin -nostdin -xerror -v error @ffArgs 2>&1
+                                if ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($outputFile) -and (Get-Item -LiteralPath $outputFile).Length -gt 0) {
                                         # F4/F12. Rename проверяем и целим по -LiteralPath: имя
                                         # видео с [ ] ? * (частые в заголовках YouTube) иначе
                                         # трактуется как wildcard, и «успех» рапортуется без
@@ -2383,7 +2416,7 @@ $btnStart.Add_Click({
                                                 $queueItem.Files += $kept
                                                 Append-Output "Оригинал: $($latestVideo.FullName)`nПеревод: $kept" ([System.Drawing.Color]::LightGreen)
                                             } else {
-                                                Move-Item -LiteralPath $outputFile -Destination $latestVideo.FullName -Force -ErrorAction Stop
+                                        [IO.File]::Replace($outputFile,$latestVideo.FullName,"$outputFile.bak")
                                             }
                                             $moved = $true
                                         } catch {
@@ -2397,6 +2430,7 @@ $btnStart.Add_Click({
                                         }
                                     } else {
                                         Remove-Item -LiteralPath $outputFile -Force -ErrorAction SilentlyContinue
+                                    if ($mergeErrors) { Append-Output ($mergeErrors -join "`n") ([Drawing.Color]::Red) }
                                         Append-Output "Ошибка мержа аудиодорожек — оригинал сохранён" ([System.Drawing.Color]::Red)
                                     }
                                 } catch {

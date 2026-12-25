@@ -40,65 +40,7 @@ pub struct Config {
     data: BTreeMap<String, String>,
 }
 
-fn parse(text: &str, warnings: &mut Vec<String>) -> BTreeMap<String, String> {
-    let mut data = BTreeMap::new();
-    let mut section = String::new();
-    let vars = Regex::new(r"\$\{([^}]*)\}").unwrap();
-    let ident = Regex::new(r"^[A-Za-z_][A-Za-z_0-9]*$").unwrap();
-    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len() - 1].to_ascii_lowercase();
-            continue;
-        }
-        if section.is_empty() || line.starts_with(['#', ';']) {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let key = format!("{section}.{}", key.trim().to_ascii_lowercase());
-        if data.contains_key(&key) {
-            continue;
-        }
-        let s = value.trim();
-        let start = match s.chars().next() {
-            Some(q @ ('"' | '\'')) => s[1..].find(q).map_or(s.len(), |i| i + 2),
-            _ => 0,
-        };
-        let mut s = s[..s[start..].find(" #").map_or(s.len(), |i| start + i)]
-            .trim()
-            .to_string();
-        for n in 0..=32 {
-            let Some(m) = vars.captures(&s) else { break };
-            if n == 32 || !ident.is_match(&m[1]) {
-                warnings.push(format!(
-                    "{key} — проверьте подстановку переменных окружения"
-                ));
-                break;
-            }
-            let v = env::var(&m[1]).unwrap_or_default();
-            if v.is_empty() && !matches!(section.as_str(), "remote" | "asr") {
-                warnings.push(format!("Переменная {} не задана", &m[1]))
-            }
-            if s.len()
-                .saturating_add(v.len().saturating_mul(s.matches(&m[0]).count()))
-                > 1_000_000
-            {
-                warnings.push(format!("{key} — слишком длинное значение"));
-                s.clear();
-                break;
-            }
-            s = s.replace(&m[0], &v);
-        }
-        let mut v = s.trim();
-        if v.len() >= 2 && v.starts_with(['"', '\'']) && v.as_bytes().first() == v.as_bytes().last()
-        {
-            v = &v[1..v.len() - 1];
-        }
-        data.insert(key, v.into());
-    }
-    data
-}
+use video_common::ini::parse;
 
 pub fn locate(base: &Path, name: &str) -> PathBuf {
     let local = base.join(name);
@@ -145,7 +87,15 @@ impl Config {
             include_str!(concat!(env!("OUT_DIR"), "/defaults.ini")),
             &mut warnings,
         );
-        data.extend(parse(s, &mut warnings));
+        for (k, v) in parse(s, &mut warnings) {
+            if k != "split.silence_threshold"
+                && v.is_empty()
+                && data.get(&k).is_some_and(|d| d.starts_with(['+', '-']))
+            {
+                continue;
+            }
+            data.insert(k, v);
+        }
         let curl = env::var("CURL_BIN")
             .ok()
             .filter(|s| !s.is_empty())
@@ -177,6 +127,8 @@ impl Config {
             }
         }
         for k in [
+            "audio.codec",
+            "video.codec",
             "video.subtitles",
             "video.container",
             "audio.normalize",
@@ -269,6 +221,10 @@ impl Config {
     }
     pub fn validate(&self) -> Result<()> {
         ensure!(
+            !self.get("other.format_files_in").trim().is_empty(),
+            "Укажите расширения format_files_in"
+        );
+        ensure!(
             !self.get("folders.source").trim().is_empty() && self.src().is_dir(),
             "Папка источника не найдена: {}",
             self.src().display()
@@ -355,7 +311,9 @@ impl Config {
             "video.bitrate",
             "video.quality",
         ] {
-            if k.starts_with("video.") && mode == Mode::Audio {
+            if (k.starts_with("video.") && mode == Mode::Audio)
+                || (k.starts_with("audio.") && self.remote() && self.flag("audio.codec").is_none())
+            {
                 continue;
             }
             if let Some(v) = self.flag(k) {

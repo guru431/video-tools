@@ -234,6 +234,12 @@ impl Window {
         }
     }
     pub fn choose_folder(&self, field: i32, title: Option<&str>) {
+        if let Some(path) = crate::folder::choose(self.h, &self.get(field), title) {
+            if !path.is_empty() {
+                self.set(field, &path);
+            }
+            return;
+        }
         unsafe extern "system" fn select(h: HWND, msg: u32, _p: isize, data: isize) -> i32 {
             if msg == BFFM_INITIALIZED {
                 unsafe {

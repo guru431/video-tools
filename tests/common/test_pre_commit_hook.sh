@@ -176,7 +176,7 @@ R=$(new_repo)
 printf '.sanitize-patterns
 ' > "$R/.gitignore"
 printf 'ОченьВнутреннийХост-42\n' > "$R/.sanitize-patterns"
-printf 'server = ОченьВнутреннийХост-42\n' > "$R/notes.txt"
+printf 'server = оченьвнутреннийхост-42\n' > "$R/notes.txt"
 OUT=$(try_commit "$R" "denylist value")
 assert_contains     "значение из denylist → BLOCKED" "BLOCKED" "$OUT"
 assert_not_contains "значение из denylist → коммит НЕ создан" "RC=0" "$OUT"
@@ -250,6 +250,24 @@ OUT=$(PATH="$R/bin:$PATH" try_commit "$R" "mktemp unavailable")
 assert_not_contains "без безопасного temp коммит не создаётся" "RC=0" "$OUT"
 assert_contains "причина отказа названа" "mktemp" "$OUT"
 assert_eq "нет предсказуемого fallback-файла" "absent" "$(if [ -e "$R/.sanitize-patterns.tmp" ]; then echo present; else echo absent; fi)"
+rm -rf "$R"
+
+suite "pre-commit: имена, примеры и двоичные строки"
+R=$(new_repo)
+mkdir "$R/файлы"
+printf dummy > "$R/файлы/.env"
+assert_contains "кириллическое имя" "BLOCKED" "$(try_commit "$R" "path")"
+rm -rf "$R"
+R=$(new_repo)
+printf 'http://user:pass@host %s\n' "$FAKE_TOKEN" > "$R/line"
+assert_contains "пример не скрывает секрет рядом" "BLOCKED" "$(try_commit "$R" "mixed")"
+rm -rf "$R"
+R=$(new_repo)
+printf 'bin\000%0500d' 0 > "$R/old.bin"
+try_commit "$R" initial >/dev/null
+git -C "$R" mv old.bin new.bin
+printf '%s' "$FAKE_TOKEN" | perl -pe 's/(.)/$1\0/g' >> "$R/new.bin"
+assert_contains "UTF-16LE после переименования" "BLOCKED" "$(try_commit "$R" "rename")"
 rm -rf "$R"
 
 summary

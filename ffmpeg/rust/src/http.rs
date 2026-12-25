@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
@@ -49,10 +49,9 @@ fn credentials(c: &Config, section: &str, stop: &AtomicBool) -> Result<String> {
     if !script.is_empty() {
         // The opt-in v22 credential command is a PowerShell expression, supplied
         // through stdin. Neither it nor the returned value goes into a command line.
-        let shell = PathBuf::from(env::var_os("SystemRoot").unwrap_or_default())
-            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let shell = video_common::system_binary(r"System32\WindowsPowerShell\v1.0\powershell.exe")?;
         let mut cmd = command(&shell);
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", "-"])
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", r"$utf8=[Text.UTF8Encoding]::new($false); [Console]::OutputEncoding=$utf8; $s=[IO.StreamReader]::new([Console]::OpenStandardInput(),$utf8).ReadToEnd(); & ([scriptblock]::Create($s))"])
             .current_dir(&c.base);
         key.clear();
         let code = execute_with_input(
@@ -103,6 +102,9 @@ impl Client {
         timeout: u64,
     ) -> Result<Response> {
         let out = self.dir.path().join("response");
+        if out.try_exists()? {
+            fs::remove_file(&out)?;
+        }
         let mut cmd = command(&self.bin);
         cmd.current_dir(self.dir.path()).args([
             "-q",
@@ -136,7 +138,11 @@ impl Client {
             }
         })?;
         let body = if dest.is_none() && rc == 0 {
-            fs::read_to_string(out)?
+            if (200..300).contains(&code) {
+                fs::read_to_string(out)?
+            } else {
+                String::from_utf8_lossy(&fs::read(out).unwrap_or_default()).into_owned()
+            }
         } else {
             String::new()
         };

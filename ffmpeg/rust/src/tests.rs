@@ -106,11 +106,22 @@ fn corrupt_legacy_upload_does_not_hide_the_manifest() -> Result<()> {
 
 #[test]
 fn missing_and_invalid_remote_settings_fail_before_an_upload() {
-    for ini in [
-        "[video]\ncodec=-libx264",
-        "[audio]\ncodec=-aac",
-        "[video]\nframerate=+29.97",
-    ] {
+    let c = config("[audio]\ncodec=-aac\n[remote]\nwait_timeout=0060");
+    let body = remote::job(
+        &c,
+        "u",
+        Clip {
+            start: 0,
+            length: None,
+        },
+        "",
+        false,
+    )
+    .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(value["params"]["audio"], json!({"codec":"copy"}));
+    assert_eq!(value["wait_timeout"], 60);
+    for ini in ["[video]\ncodec=-libx264", "[video]\nframerate=+29.97"] {
         let c = config(ini);
         assert!(
             remote::job(
@@ -282,4 +293,120 @@ fn common_transcript_fixtures() {
     );
     assert_eq!(asr::plan(101, 100), vec![(0, 34), (34, 34), (68, 33)]);
     assert!(asr::window(&json!({"job_timeout_sec":0,"max_seconds":2000})).is_none());
+}
+
+#[test]
+fn media_header_and_audio_extensions() {
+    let info = Info::parse(include_str!("../../../tests/fixtures/ffmpeg-probe.txt"));
+    assert_eq!(info.duration, 90123.45);
+    assert_eq!(info.bitrate, Some(1808));
+    assert_eq!(info.subs, 1);
+    assert_eq!(info.tracks.len(), 7);
+    for (row, ext) in info
+        .tracks
+        .iter()
+        .zip(["opus", "m4a", "mp3", "flac", "ogg", "wav", "mka"])
+    {
+        assert_eq!(Info::parse(row).audio_ext(), ext);
+    }
+}
+
+#[test]
+fn doctor_checks_required_tools() {
+    let mut c = config("[audio]\ncodec=+AAC\n[video]\ncodec=\n[other]\nformat_files_in=");
+    assert_eq!(c.flag("audio.codec"), Some("aac"));
+    assert_eq!(c.flag("video.codec"), config("").flag("video.codec"));
+    assert!(c.validate().is_err());
+    c.ff = std::path::PathBuf::new();
+    assert!(!doctor(&c).1);
+    c.set("remote.enabled", "yes");
+    c.curl = std::env::current_exe().unwrap();
+    assert!(doctor(&c).1);
+    c.set("asr.enabled", "yes");
+    assert!(!doctor(&c).1);
+}
+
+#[test]
+fn config_parity() {
+    let ini = include_str!("../../../tests/fixtures/config_parity.ini");
+    let mut warnings = vec![];
+    let values = video_common::ini::parse(ini, &mut warnings);
+    assert_eq!(values["output.template"], "title # part");
+    assert_eq!(values["output.base_dir"], "folder\t# retained");
+    assert_eq!(values["probe.double"], "");
+    if std::env::var("VIDEO_EXPAND_LIMIT").is_ok() {
+        assert!(warnings.iter().any(|w| w.contains("32")));
+    }
+    let c = config(ini);
+    assert_eq!(c.flag("video.codec"), Some("libx264"));
+    assert_eq!(c.flag("audio.codec"), Some("opus"));
+}
+
+#[test]
+fn remote_parity() -> Result<()> {
+    let Some(dir) = std::env::var_os("VIDEO_JOB_FIXTURES") else {
+        return Ok(());
+    };
+    let mut count = 0;
+    for line in fs::read_to_string(Path::new(&dir).join("jobs"))?.lines() {
+        let mut row = line.splitn(3, '|');
+        let mut c = config("[video]\nquality=+23\n[remote]\nwait_timeout=0060");
+        c.set("other.subtitles_style", "");
+        let mut sub = "";
+        match row.next().unwrap() {
+            "quality" => (),
+            "bitrate" => {
+                c.set("video.quality", "-23");
+                c.set("video.bitrate", "+3000");
+            }
+            "rotate_speed" => {
+                c.set("video.rotation", "+2");
+                c.set("speed.playback_speed", "+1.75");
+            }
+            k @ ("subs" | "subs_escapes") => {
+                c.set("video.subtitles", "+burn");
+                c.set(
+                    "other.subtitles_style",
+                    if k == "subs" {
+                        "FontName=Arial,FontSize=24"
+                    } else {
+                        "Font\\Name=\"Шрифт\",Path=C:\\a/b\\c\t\r\n\x01\x1f"
+                    },
+                );
+                sub = "sub";
+            }
+            "gpu" => {
+                c.set("gpu.preset", "+p5");
+                c.set("gpu.tune", "+hq");
+                c.set("gpu.rc", "+vbr");
+            }
+            "audio_copy" => c.set("audio.codec", "-aac"),
+            "container_map" => c.set("video.container", "+m4v"),
+            k => panic!("unknown fixture {k}"),
+        }
+        let start = row.next().unwrap().parse()?;
+        let clip = Clip {
+            start,
+            length: (start != 0).then_some(300),
+        };
+        assert_eq!(remote::job(&c, "u", clip, sub, false)?, row.next().unwrap());
+        count += 1;
+    }
+    assert_eq!(count, 16);
+    Ok(())
+}
+
+#[test]
+fn transcript_parity() -> Result<()> {
+    let Some(dir) = std::env::var_os("VIDEO_ASR_FIXTURES") else {
+        return Ok(());
+    };
+    let data: serde_json::Value =
+        serde_json::from_slice(&fs::read(Path::new(&dir).join("big.json"))?)?;
+    let chunks = json!({"chunks":[{"offset_seconds":0,"response":data},{"offset_seconds":1500,"response":data}]});
+    assert_eq!(
+        asr::transcript("big.mp4", "2026-10-02 12:00", &chunks)?.as_bytes(),
+        fs::read(Path::new(&dir).join("ps_big.txt"))?
+    );
+    Ok(())
 }

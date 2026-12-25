@@ -450,6 +450,37 @@ REMOTE_UPLOAD_SIDECAR=""
 rm -f "$_sidecar"
 
 # ══════════════════════════════════════════════════════════════
+suite "remote: восстановление подтверждённого смещения"
+for id in . ../uploads/x; do
+    if remote_valid_id "$id"; then fail "job_id $id" "отказ" "принят"; else pass "job_id $id отклонён"; fi
+done
+assert_eq "вложенный ключ, BOM и ложное поле" 123 "$(remote_json_field $'\xef\xbb\xbf{"outputs":[{"bytes":123}],"bytes":1}' outputs.0.bytes)"
+assert_eq "десятичный таймаут" 68 "$(remote_wait_timeout=0060 remote_stall_timeout=008 remote_stall_seconds waiting_gpu)"
+assert_eq "контейнеры не берутся из sample" '"mp4" ' "$(remote_caps_containers '{"ops":{"transcode":{"sample":{"container":["mov"]},"values":{"container":["mp4"]}}}}')"
+: > "$MOCK_CURL_LOG"
+MOCK_CURL_ROUTES="$(routes \
+    'POST /v1/uploads|200|{"upload_id":"accepted","chunk_size":4096}' \
+    'PATCH /v1/uploads/accepted|409|{}' \
+    'GET /v1/uploads/accepted|200|{"received":3000}' \
+    'POST /v1/uploads/accepted/complete|200|{"duration":4}')"
+remote_upload "$_big" >/dev/null 2>&1
+assert_eq "ответ потерян, байты уже приняты" accepted "$REMOTE_UPLOAD_ID"
+assert_eq "подтверждённый чанк не повторяется" 1 "$(grep -c 'Content-Range:' "$MOCK_CURL_LOG")"
+REMOTE_UPLOAD_SIDECAR="$_sidecar"
+MOCK_CURL_ROUTES="$(routes \
+    'POST /v1/uploads|200|{"upload_id":"bad","chunk_size":4096}' \
+    'PATCH /v1/uploads/bad|200|{}' \
+    'POST /v1/uploads/bad/complete|409|{}' \
+    'GET /v1/uploads/bad/probe|404|{}')"
+remote_upload "$_big" >/dev/null 2>&1
+assert_eq "409 без подтверждения probe" 1 "$?"
+if [ -f "$_sidecar" ]; then fail "плохая загрузка забыта" "нет файла" "есть"; else pass "плохая загрузка забыта"; fi
+REMOTE_UPLOAD_SIDECAR=""
+MOCK_CURL_ROUTES="$(routes \
+    'POST /v1/uploads|200|{"upload_id":"up-44","chunk_size":4096}' \
+    'PATCH /v1/uploads/up-44|200|{}' \
+    'POST /v1/uploads/up-44/complete|200|{"duration":4}')"
+
 suite "remote: повтор отправки куска"
 # ══════════════════════════════════════════════════════════════
 _sidecar="$(mktemp "${TMPDIR:-/tmp}/remote_sc_XXXXXX")"
@@ -470,7 +501,8 @@ REMOTE_RETRY_SECONDS=0
 : > "$MOCK_CURL_LOG"
 MOCK_CURL_ROUTES="$(routes \
   'POST /v1/uploads|200|{"upload_id":"up-50","chunk_size":4096}' \
-  'PATCH /v1/uploads/up-50|503|{"error":"перегрузка"}')"
+  'GET /v1/uploads/up-50|200|{"received":0}' \
+    'PATCH /v1/uploads/up-50|503|{"error":"перегрузка"}')"
 if remote_upload "$_big" >/dev/null 2>&1; then
     fail "503 после трёх попыток — отказ" "код 1" "код 0"
 else
@@ -654,6 +686,19 @@ MOCK_CURL_ROUTES="$(routes \
 out="$( (REMOTE_POLL_SECONDS=1 remote_wait job-12 "файл" 2>&1) )"; rc=$?
 assert_eq "неповторяемый код — сразу отказ" "1" "$rc"
 assert_not_contains "400 не повторяется" "Опрос задачи не удался" "$out"
+
+suite "remote: единственный выход и обрыв HTTP 200"
+MOCK_CURL_ROUTES="$(routes \
+    'GET /v1/jobs/short|200|{"state":"done"}' \
+    'GET /v1/jobs/short/outputs|200|{"count":1,"outputs":[{"bytes":123}]}' \
+    'GET /v1/jobs/short/result|200|short')"
+remote_wait short media >/dev/null
+assert_eq "прочитан outputs[0].bytes" 123 "$REMOTE_RESULT_SIZE"
+_short=$(mktemp)
+remote_fetch short "$_short" >/dev/null 2>&1
+assert_eq "усечённый ответ не публикуется" 1 "$?"
+rm -f -- "$_short"
+REMOTE_RESULT_SIZE=""
 
 suite "remote: скачивание результата"
 _dst="$(mktemp "${TMPDIR:-/tmp}/remote_dl_XXXXXX")"; rm -f "$_dst"
@@ -939,4 +984,5 @@ assert_contains "потерянный ответ POST /jobs не создаёт 
 assert_contains "нечисловой интервал заменён на 2" "POLL=2" "$_retry_out"
 assert_contains "интервал с ведущими нулями десятичный" "POLL_ZEROES=8" "$_retry_out"
 
+if [ -n "$REMOTE_AUTH_DIR" ]; then rmdir "$REMOTE_AUTH_DIR"; fi
 summary

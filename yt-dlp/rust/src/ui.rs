@@ -256,7 +256,7 @@ pub fn error(msg: &str) {
 struct Batch {
     index: usize,
     retry: bool,
-    translate: bool,
+    settings: Settings,
     stop: Arc<AtomicBool>,
     success: usize,
     failed: usize,
@@ -504,11 +504,10 @@ impl App {
             0 => {}
             1 if retry => self.start(Some(index)),
             n if n >= 2 => {
-                if let Some(file) = files.get(n - 2) {
-                    let _ = command(Path::new("explorer.exe"))
-                        .arg("/select,")
-                        .arg(file)
-                        .spawn();
+                if let Some(file) = files.get(n - 2)
+                    && let Ok(exe) = video_common::system_binary("explorer.exe")
+                {
+                    let _ = command(&exe).arg("/select,").arg(file).spawn();
                 }
             }
             _ => {}
@@ -588,7 +587,7 @@ impl App {
         self.batch = Some(Batch {
             index: retry.unwrap_or(0),
             retry: retry.is_some(),
-            translate,
+            settings: Settings { translate, ..s },
             stop: Arc::default(),
             success: 0,
             failed: 0,
@@ -602,8 +601,7 @@ impl App {
     fn next(&mut self) {
         let b = self.batch.as_ref().unwrap();
         let (index, retry) = (b.index, b.retry);
-        let mut s = self.settings();
-        s.translate = b.translate;
+        let s = b.settings.clone();
         let job = Job {
             tools: self.tools.clone().unwrap(),
             s,
@@ -767,8 +765,8 @@ impl App {
                 let proxy = self.settings().proxy;
                 self.link.clear();
                 self.w.link("", GRAY);
-                if proxy.enabled() && proxy.kind.starts_with("socks") {
-                    self.w.link("проверка недоступна через SOCKS", GRAY);
+                if proxy.enabled() && proxy.kind != "http" {
+                    self.w.link("нужен HTTP-прокси", GRAY);
                     return;
                 }
                 self.w.enable(CHECK, false);
@@ -809,7 +807,7 @@ impl App {
                             self.w.link(&format!("Скачать {version}"), LINK_BLUE)
                         }
                         Err(e) => {
-                            self.w.link("ошибка запроса", 0x2222b2);
+                            self.w.link(&e.to_string(), 0x2222b2);
                             self.log(format!("Проверка обновлений: {e}"), YELLOW);
                         }
                     }

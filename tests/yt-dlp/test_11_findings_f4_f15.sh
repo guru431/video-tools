@@ -103,7 +103,7 @@ cat > "$W9/bin/ffmpeg" <<'FFEOF'
 #!/bin/bash
 [ -n "${MOCK_AUDIO_LOG:-}" ] && printf '%s\n' "$*" >> "$MOCK_AUDIO_LOG"
 for last in "$@"; do :; done
-touch "$last" 2>/dev/null
+printf data > "$last" 2>/dev/null
 exit 0
 FFEOF
 chmod +x "$W9/bin/vot" "$W9/bin/ffmpeg"
@@ -165,7 +165,7 @@ VOTEOF
 cat > "$W4/bin/ffmpeg" <<'FFEOF'
 #!/bin/bash
 for last in "$@"; do :; done
-touch "$last" 2>/dev/null
+printf data > "$last" 2>/dev/null
 exit 0
 FFEOF
 cat > "$W4/bin/ffprobe" <<'FPEOF'
@@ -191,7 +191,7 @@ assert_eq           "F4: отказ rename → rc=1"                          "1
 rm -rf "$W4"
 # Source-scan: mv/Move-Item/move проверяются на всех платформах.
 assert_contains "F4 (SH): mv в условии (проверка exit code)"  'elif mv -- "$output_file" "$video_file"' "$SH_SRC"
-assert_contains "F4 (PS1): Move-Item -ErrorAction Stop"       'Move-Item -LiteralPath $outputFile -Destination $latestVideo.FullName -Force -ErrorAction Stop' "$PS1_SRC"
+assert_contains "F4 (PS1): File.Replace"       '[IO.File]::Replace($outputFile,$latestVideo.FullName,' "$PS1_SRC"
 assert_contains "F4 (CMD): errorlevel move проверяется"       'set "mv_rc=!errorlevel!"' "$CMD_SRC"
 
 # ══════════════════════════════════════════════════════════════

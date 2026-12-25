@@ -255,13 +255,16 @@ set "_ee_prev=!_val!"
 :: удалённым бэкендом не пользуется, а он выключен по умолчанию — WARN печатался
 :: бы на каждом запуске. В CMD удалённый счёт и так не поддерживается. То же для [asr].
 if /i not "!_section!"=="remote" if /i not "!_section!"=="asr" if not defined !_ee_name! echo WARN: переменная !_ee_name! не задана 1>&2
-call set "_ee_val=%%%_ee_name%%%"
-rem Незаданная переменная: подставляем пустую строку явно. Значение, целиком
-rem равное ${UNSET}, после подстановки делало _val НЕОПРЕДЕЛЁННОЙ, а !_val! в
-rem правой части следующего set раскрывался в литерал — получался мусор вида
-rem enable_log==.
-if not defined _ee_val set "_ee_val="
-set "_val=!_val:${%_ee_name%}=%_ee_val%!"
+rem Ни имя, ни значение не передаются в CALL. Заменяем первое вхождение.
+for %%N in ("!_ee_name!") do set "_ee_val=!%%~N!"
+set "_ee_prefix="
+:_ee_prefix
+if "!_val:~0,2!"=="${" goto :_ee_replace
+set "_ee_prefix=!_ee_prefix!!_val:~0,1!"
+set "_val=!_val:~1!"
+goto :_ee_prefix
+:_ee_replace
+set "_val=!_ee_prefix!!_ee_val!!_ee_tail:*}=!"
 if not defined _val exit /b
 rem Страховка от зацикливания: подстановка обязана менять значение.
 if "!_val!"=="!_ee_prev!" exit /b
@@ -294,39 +297,39 @@ if /i "!_section!"=="options" (
 )
 if /i "!_section!"=="audio" (
 			if /i "!_key!"=="tracks" set "audio_tracks=!_val!"
-	if /i "!_key!"=="codec" call :to_flag "!_val!" "audio_codec"
-	if /i "!_key!"=="channels" call :to_flag "!_val!" "audio_number_channels"
-	if /i "!_key!"=="bitrate" call :to_flag "!_val!" "audio_bitrate"
-	if /i "!_key!"=="sampling_rate" call :to_flag "!_val!" "audio_sampling_rate"
-	if /i "!_key!"=="normalize" call :to_flag "!_val!" "audio_normalize"
+	if /i "!_key!"=="codec" call :to_flag audio_codec
+	if /i "!_key!"=="channels" call :to_flag audio_number_channels
+	if /i "!_key!"=="bitrate" call :to_flag audio_bitrate
+	if /i "!_key!"=="sampling_rate" call :to_flag audio_sampling_rate
+	if /i "!_key!"=="normalize" call :to_flag audio_normalize
 )
 if /i "!_section!"=="video" (
-	if /i "!_key!"=="codec" call :to_flag "!_val!" "video_codec"
-	if /i "!_key!"=="resolution" call :to_flag "!_val!" "video_resolution"
-	if /i "!_key!"=="bitrate" call :to_flag "!_val!" "video_bitrate"
-	if /i "!_key!"=="framerate" call :to_flag "!_val!" "video_number_frames"
-	if /i "!_key!"=="rotation" call :to_flag "!_val!" "video_rotation"
-	if /i "!_key!"=="subtitles" call :to_flag "!_val!" "video_subtitles"
-	if /i "!_key!"=="quality" call :to_flag "!_val!" "video_quality"
-	if /i "!_key!"=="keep_aspect_ratio" call :to_flag "!_val!" "keep_aspect_ratio"
-	if /i "!_key!"=="container" call :to_flag "!_val!" "output_container"
+	if /i "!_key!"=="codec" call :to_flag video_codec
+	if /i "!_key!"=="resolution" call :to_flag video_resolution
+	if /i "!_key!"=="bitrate" call :to_flag video_bitrate
+	if /i "!_key!"=="framerate" call :to_flag video_number_frames
+	if /i "!_key!"=="rotation" call :to_flag video_rotation
+	if /i "!_key!"=="subtitles" call :to_flag video_subtitles
+	if /i "!_key!"=="quality" call :to_flag video_quality
+	if /i "!_key!"=="keep_aspect_ratio" call :to_flag keep_aspect_ratio
+	if /i "!_key!"=="container" call :to_flag output_container
 )
 if /i "!_section!"=="performance" (
-	if /i "!_key!"=="threads" call :to_flag "!_val!" "multithreads"
-	if /i "!_key!"=="parallel_files" call :to_flag "!_val!" "parallel_files"
+	if /i "!_key!"=="threads" call :to_flag multithreads
+	if /i "!_key!"=="parallel_files" call :to_flag parallel_files
 )
 if /i "!_section!"=="gpu" (
-	if /i "!_key!"=="hw_accel" call :to_flag "!_val!" "hw_accel"
-	if /i "!_key!"=="preset" call :to_flag "!_val!" "gpu_preset"
-	if /i "!_key!"=="tune" call :to_flag "!_val!" "gpu_tune"
-	if /i "!_key!"=="rc" call :to_flag "!_val!" "gpu_rc"
+	if /i "!_key!"=="hw_accel" call :to_flag hw_accel
+	if /i "!_key!"=="preset" call :to_flag gpu_preset
+	if /i "!_key!"=="tune" call :to_flag gpu_tune
+	if /i "!_key!"=="rc" call :to_flag gpu_rc
 )
 if /i "!_section!"=="speed" (
-	if /i "!_key!"=="playback_speed" call :to_flag "!_val!" "playback_speed"
+	if /i "!_key!"=="playback_speed" call :to_flag playback_speed
 )
 if /i "!_section!"=="split" (
-	if /i "!_key!"=="start" call :to_flag "!_val!" "start_coding"
-	if /i "!_key!"=="length" call :to_flag "!_val!" "length_coding"
+	if /i "!_key!"=="start" call :to_flag start_coding
+	if /i "!_key!"=="length" call :to_flag length_coding
 	if /i "!_key!"=="split_by_silence" set "split_by_silence=!_val!"
 	if /i "!_key!"=="silence_duration" set "silence_duration=!_val!"
 	if /i "!_key!"=="silence_threshold" set "silence_threshold=!_val!"
@@ -363,10 +366,8 @@ if /i "!_section!"=="asr" (
 exit /b
 
 :to_flag
-:: Конвертирует +val/-val в :+:val/:-:val и присваивает переменной %2
-:: Пустое значение — оставить дефолт
-set "_fv=%~1"
-set "_fn=%~2"
+set "_fv=!_val!"
+set "_fn=%~1"
 if not defined _fv exit /b
 if "!_fv:~0,1!"=="+" (
 	set "!_fn!=:+:!_fv:~1!"
@@ -386,7 +387,7 @@ exit /b 0
 :: Удалённый бэкенд есть только в .sh/.ps1/GUI. Ключи выше читаются ради
 :: паритета config.ini, но один и тот же файл не должен молча означать
 :: на двух платформах разное — поэтому расхождение объявляется вслух.
-if /i "%remote_enabled%"=="yes" (
+if /i "!remote_enabled!"=="yes" (
 	echo [ПРЕДУПРЕЖДЕНИЕ] Удалённый бэкенд ^([remote] enabled^) в CMD-версии не поддерживается:
 	echo [ПРЕДУПРЕЖДЕНИЕ] нет нарезки файла по смещениям, sha256 и разбора JSON. Файлы считаются локально.
 	echo [ПРЕДУПРЕЖДЕНИЕ] Для удалённого счёта используйте .sh, .ps1 или GUI.
@@ -451,7 +452,7 @@ exit /b 1
 rem Распознавание речи есть только в .sh/.ps1/GUI. Молча конвертировать вместо
 rem расшифровки нельзя: пользователь получил бы перекодированные файлы там, где
 rem ждал текст. Поэтому отказ — явный и с ненулевым кодом, а не предупреждение.
-if /i "%asr_enabled%"=="yes" (
+if /i "!asr_enabled!"=="yes" (
 	echo [ПРЕДУПРЕЖДЕНИЕ] Распознавание речи ^([asr] enabled^) в CMD-версии недоступно:
 	echo [ПРЕДУПРЕЖДЕНИЕ] нет HTTP-клиента с закреплённым ключом сервера и разбора JSON.
 	echo [ПРЕДУПРЕЖДЕНИЕ] Конвертация не запускается. Используйте .sh, .ps1 или GUI.
@@ -465,5 +466,14 @@ if not exist "!SCRIPT_DIR!FFmpeg_Converter_script.cmd" (
 	rem stdin из nul или закрытом он возвращается сразу).
 	pause
 	exit /b 1
+)
+rem Вложенная кавычка разрушает границы аргументов командной строки.
+for %%V in (folder_sources folder_destination audio_only merge_files create_frame copy_codecs extract_audio_copy overwrite_existing audio_codec audio_number_channels audio_bitrate audio_sampling_rate audio_normalize video_codec video_resolution video_bitrate video_number_frames video_rotation video_subtitles video_quality keep_aspect_ratio output_container multithreads parallel_files hw_accel gpu_preset gpu_tune gpu_rc playback_speed start_coding length_coding split_by_silence save_old_extension format_files_in subtitles_style dry_run enable_log log_file) do if defined %%V (
+	set "_raw=!%%V!"
+	set "_plain=!_raw:"=!"
+	if not "!_raw!"=="!_plain!" (
+		echo [ОШИБКА] Недопустимая кавычка в %%V
+		exit /b 1
+	)
 )
 call "!SCRIPT_DIR!FFmpeg_Converter_script.cmd"

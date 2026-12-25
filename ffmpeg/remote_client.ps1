@@ -110,7 +110,7 @@ function Test-RemoteConfigValues {
 	if ($video_bitrate_status -eq '+' -and "$video_bitrate_value" -notmatch '^\d+$') {
 		Write-RemotePreflightError "[video] bitrate ожидается числом в кбит/с без суффикса (получено: '$video_bitrate_value')."; $ok = $false
 	}
-	if ($audio_bitrate_status -eq '+' -and "$audio_bitrate_value" -notmatch '^\d+$') {
+	if ($audio_codec_status -eq '+' -and $audio_bitrate_status -eq '+' -and "$audio_bitrate_value" -notmatch '^\d+$') {
 		Write-RemotePreflightError "[audio] bitrate ожидается числом в кбит/с без суффикса (получено: '$audio_bitrate_value')."; $ok = $false
 	}
 	# Остальные поля того же класса: уезжают в JSON БЕЗ кавычек (quality, fps,
@@ -125,10 +125,10 @@ function Test-RemoteConfigValues {
 	if ($video_number_frames_status -eq '+' -and "$video_number_frames_value" -notmatch '^\d+$') {
 		Write-RemotePreflightError "[video] number_frames (fps) ожидается целым числом без суффикса (получено: '$video_number_frames_value')."; $ok = $false
 	}
-	if ($audio_number_channels_status -eq '+' -and "$audio_number_channels_value" -notmatch '^\d+$') {
+	if ($audio_codec_status -eq '+' -and $audio_number_channels_status -eq '+' -and "$audio_number_channels_value" -notmatch '^\d+$') {
 		Write-RemotePreflightError "[audio] number_channels ожидается целым числом без суффикса (получено: '$audio_number_channels_value')."; $ok = $false
 	}
-	if ($audio_sampling_rate_status -eq '+' -and "$audio_sampling_rate_value" -notmatch '^\d+$') {
+	if ($audio_codec_status -eq '+' -and $audio_sampling_rate_status -eq '+' -and "$audio_sampling_rate_value" -notmatch '^\d+$') {
 		Write-RemotePreflightError "[audio] sampling_rate ожидается целым числом без суффикса (получено: '$audio_sampling_rate_value')."; $ok = $false
 	}
 	if ("$(if ($threads) { $threads } else { 4 })" -notmatch '^\d+$') {
@@ -137,10 +137,6 @@ function Test-RemoteConfigValues {
 	# speed — дробное: «1.5» допустимо, «1,5» и «быстро» нет.
 	if ($playback_speed_status -eq '+' -and "$playback_speed_value" -notmatch '^\d+(\.\d+)?$') {
 		Write-RemotePreflightError "[speed] playback_speed ожидается числом с точкой (получено: '$playback_speed_value')."; $ok = $false
-	}
-	if ($audio_codec_status -ne '+' -and ($audio_bitrate_status -eq '+' -or $audio_number_channels_status -eq '+' -or
-	    $audio_sampling_rate_status -eq '+' -or ($audio_normalize_status -eq '+' -and $audio_normalize_value -ne 'none'))) {
-		Write-RemotePreflightError "Для изменения параметров звука на удалённой службе включите [audio] codec."; $ok = $false
 	}
 	return $ok
 }
@@ -214,7 +210,7 @@ function Get-RemoteOpForConfig {
 		$p += ",`"bitrate`":$([int64]$video_bitrate_value * 1000),`"bitrate_cap_source`":true"
 	}
 
-	if ($video_resolution_status -eq '+') { $p += ",`"resolution`":`"$video_resolution_value`"" }
+	if ($video_resolution_status -eq '+') { $p += ",`"resolution`":`"$(ConvertTo-RemoteJsonString $video_resolution_value)`"" }
 	# Статус ключа значим ровно так же, как значение: локальный путь требует «+», и
 	# `keep_aspect_ratio = -yes` локально означает «выключено», а удалённо уезжало
 	# как true — один config.ini давал разную геометрию.
@@ -238,7 +234,7 @@ function Get-RemoteOpForConfig {
 	# без файла локально означает «кодируем без титров», а службе уходило
 	# "subtitles":"burn" без subtitle_upload_id — 400 после полной загрузки видео.
 	if ($video_subtitles_status -eq '+' -and $SubFound) {
-		$p += ",`"subtitles`":`"$video_subtitles_value`""
+		$p += ",`"subtitles`":`"$(ConvertTo-RemoteJsonString $video_subtitles_value)`""
 		if ($subtitles_style) {
 			$p += ",`"subtitle_style`":`"$(ConvertTo-RemoteJsonString $subtitles_style)`""
 		}
@@ -248,24 +244,24 @@ function Get-RemoteOpForConfig {
 	# Раньше значение бралось всегда: `container = -mkv` локально давал movie.mp4, а
 	# службе уходило "container":"mkv" — публиковался movie.mp4 с MKV внутри.
 	# Значение — после отображения локального пути (Get-RemoteContainer).
-	$p += ",`"container`":`"$(Get-RemoteContainer)`""
+	$p += ",`"container`":`"$(ConvertTo-RemoteJsonString (Get-RemoteContainer))`""
 	$t = if ($threads) { $threads } else { 4 }
 	$p += ",`"threads`":$($t -replace '^0+(?=[0-9])', '')"
 
-	if ($gpu_preset_status -eq '+') { $p += ",`"preset`":`"$gpu_preset_value`"" }
-	if ($gpu_tune_status -eq '+')   { $p += ",`"tune`":`"$gpu_tune_value`"" }
-	if ($gpu_rc_status -eq '+')     { $p += ",`"rc`":`"$gpu_rc_value`"" }
+	if ($gpu_preset_status -eq '+') { $p += ",`"preset`":`"$(ConvertTo-RemoteJsonString $gpu_preset_value)`"" }
+	if ($gpu_tune_status -eq '+')   { $p += ",`"tune`":`"$(ConvertTo-RemoteJsonString $gpu_tune_value)`"" }
+	if ($gpu_rc_status -eq '+')     { $p += ",`"rc`":`"$(ConvertTo-RemoteJsonString $gpu_rc_value)`"" }
 
 	# `codec` без «+» означает «звук не трогаем»: локально -c:a не ставится вовсе,
 	# и bitrate/channels/rate при copy противоречивы (служба отвечает 400).
 	if ($audio_codec_status -eq '+') {
-		$a = "`"codec`":`"$audio_codec_value`""
+		$a = "`"codec`":`"$(ConvertTo-RemoteJsonString $audio_codec_value)`""
 		# audio.bitrate служба принимает в КБИТ/С (целое 8–640, подставляет `-b:a Nk`),
 		# а video.bitrate выше — в бит/с. Асимметрия намеренная: ×1000 здесь не нужен.
 		if ($audio_bitrate_status -eq '+')        { $a += ",`"bitrate`":$($audio_bitrate_value -replace '^0+(?=[0-9])', '')" }
 		if ($audio_number_channels_status -eq '+') { $a += ",`"channels`":$($audio_number_channels_value -replace '^0+(?=[0-9])', '')" }
 		if ($audio_sampling_rate_status -eq '+')   { $a += ",`"rate`":$($audio_sampling_rate_value -replace '^0+(?=[0-9])', '')" }
-		if ($audio_normalize_status -eq '+')       { $a += ",`"normalize`":`"$audio_normalize_value`"" }
+		if ($audio_normalize_status -eq '+' -and $audio_normalize_value -ne 'none') { $a += ",`"normalize`":`"$(ConvertTo-RemoteJsonString $audio_normalize_value)`"" }
 	} else {
 		$a = "`"codec`":`"copy`""
 	}
@@ -337,13 +333,14 @@ function Invoke-RemoteHttp {
 		[Net.ServicePointManager]::SecurityProtocol =
 			[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 	} catch {}
-	$req = [System.Net.HttpWebRequest]::Create("$remote_endpoint$Path")
-	$req.Method = $Method
-	$req.Timeout = $TimeoutMs
-	$req.ReadWriteTimeout = 600000
-	$req.Headers.Add('Authorization', "Bearer $remote_api_key")
-	foreach ($k in $Headers.Keys) { $req.Headers.Add($k, $Headers[$k]) }
 	try {
+		$req = [System.Net.HttpWebRequest]::Create("$remote_endpoint$Path")
+		$req.AllowAutoRedirect = $false
+		$req.Method = $Method
+		$req.Timeout = $TimeoutMs
+		$req.ReadWriteTimeout = 600000
+		$req.Headers.Add('Authorization', "Bearer $remote_api_key")
+		foreach ($k in $Headers.Keys) { $req.Headers.Add($k, $Headers[$k]) }
 		if ($InBytes) {
 			$req.ContentType = 'application/octet-stream'
 			$req.ContentLength = $InBytes.Length
@@ -477,6 +474,11 @@ function Get-RemoteRetryDelay {
 function Invoke-RemotePreflight {
 	$script:RemotePreflightError = ''
 	$script:remote_endpoint = Format-RemoteEndpoint $remote_endpoint
+	if ($remote_endpoint -and ($remote_endpoint -notmatch '\Ahttps?://[^/?#@\s]+(/[^?#\s]*)?\z' -or
+		![Uri]::IsWellFormedUriString($remote_endpoint,[UriKind]::Absolute))) {
+		Write-RemotePreflightError '[remote] endpoint: требуется адрес HTTP или HTTPS.'
+		return $false
+	}
 	if (-not $remote_endpoint) {
 		Write-RemotePreflightError "[remote] enabled = yes, но адрес службы пуст. Задайте [remote] endpoint в config.ini (или переменную окружения TRANSCODE_URL)."
 		return $false
@@ -676,12 +678,18 @@ function Set-RemoteUploadSidecarCompleted {
 # публиковал бы чужой отрезок. Подпись настроек обязательна по той же причине:
 # задача считалась по прежнему config.ini, и её результат не соответствует текущим
 # настройкам (ту же роль подпись играет в manifest'е).
+function Test-RemoteId([string]$Id) {
+	return ($Id -cmatch '\A[A-Za-z0-9._-]+\z' -and $Id -ne '.' -and !$Id.Contains('..'))
+}
+
 function Read-RemoteUploadSidecarJob {
 	param([string]$Source, [int]$Part = 1, [string]$Signature = '')
 	$m = Get-RemoteUploadSidecarMap
 	if (-not (Test-RemoteUploadSidecar -Source $Source -Map $m)) { return '' }
 	if ("$($m['sig'])" -ne "$Signature") { return '' }
-	return [string]$m["job.$Part"]
+	$job = [string]$m["job.$Part"]
+	if (Test-RemoteId $job) { return $job }
+	return ''
 }
 
 function Write-RemoteUploadSidecarJob {
@@ -767,6 +775,7 @@ function Send-RemoteUpload {
 	$tries = Get-RemoteAttemptCount 'REMOTE_UPLOAD_RETRIES' 3
 	$script:RemoteUploadDuration = ''
 	$size = (Get-Item -LiteralPath $Path).Length
+	if (!$size) { Write-Host "[ОШИБКА] Пустой файл: $Path"; return $null }
 	$chunk = $script:RemoteChunkSize
 	if (-not $chunk) { $chunk = 33554432 }
 	$offset = [int64]0
@@ -863,7 +872,18 @@ function Send-RemoteUpload {
 				$r = Invoke-RemoteHttp PATCH "/uploads/$uid" '' `
 					@{ 'Content-Range' = "bytes $offset-$($offset + $take - 1)/$size" } '' $buf
 				if ($r.Code -eq 200) { $sent = $true; break }
-				if (-not (Test-RemoteRetryableCode $r.Code)) { break }
+				if ($r.Code -ne 409 -and !(Test-RemoteRetryableCode $r.Code)) { break }
+				$status = Invoke-RemoteHttpRetry GET "/uploads/$uid"
+				if ($status.Code -ne 200) { break }
+				try { $received = ($status.Body | ConvertFrom-Json).received } catch { break }
+				if (($received -isnot [int] -and $received -isnot [long]) -or $received -lt $offset -or $received -gt $offset + $take) { break }
+				if ($received -eq $offset + $take) { $sent = $true; break }
+				if ($received -gt $offset) {
+					$remaining = [int]($offset + $take - $received)
+					$tail = New-Object byte[] $remaining
+					[Array]::Copy($buf, $take - $remaining, $tail, 0, $remaining)
+					$buf = $tail; $offset = $received; $take = $remaining
+				}
 				if ($try -lt $tries) {
 					Write-Host "[ПРЕДУПРЕЖДЕНИЕ] Повтор отправки куска $offset (попытка $($try + 1) из $tries)."
 					Start-Sleep -Seconds (Get-RemoteRetryDelay)
@@ -933,8 +953,8 @@ function Get-RemoteJobBody {
 	if ($SubtitleId) { $p = $p.Substring(0, $p.Length - 1) + ",`"subtitle_upload_id`":`"$SubtitleId`"}" }
 	$b = "{`"upload_id`":`"$UploadId`",`"op`":`"$Op`",`"params`":$p"
 	$pref = if ($remote_prefer) { $remote_prefer } else { 'auto' }
-	$wt   = if ($remote_wait_timeout) { $remote_wait_timeout } else { 1800 }
-	$b += ",`"prefer`":`"$pref`",`"wait_timeout`":$wt"
+	$wt = if ($remote_wait_timeout) { $remote_wait_timeout -replace '^0+(?=[0-9])', '' } else { 1800 }
+	$b += ",`"prefer`":`"$(ConvertTo-RemoteJsonString $pref)`",`"wait_timeout`":$wt"
 	# overwrite_existing = yes обязан отключить дедупликацию службы: иначе
 	# «перезаписать заново» вернуло бы прежний результат с reused: true.
 	if ($overwrite_existing -eq 'yes') { $b += ",`"no_reuse`":true" }
@@ -948,7 +968,7 @@ function Submit-RemoteJob {
 	if ($r.Code -ne 200) { Write-Host "[ОШИБКА] Служба отвергла задачу: HTTP $($r.Code) — $($r.Body)"; return $null }
 	$j = $null
 	try { $j = $r.Body | ConvertFrom-Json } catch {}
-	if ($null -eq $j -or -not $j.job_id) { Write-Host "[ОШИБКА] Служба не вернула job_id."; return $null }
+	if ($null -eq $j -or !(Test-RemoteId $j.job_id)) { Write-Host "[ОШИБКА] Служба не вернула job_id."; return $null }
 	# Паритет с .sh: дедупликация службы — это сообщение пользователю, а не тишина.
 	if ($j.reused -eq $true) { Write-Host "[INFO] Служба вернула готовый результат прежней задачи (дедупликация)." }
 	# Запись job_id в sidecar делает ВЫЗЫВАЮЩИЙ (паритет с .sh): ключ несёт номер
@@ -962,7 +982,7 @@ function Submit-RemoteJob {
 # обошлось бы дороже повторной загрузки. Ответ «нет» означает «делаем всё заново».
 function Test-RemoteJobUsable {
 	param([string]$JobId)
-	if (-not $JobId) { return $false }
+	if (!(Test-RemoteId $JobId)) { return $false }
 	$r = Invoke-RemoteHttp GET "/jobs/$JobId"
 	if ($r.Code -ne 200) { return $false }
 	$state = ''
@@ -1031,6 +1051,7 @@ function Get-RemotePollSeconds {
 
 function Wait-RemoteJob {
 	param([string]$JobId, [string]$Label, [scriptblock]$OnProgress = $null, [scriptblock]$OnCancel = $null)
+	if (!(Test-RemoteId $JobId)) { return $false }
 	$script:RemoteCurrentJob = $JobId
 	$lastChange = Get-Date
 	$lastSig = ''
@@ -1120,6 +1141,7 @@ function Wait-RemoteJob {
 
 function Receive-RemoteResult {
 	param([string]$JobId, [string]$Destination)
+	if (!(Test-RemoteId $JobId)) { return $false }
 	# Таймаут здесь — предел ЗАСТОЯ, а не всего скачивания: HttpWebRequest.Timeout
 	# ограничивает только путь до заголовков ответа (соединение + ожидание ответа). В
 	# .NET Framework таймер снимается в ProcessResponse (CancelTimer) при разборе
@@ -1163,7 +1185,7 @@ function Receive-RemoteResult {
 # и построена. Поэтому DELETE шлём даже когда уходим по прерыванию.
 function Stop-RemoteJob {
 	param([string]$JobId)
-	if (-not $JobId) { return }
+	if (!(Test-RemoteId $JobId)) { return }
 	Invoke-RemoteHttp DELETE "/jobs/$JobId" | Out-Null
 }
 

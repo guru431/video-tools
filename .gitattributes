@@ -18,6 +18,17 @@ tests/fixtures/** -text
 # не мог сверить EXE с его собственным sidecar.
 *.sha256 text eol=lf
 
+# Source ZIP for end users. Rebuilding requires a clone.
+/tests export-ignore
+/.github export-ignore
+/.githooks export-ignore
+/scripts export-ignore
+/tools export-ignore
+/docs/superpowers export-ignore
+*-archive.md export-ignore
+/ffmpeg/build_exe.ps1 export-ignore
+/yt-dlp/build_exe.ps1 export-ignore
+
 # CMD batch files обязаны быть CRLF, и это правило стоит ПОСЛЕДНИМ — оно должно
 # перекрывать `tests/mocks/*` выше (тот glob написан для extension-less bash-моков,
 # но захватывал и tests/mocks/ffmpeg.cmd).

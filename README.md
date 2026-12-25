@@ -65,7 +65,7 @@ The screenshots show the Windows apps running v22 with local demo files. Click a
 
 ## Getting started
 
-Download and extract the repository ZIP or clone it with `git clone https://github.com/guru431/video-tools.git`. The repository includes both Windows apps. Install the external programs for the tool you want to use.
+Download and extract the repository ZIP or clone it with `git clone https://github.com/guru431/video-tools.git`. The repository includes both Windows apps. Install the external programs for the tool you want to use. Clone the repository to run tests or rebuild the applications.
 
 | Windows app | What to put next to it |
 | --- | --- |
@@ -274,20 +274,20 @@ yt-dlp/
 ├── Downloading_from_YouTube_v22.*      # Bash, CMD and Windows GUI
 └── rust/                               # Optional Windows x64 app
 tests/
-├── ffmpeg/                             # 30 test files
-├── yt-dlp/                             # 16 test files
-└── common/                             # 11 files
+├── ffmpeg/                             # 31 test files
+├── yt-dlp/                             # 17 test files
+└── common/                             # 12 files
 ```
 
 The converter launchers read `config.ini` and pass enabled and disabled values to the worker as `:+:value` and `:-:value`. The downloader keeps its command construction in each entry point. The Bash test runner uses mock programs and reports the totals for your platform.
 
 ```bash
-bash tests/run_tests.sh ffmpeg   # 30 files
-bash tests/run_tests.sh yt-dlp   # 16 files
-bash tests/run_tests.sh common   # 11 files
+bash tests/run_tests.sh ffmpeg   # 31 files
+bash tests/run_tests.sh yt-dlp   # 17 files
+bash tests/run_tests.sh common   # 12 files
 ```
 
-### FFmpeg tests (30 files)
+### FFmpeg tests (31 files)
 
 | File | Coverage |
 | --- | --- |
@@ -321,8 +321,9 @@ bash tests/run_tests.sh common   # 11 files
 | `test_28_asr_integration` | Bash transcription and interrupted output writes |
 | `test_29_asr_ps1_integration` | PowerShell transcription, GUI cancellation and CLI exit codes |
 | `test_30_rust` | Rust converter, FFmpeg commands, manifests, service requests and transcripts |
+| `test_31_state_parity` | Shared manifests and repeated in-place runs |
 
-### yt-dlp tests (16 files)
+### yt-dlp tests (17 files)
 
 | File | Coverage |
 | --- | --- |
@@ -342,8 +343,9 @@ bash tests/run_tests.sh common   # 11 files
 | `test_14_stop_and_window` | Stopping child processes and minimizing the window |
 | `test_15_cmd_smoke` | CMD menus, arguments and exit codes |
 | `test_16_rust` | Rust queue, settings, tool discovery, downloads and translation |
+| `test_17_parser_parity` | Shared INI fixture for Bash, PowerShell and Rust |
 
-### Common tests (11 files)
+### Common tests (12 files)
 
 | File | Coverage |
 | --- | --- |
@@ -355,6 +357,7 @@ bash tests/run_tests.sh common   # 11 files
 | `test_path_matrix` | Quoting and special characters in Windows paths |
 | `test_ytdlp_preset_parity` | Download preset parity |
 | `test_build_strip` | Build-time comment removal and checksum format |
+| `test_mocks_contract` | FFmpeg mock formats, frames and encoder listing |
 | `test_pre_commit_hook` | Pre-commit checks in a temporary repository |
 | `test_privacy_scan` | Privacy checks, filenames and binary exclusions |
 | `test_docs_links` | Documentation links, executable paths and manifests |

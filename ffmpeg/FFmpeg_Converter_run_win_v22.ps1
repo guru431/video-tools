@@ -111,7 +111,12 @@ function Expand-ConfigEnv {
             if (-not $Quiet) { $script:configWarnings += "WARN: переменная $vn не задана" }
             $ev = ''
         }
-        $Value = $Value.Replace('${' + $vn + '}', $ev)
+        $count = [regex]::Matches($Value,[regex]::Escape($m.Value)).Count
+        if ($Value.Length + [long]$count * ($ev.Length - $m.Length) -gt 1000000) {
+            $script:configWarnings += 'WARN: подстановка переменных превысила допустимую длину'
+            return ''
+        }
+        $Value = $Value.Replace($m.Value, $ev)
     }
     if ($i -eq 32 -and $Value -match '\$\{[^}]*\}') {
         $script:configWarnings += 'WARN: превышен лимит подстановок переменных окружения (32), остаток оставлен как есть'
@@ -132,25 +137,24 @@ if (Test-Path -LiteralPath $configFile) {
             continue
         }
         if ($curSection -and $line -match '^([^=]+?)\s*=\s*(.*)') {
+            $_ck = "${curSection}::$($Matches[1].Trim())"
+            if ($script:_configCache.ContainsKey($_ck)) { continue }
             $val = Remove-ConfigComment $Matches[2]
             # Подстановка ${ENV_VAR} из окружения (паритет с yt-dlp/CLI). Не задана → пусто + WARN.
             # Кроме секции [remote]: там TRANSCODE_URL/TRANSCODE_API_KEY не заданы у всех,
             # кто удалённым бэкендом не пользуется, и WARN сыпался бы при каждом старте GUI.
             $val = Expand-ConfigEnv $val ($curSection -eq 'remote' -or $curSection -eq 'asr')
-            # ContainsKey-guard = ПЕРВОЕ вхождение ключа. Раньше здесь побеждало
-            # ПОСЛЕДНЕЕ, а CLI-PS1 и .sh брали первое: один config.ini с дублем
-            # `codec` давал libx264 из CLI и libx265 из GUI — молча.
-            $_ck = "${curSection}::$($Matches[1].Trim())"
-            if (-not $script:_configCache.ContainsKey($_ck)) {
-                $script:_configCache[$_ck] = (Remove-ConfigQuotes $val)
-            }
+            $script:_configCache[$_ck] = (Remove-ConfigQuotes $val)
         }
     }
 }
 function Read-Config {
     param([string]$Key, [string]$Section, [string]$Default = "")
     $k = "${Section}::${Key}"
-    if ($script:_configCache.ContainsKey($k)) { return $script:_configCache[$k] }
+    if ($script:_configCache.ContainsKey($k)) {
+        if (!$script:_configCache[$k] -and $Default -match '^[+-]' -and $Key -ne 'silence_threshold') { return $Default }
+        return $script:_configCache[$k]
+    }
     return $Default
 }
 # Парсинг флага +val/-val: возвращает @{enabled=$true/$false; value="val"}
@@ -1539,7 +1543,7 @@ $groupOther.Add_Click({
         $form.Height = [Math]::Min($form.Height + $_delta, $wa.Height)
         if ($form.Bottom -gt $wa.Bottom) { $form.Top = [Math]::Max($wa.Top, $wa.Bottom - $form.Height) }
         $form.PerformLayout()
-        if ($mainContainer.HorizontalScroll.Visible) {
+        if ($mainContainer.HorizontalScroll.Visible -or ($wa.Height -ge 1022 -and $wa.Height -lt (1022 + $_delta))) {
             $form.Width = [Math]::Min($form.Width + [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth, $wa.Width)
         }
     } elseif ($script:_formSizeCollapsed) {
@@ -1610,11 +1614,11 @@ $buttonResult.Add_Click({
     if (!$items.Count) { $buttonResult.Enabled = $false; return }
     $path = $items[0]
     if ($items.Count -eq 1 -and [IO.File]::Exists($path)) {
-        Start-Process explorer.exe -ArgumentList ('/select,"' + $path + '"')
+        Start-Process (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('/select,"' + $path + '"')
     } else {
         if (![IO.Directory]::Exists($path)) { $path = Split-Path -Parent $path }
         if (@($items | Where-Object { (Split-Path -Parent $_) -ne $path }).Count -and $items.Count -gt 1) { $path = $script:folder_destination }
-        Start-Process explorer.exe -ArgumentList ('"' + $path + '"')
+        Start-Process (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"' + $path + '"')
     }
 })
 $_mc.Add($buttonResult)
@@ -2293,7 +2297,7 @@ $buttonRun.Add_Click({
                 if ($json) {
                             $state = $json.state
                             if ($json.command) { $textCommand.Text = $json.command }
-                            if ($state -eq 'success') {
+				if ($state -ne 'running') {
                                 $script:published = @($json.results | Where-Object { $_ -is [string] -and (Test-Path -LiteralPath $_) })
                                 $buttonResult.Enabled = $script:published.Count -gt 0
                             }
@@ -2301,6 +2305,7 @@ $buttonRun.Add_Click({
                     $progressBarTotal.Value = [Math]::Max(0, [Math]::Min(100, [int]$json.totalPercent))
                     $labelProgressTotal.Text = "Файлов: $($json.fileNum) / $($json.totalFiles)"
                     $labelProgressSummary.Text = "OK: $($json.ok)   Ошибки: $($json.fail)   Пропущено: $($json.skip)"
+				if ($json.left -gt 0) { $labelProgressSummary.Text += "   Не обработано: $($json.left)" }
                     if ($json.localFallback -gt 0) { $labelProgressSummary.Text += "   Локально после сбоя службы: $($json.localFallback)" }
                     $fallbackCount = [int]$json.localFallback
                     # message — причина ОТКАЗА, и только при отказе она ошибка: при

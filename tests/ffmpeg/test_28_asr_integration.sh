@@ -64,6 +64,7 @@ posts() { POSTS=0; [ -f "$WORK/curl.log" ] && POSTS="$(grep -c 'speech/transcrip
 suite "файл целиком: .txt и .asr.json в зеркале подпапки"
 # ══════════════════════════════════════════════════════════════
 reset_dirs; ok_routes
+ROUTES="${ROUTES/524288000/0}"   # нулевой max_bytes снимает ограничение
 mkdir -p "$IN/sub"; : > "$IN/sub/Встреча 1.mp4"
 run_asr
 assert_eq "код возврата 0" "0" "$RUN_RC"

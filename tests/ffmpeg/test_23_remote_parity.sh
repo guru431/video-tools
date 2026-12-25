@@ -113,6 +113,13 @@ PSEOF
   esac
 }
 
+source "$TESTS_DIR/lib/rust_parity.sh"
+job_dir=$(mktemp -d "${TMPDIR:-/tmp}/jobs.XXXXXXXX") || exit 1
+trap 'rm -rf "$job_dir"' EXIT
+keep_aspect_ratio_status=+
+remote_wait_timeout=0060
+ps_version=$("$PS_BIN" -NoProfile -NonInteractive -Command ". '$MODULE'; \$script:RemoteClientArgsVersion" | tr -d '\r')
+assert_eq "единая версия аргументов" "$REMOTE_CLIENT_ARGS_VERSION" "$ps_version"
 suite "remote: паритет SH ↔ PS1"
 for entry in "${profiles[@]}"; do
   name="${entry%%|*}"; key="${entry##*|}"
@@ -136,12 +143,19 @@ for entry in "${profiles[@]}"; do
       [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
       . '$MODULE'
       $ps_script
+            \$keep_aspect_ratio_status='+'
+            \$remote_wait_timeout='0060'
       \$r = Get-RemoteOpForConfig $1 $2 $ps_sub_found
       Write-Output \$r.Op
       Write-Output \$r.Params
+            Get-RemoteJobBody u \$r.Op \$r.Params $(if [ "$sub_found" = 1 ]; then echo sub; else echo "''"; fi)
     " 2>&1 | tr -d '\r')"
     ps_op="$(printf '%s' "$ps_res" | head -1)"
-    ps_params="$(printf '%s' "$ps_res" | tail -1)"
+        ps_params="$(printf '%s\n' "$ps_res" | sed -n '2p')"
+        sub_id=""; [ "$sub_found" != 1 ] || sub_id=sub
+        body=$(remote_job_body u "$sh_op" "$sh_params" "$sub_id")
+        assert_eq "$name ($1/$2): тело запроса" "$body" "${ps_res##*$'\n'}"
+        printf '%s|%s|%s\n' "$key" "$1" "$body" >> "$job_dir/jobs"
     assert_eq "$name ($1/$2): операция" "$sh_op" "$ps_op"
     assert_eq "$name ($1/$2): параметры" "$sh_params" "$ps_params"
     if [ "$key" = "subs_escapes" ]; then
@@ -158,6 +172,8 @@ for entry in "${profiles[@]}"; do
     fi
   done
 done
+VIDEO_JOB_FIXTURES="$(cygpath -aw "$job_dir" 2>/dev/null || echo "$job_dir")" check_rust_fixture ffmpeg tests::remote_parity
+
 
 suite "remote: целые пределы опроса и загрузки"
 for pair in 'REMOTE_POLL_MAX_FAILS 5' 'REMOTE_UPLOAD_RETRIES 3'; do

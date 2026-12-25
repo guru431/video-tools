@@ -36,7 +36,10 @@ fn iso(lang: &str) -> &str {
         _ => lang,
     }
 }
-fn filter([a, b]: [f64; 2]) -> String {
+fn filter([a, b]: [f64; 2], original: bool) -> String {
+    if !original {
+        return format!("[1:a]volume={b}");
+    }
     format!(
         "[0:a]volume={a}[a0];[1:a]volume={b}[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0"
     )
@@ -49,6 +52,7 @@ pub struct Mix {
     pub voice: PathBuf,
     pub wav: PathBuf,
     pub levels: [f64; 2],
+    pub original: bool,
 }
 
 impl Mix {
@@ -86,7 +90,7 @@ impl Mix {
             .arg(&self.voice)
             .args([
                 "-filter_complex",
-                &filter(levels),
+                &filter(levels, self.original),
                 "-vn",
                 "-t",
                 "10",
@@ -160,7 +164,7 @@ pub fn merge(job: &Job, video: &Path, voice: &Path) -> Result<Option<PathBuf>> {
     let mode = MODES[s.mode];
     job.log(format!("Мерж аудиодорожек ({mode})..."), CYAN);
     let mut cmd = command(&tools[FFMPEG]);
-    cmd.args(["-nostdin", "-v", "error", "-y", "-i"])
+    cmd.args(["-nostdin", "-xerror", "-v", "error", "-y", "-i"])
         .arg(video)
         .arg("-i")
         .arg(voice);
@@ -193,9 +197,20 @@ pub fn merge(job: &Job, video: &Path, voice: &Path) -> Result<Option<PathBuf>> {
             );
         }
     } else if mode == "mix" {
+        let mut probe = command(&tools[FFMPEG]);
+        probe.args(["-nostdin", "-hide_banner", "-i"]).arg(video);
+        let audio = Regex::new(r"^ {0,4}Stream #[0-9]+:[0-9]+\S*: Audio: ")?;
+        let mut original = false;
+        execute(&mut probe, &job.stop, 30, |_, s| {
+            original |= audio.is_match(s)
+        })?;
+        if !original {
+            job.log("В видео нет звука. Использую только перевод.", YELLOW);
+        }
         let (tx, rx) = mpsc::channel();
         job.send(Event::Mix(
             Mix {
+                original,
                 ffmpeg: tools[FFMPEG].clone(),
                 video: video.into(),
                 voice: voice.into(),
@@ -207,7 +222,10 @@ pub fn merge(job: &Job, video: &Path, voice: &Path) -> Result<Option<PathBuf>> {
         let levels = rx
             .recv()?
             .context("Сведение отменено, оригинал сохранён.")?;
-        cmd.args(["-filter_complex", &format!("{}[aout]", filter(levels))]);
+        cmd.args([
+            "-filter_complex",
+            &format!("{}[aout]", filter(levels, original)),
+        ]);
         mapping = "[aout]";
     }
     cmd.args(["-map", "0:v"]);

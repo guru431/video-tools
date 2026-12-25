@@ -336,6 +336,7 @@ FFMPEG_TESTS=(
     "$TESTS_DIR/ffmpeg/test_28_asr_integration.sh"
     "$TESTS_DIR/ffmpeg/test_29_asr_ps1_integration.sh"
     "$TESTS_DIR/ffmpeg/test_30_rust.sh"
+    "$TESTS_DIR/ffmpeg/test_31_state_parity.sh"
 )
 
 YTDLP_TESTS=(
@@ -355,6 +356,7 @@ YTDLP_TESTS=(
     "$TESTS_DIR/yt-dlp/test_14_stop_and_window.sh"
     "$TESTS_DIR/yt-dlp/test_15_cmd_smoke.sh"
     "$TESTS_DIR/yt-dlp/test_16_rust.sh"
+    "$TESTS_DIR/yt-dlp/test_17_parser_parity.sh"
 )
 
 # Кросс-платформенные инварианты (кодировки, паритет ключей config.ini, guardrail'ы)
@@ -370,6 +372,7 @@ COMMON_TESTS=(
     "$TESTS_DIR/common/test_path_matrix.sh"
     "$TESTS_DIR/common/test_ytdlp_preset_parity.sh"
     "$TESTS_DIR/common/test_build_strip.sh"
+    "$TESTS_DIR/common/test_mocks_contract.sh"
 )
 
 # MOD_FILES ← файлы модуля $1, MOD_TITLE ← его заголовок (bash 3.2: без nameref).

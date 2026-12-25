@@ -7,9 +7,14 @@ import hashlib
 import json
 import mmap
 import os
+import re
 import struct
 import subprocess
 import tempfile
+
+config = Path(__file__).with_name("_build_common.ps1").read_text(encoding="utf-8-sig")
+VERSION = re.search(r"\$script:BuildVersion\s*=\s*'(\d+\.\d+\.\d+\.\d+)'", config)[1]
+MAJOR, MINOR, PATCH, BUILD = map(int, VERSION.split("."))
 
 kernel = WinDLL("kernel32", use_last_error=True)
 begin = kernel.BeginUpdateResourceW
@@ -40,11 +45,11 @@ def version_block(key, value=b"", children=()):
 
 
 def file_version(name, product, tool):
-    fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, 22 << 16, 0, 22 << 16, 0,
+    fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, *[(MAJOR << 16) | MINOR, (PATCH << 16) | BUILD] * 2,
                         0x3F, 0, 0x40004, 1, 0, 0, 0)
-    info = {"ProductName": f"Video {product} ({tool}) v22",
+    info = {"ProductName": f"Video {product} ({tool}) v{MAJOR}",
             "FileDescription": f"Video {product} (Rust)", "OriginalFilename": name,
-            "FileVersion": "22.0.0.0", "ProductVersion": "22.0.0.0"}
+            "FileVersion": VERSION, "ProductVersion": VERSION}
     table = version_block("040904B0", children=[version_block(k, v) for k, v in info.items()])
     trans = version_block("Translation", struct.pack("<HH", 0x409, 1200))
     return version_block("VS_VERSION_INFO", fixed, [version_block("StringFileInfo", children=[table]),
@@ -72,7 +77,7 @@ def resources(path, product, tool, icon_file):
         put(16, 1, file_version(path.name, product, tool))
         put(24, 1, b'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-<assemblyIdentity name="VideoPRODUCTR" version="22.0.0.0" type="win32" processorArchitecture="amd64"/>
+<assemblyIdentity name="VideoPRODUCTR" version="BUILD_VERSION" type="win32" processorArchitecture="amd64"/>
 <dependency><dependentAssembly>
 <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
  processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
@@ -80,7 +85,7 @@ def resources(path, product, tool, icon_file):
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
 <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
 </requestedPrivileges></security></trustInfo>
-</assembly>'''.replace(b"PRODUCT", product.encode("ascii")))
+</assembly>'''.replace(b"PRODUCT", product.encode("ascii")).replace(b"BUILD_VERSION", VERSION.encode("ascii")))
     except BaseException:
         end(handle, True)
         raise
@@ -100,7 +105,7 @@ def pe_checksum(image):
 
 def build(here, product, tool):
     app = here.parent
-    name = f"_Video{product}R_v22.exe"
+    name = f"_Video{product}R_v{MAJOR}.exe"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=app)
     args = parser.parse_args()
@@ -118,7 +123,7 @@ def build(here, product, tool):
             image.flush()
         with exe.open("rb") as stream:
             sha = hashlib.file_digest(stream, "sha256").hexdigest()
-        manifest = {"file": name, "sha256": sha, "version": "22.0.0.0"}
+        manifest = {"file": name, "sha256": sha, "version": VERSION}
         (Path(stage) / (name + ".sha256")).write_text(f"{sha}  {name}\n", encoding="ascii", newline="\n")
         exe.with_suffix(".manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         exe.replace(out / name)

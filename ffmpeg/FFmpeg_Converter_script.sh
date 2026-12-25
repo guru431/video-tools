@@ -598,8 +598,11 @@ thread_args="-threads $threads"
 # «Обработано: 0, Пропущено: N» без единого вызова ffmpeg — при том что
 # config.ini.example прямо обещает: при выключенном quality значим битрейт.
 # Тот же класс уже закрывали для silence_* — закрываем и здесь.
+# Сигнатура использует аргументы без пустых флагов, как в PowerShell и Rust.
+read -r -a sig_video <<< "$video_settings"
+read -r -a sig_audio <<< "$audio_settings"
 settings_sig=$(printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' \
-	"$video_settings" "$audio_settings" "$vf_chain" "$af_chain" \
+	"${sig_video[*]}" "${sig_audio[*]}" "$vf_chain" "$af_chain" \
 	"$format_files_out" "$sub_meta_codec" "$video_subtitles" "$subtitles_style" \
 	"$start_coding" "$length_coding" "$split_by_silence" "$video_bitrate")
 # При split_by_silence=yes границы частей задаются порогом/длительностью тишины: их смена
@@ -684,6 +687,10 @@ _any_input="no"
 # (тесты ставят свой trap EXIT для дампа переменных при source).
 _current_ffmpeg_pid=""
 _current_out_tmp=""
+_ffconv_stage=""
+_ffconv_extract_dir=""
+publishing_asr=no
+committing=no
 # Прочие временные файлы прогона: progress/err текущего ffmpeg, карта коллизий,
 # concat-список и temp объединения, кусок для отправки на службу. Регистрируются
 # по мере создания — иначе Ctrl+C оставлял их в /tmp и в destination.
@@ -702,7 +709,7 @@ new_run_file() {
 	case "$-" in *C*) ;; *) set -C; set_c=1 ;; esac
 	while :; do
 		_put_seq=$(( ${_put_seq:-0} + 1 ))
-		f="$results_dir/${1}_${BASHPID:-$$}_${_put_seq}_${RANDOM}"
+		f="$results_dir/${1}_${BASHPID:-$$}_${_put_seq}_${RANDOM}${3:-}"
 		if { printf '%s' "$2" > "$f"; } 2>/dev/null; then NEW_FILE="$f"; break; fi
 		# Файла нет, а записать не вышло — каталог пропал; не крутиться вечно.
 		[ -e "$f" ] || break
@@ -712,11 +719,46 @@ new_run_file() {
 }
 # Итог файла для сводки. $1 — содержимое, $2 — префикс (r — итог, lf — откат на локальный).
 put_result() { new_run_file "${2:-r}" "$1"$'\n'; }
-_cleanup_on_int() {
+run_ffmpeg_cancellable() {
+	local rc=0
+	"$ffmpeg" "$@" &
+	_current_ffmpeg_pid=$!
+	wait "$_current_ffmpeg_pid" || rc=$?
+	_current_ffmpeg_pid=""
+	return "$rc"
+}
+
+probe_media() {
+	new_run_file probe ""
+	MEDIA_INFO=""
+	[ -n "$NEW_FILE" ] || return 1
+	run_ffmpeg_cancellable -nostdin -i "$1" > "$NEW_FILE" 2>&1 || :
+	MEDIA_INFO=$(< "$NEW_FILE")
+	rm -f -- "$NEW_FILE"
+	parse_media_info "$MEDIA_INFO"
+}
+
+stop_current_process() {
+	trap '' INT TERM
+	if [ -n "$_current_ffmpeg_pid" ]; then
+		kill "$_current_ffmpeg_pid" 2>/dev/null
+		wait "$_current_ffmpeg_pid" 2>/dev/null
+	fi
+	[ -z "${_ffconv_extract_dir:-}" ] || rm -rf -- "$_ffconv_extract_dir"
 	if [ "${committing:-no}" = yes ]; then rollback_parts; fi
+	if [ -n "${_ffconv_stage:-}" ]; then rm -f -- "$frame_dir/.frames_partial"; clean_frame_stage; fi
+	if [ "${publishing_asr:-no}" = yes ] && { [ ! -f "$ASR_TMP_TXT" ] || [ -f "$ASR_TMP_JSON" ]; }; then
+		rm -f -- "$backup_json"
+	elif [ "${publishing_asr:-no}" = yes ]; then
+		if [ -f "$backup_json" ]; then mv -f -- "$backup_json" "$out_json"
+		else rm -f -- "$out_json"; fi
+	fi
+}
+
+_cleanup_on_int() {
+	stop_current_process
 	# Брошенная задача продолжила бы держать карту на сервере до своего таймаута.
 	[ -n "${REMOTE_CURRENT_JOB:-}" ] && remote_cancel "$REMOTE_CURRENT_JOB"
-	[ -n "$_current_ffmpeg_pid" ] && kill "$_current_ffmpeg_pid" 2>/dev/null
 	[ -n "$_current_out_tmp" ] && rm -f "$_current_out_tmp"
 	# Параллельный режим: дети не увидят сигнал, если он пришёл только родителю
 	# (`kill <pid>` от timeout/systemd, в отличие от Ctrl+C по всей process group).
@@ -747,9 +789,8 @@ trap _cleanup_on_int INT TERM
 # только доставка сигнала всей process group. results_dir/collisions_file дочерний
 # процесс НЕ трогает — они общие, их чистит родитель.
 _cleanup_child_on_int() {
-	if [ "${committing:-no}" = yes ]; then rollback_parts; fi
+	stop_current_process
 	[ -n "${REMOTE_CURRENT_JOB:-}" ] && remote_cancel "$REMOTE_CURRENT_JOB"
-	[ -n "${_current_ffmpeg_pid:-}" ] && kill "$_current_ffmpeg_pid" 2>/dev/null
 	[ -n "${_current_out_tmp:-}" ] && rm -f "$_current_out_tmp"
 	# Свои temp-файлы (progress/err текущего ffmpeg, кусок для отправки) ребёнок
 	# регистрирует в собственной копии массива — родитель их не видит.
@@ -801,7 +842,7 @@ publish_result() {
 		return 1
 	fi
 	if [ "$verify" = "yes" ]; then
-		if [ ! -s "$tmp" ] || ! "$ffmpeg" -nostdin -v error -i "$tmp" -f null - 2>/dev/null; then
+		if [ ! -s "$tmp" ] || ! run_ffmpeg_cancellable -nostdin -v error -i "$tmp" -f null - 2>/dev/null; then
 			log_msg "FAIL" "${src##*/}: результат не прошёл проверку"
 			rm -f "$tmp"
 			any_fail="yes"
@@ -850,6 +891,37 @@ rollback_parts() {
 	done
 }
 
+clean_frame_stage() {
+	local bak
+	for bak in "$_ffconv_stage"/*.bak; do
+		if [ -f "$bak" ]; then log_msg WARN "Резервная копия: $bak"; return; fi
+	done
+	rm -rf -- "$_ffconv_stage"
+}
+
+publish_frames() {
+	local frame published=0 committing=yes
+	local -a staged=() targets=() replaceable=()
+	[ -s "$1" ] || return 1
+	for frame do
+		[ -s "$frame" ] || return 1
+		staged+=("$frame"); targets+=("$frame_dir/${frame##*/}"); replaceable+=(yes)
+	done
+	printf '%d %s\n' "$#" "$frame_interval" > "$_ffconv_stage/complete" || return 1
+	staged+=("$_ffconv_stage/complete"); targets+=("$frame_done"); replaceable+=(yes)
+	local partial="$frame_dir/.frames_partial"
+	[ -f "$frame_done" ] || : > "$partial" || return 1
+	if ! commit_parts frames; then
+		committing=no
+		rollback_parts
+		rm -f -- "$partial"
+		return 1
+	fi
+	committing=no
+	rm -f -- "$partial" "$_ffconv_stage"/*.bak
+	return 0
+}
+
 commit_parts() {
 	local j dst tmp
 	for ((j=0; j<${#staged[@]}; j++)); do
@@ -862,6 +934,7 @@ commit_parts() {
 		mv -- "$tmp" "$dst" && [ -f "$dst" ] || return 1
 		published=$((j+1))
 	done
+	[ "${1:-}" != frames ] || return 0
 	manifest_write "$manifest" "$full_path" "$produced_src_sz" "$file_sig" "${produced[@]}"
 }
 
@@ -936,6 +1009,7 @@ manifest_write() {
 	local mf="$1" src="$2" src_size="$3" sig="$4"; shift 4
 	local tmp="${mf}.tmp" o
 	[ ! -d "$mf" ] || return 1
+	if [ -n "${manifest_windows_destination:-}" ]; then src=$(cygpath -alm "$src") || return 1; fi
 	{
 		echo "# ffconv-manifest v1"
 		echo "source=$src"
@@ -1095,6 +1169,7 @@ collision_key() {
 _cp_k1=""; _cp_v1=""; _cp_k2=""; _cp_v2=""
 canon_path() {
 	local d b k
+	if [ "$1" = / ]; then CANON_PATH=/; return; fi
 	path_dir "$1"; d="$PATH_DIR"
 	path_base "$1"; b="$PATH_BASE"
 	if [ -d "$d" ]; then
@@ -1118,11 +1193,12 @@ canon_path() {
 # Важно: dest == source (in-place) НЕ считается вложенностью — там файлы это легитимные
 # источники, а коллизию «выход совпал со входом» снимает пофайловая проверка F12.
 # Канонизация снимает ../ и различия форм пути на всех платформах.
-canon_path "$folder_destination"; canon_destination="$CANON_PATH"
-canon_path "$folder_sources"; canon_sources="$CANON_PATH"
+canon_path "$folder_destination"; collision_key "$CANON_PATH"; canon_destination="$COLLISION_KEY"
+canon_path "$folder_sources"; collision_key "$CANON_PATH"; canon_sources="$COLLISION_KEY"
 dest_inside_source="no"
 case "$canon_destination" in
-	"$canon_sources"/*) dest_inside_source="yes" ;;
+	"$canon_sources") ;;
+	"${canon_sources%/}"/*) dest_inside_source="yes" ;;
 esac
 
 # --- J1. Прогресс-бар в CLI ---
@@ -1178,17 +1254,22 @@ show_progress_bar() {
 parse_media_info() {
 	local line rest ncm="no" vline="" cline="" aline="" n=0
 	local re_v='([0-9]+) kb/s' re_c='bitrate: ([0-9]*)' re_d='[0-9]+:[0-9]+:[0-9]+([.][0-9]+)?' re_a='^[a-z0-9_]*'
-	local re_audio_stream='^[[:space:]]*Stream #[^[:space:]]+: Audio: '
+	local stream='^ {0,4}Stream #[0-9]+:[0-9]+[^[:space:]]*: (Audio|Video|Subtitle): '
+	local duration='^ {0,2}Duration: '
+	MI_AUDIO=0
 	MI_VBR=""; MI_CBR=""; MI_DUR=""; MI_ACODEC=""; MI_SUBS=0
 	shopt -q nocasematch && ncm="yes"
 	shopt -s nocasematch
 	while IFS= read -r line; do
-		[[ $line == *"Stream #"*"Subtitle:"* ]] && MI_SUBS=$((MI_SUBS + 1))
-		[ -z "$vline" ] && [[ $line == *"Stream #"*"Video:"* ]] && vline="$line"
-		[ -z "$cline" ] && [[ $line == *"bitrate:"* ]] && cline="$line"
-		[ -z "$aline" ] && [[ $line =~ $re_audio_stream ]] && aline="$line"
-		if [ -z "$MI_DUR" ] && [[ $line == *"Duration:"* ]] && [[ $line =~ $re_d ]]; then
-			MI_DUR="${BASH_REMATCH[0]}"
+		if [[ $line =~ $stream ]]; then
+			case "${BASH_REMATCH[1]}" in
+				Audio) MI_AUDIO=$((MI_AUDIO+1)); [ -n "$aline" ] || aline="$line" ;;
+				Video) [ -n "$vline" ] || [[ $line == *"(attached pic)"* ]] || vline="$line" ;;
+				Subtitle) MI_SUBS=$((MI_SUBS+1)) ;;
+			esac
+		elif [[ $line =~ $duration ]]; then
+			[ -n "$cline" ] || cline="$line"
+			if [ -z "$MI_DUR" ] && [[ $line =~ $re_d ]]; then MI_DUR="${BASH_REMATCH[0]}"; fi
 		fi
 	done <<< "$1"
 	shopt -u nocasematch
@@ -1214,7 +1295,7 @@ parse_media_info() {
 # --- Функция кодирования одного файла ---
 audio_copy_extension() {
 	local codec
-	parse_media_info "$("$ffmpeg" -nostdin -i "$1" 2>&1)"
+	probe_media "$1"
 	codec="$MI_ACODEC"
 	case "$codec" in
 		aac)    AUDIO_COPY_EXT="m4a"  ;;
@@ -1237,7 +1318,7 @@ window_subtitles() {
 	}
 	function stamp(t) {
 		t = int(t/speed + 0.5)
-		return sprintf("%02d:%02d:%02d%s%03d", int(t/3600000), int(t/60000)%60, int(t/1000)%60, vtt=="vtt" ? "." : ",", t%1000)
+		return sprintf("%02d:%02d:%02d%s%03d", int(t/3600000), int(t/60000)%60, int(t/1000)%60, tolower(vtt)=="vtt" ? "." : ",", t%1000)
 	}
 	function flush( i,j,a,b,extra) {
 		for (i=1; i<=n; i++) if (line[i] ~ /^[0-9][0-9:. ,]* --> [0-9]/) break
@@ -1251,26 +1332,26 @@ window_subtitles() {
 				for (j=i+1; j<=n; j++) print line[j]
 				print ""
 			}
-		} else if (vtt=="vtt") {
+		} else if (tolower(vtt)=="vtt") {
 			for (j=1; j<=n; j++) print line[j]
 			if (n > 0) print ""
 		}
 		n=0
 	}
 	BEGIN { lo = start*1000; hi = clip_len>0 ? lo+clip_len*1000 : 1e15 }
-	{ sub(/\r$/, ""); if ($0 == "") flush(); else line[++n]=$0 }
+	{ sub(/\r$/, ""); if ($0 ~ /^[ \t]*$/) flush(); else line[++n]=$0 }
 	END { flush() }
 	' "$input" > "$out"
 }
 
 encode_file() {
-	local full_path="$1"
+	local full_path="$1" _ffconv_stage="" _ffconv_extract_dir=""
 	# F-collision. Файл внутри каталога назначения — это наш собственный выход
 	# (dest строго внутри source). Пропускаем, иначе перекодируем результаты по кругу.
 	if [ "$dest_inside_source" = "yes" ]; then
 		canon_path "$full_path"
-		case "$CANON_PATH" in
-			"$canon_destination"/*)
+		collision_key "$CANON_PATH"; case "$COLLISION_KEY" in
+			"${canon_destination%/}"/*)
 				log_msg "SKIP" "внутри каталога назначения (собственный выход): ${full_path##*/}"
 				put_result "skip"
 				return ;;
@@ -1312,7 +1393,7 @@ encode_file() {
 				return
 			fi
 		fi
-		local source tmp_dir tmp_audio
+		local source tmp_audio
 		if [ -e "$out_audio" ]; then
 			for source in "${extract_sources[@]}"; do
 				if [ "$out_audio" -ef "$source" ]; then
@@ -1335,17 +1416,17 @@ encode_file() {
 			echo "[DRY-RUN] $ffmpeg -nostdin -hide_banner -xerror -strict -2 -i \"$full_path\" -map 0:a:0 -vn -c:a copy \"$out_audio\" -y"
 			return
 		fi
-		if ! tmp_dir=$(mktemp -d "${out_audio%/*}/.ffconv-partial-XXXXXX"); then
+		if ! _ffconv_extract_dir=$(mktemp -d "${out_audio%/*}/.ffconv-partial-XXXXXX"); then
 			put_result "fail"
 			return
 		fi
-		tmp_audio="$tmp_dir/result.$ext"
+		tmp_audio="$_ffconv_extract_dir/result.$ext"
 		log_msg "INFO" "Извлечение аудио: ${full_path##*/}"
 		local audio_rc=0
-		"$ffmpeg" -nostdin -hide_banner -xerror -strict -2 -i "$full_path" -map 0:a:0 -vn -c:a copy "$tmp_audio" -y 2>"$tmp_dir/err" || audio_rc=$?
-		cat "$tmp_dir/err" >&2
-		if grep -Eiq 'partial file|Impossible to open|Error during demuxing|corrupt input packet|Packet corrupt|Error demuxing' "$tmp_dir/err"; then audio_rc=1; fi
-		rm -f -- "$tmp_dir/err"
+		run_ffmpeg_cancellable -nostdin -hide_banner -xerror -strict -2 -i "$full_path" -map 0:a:0 -vn -c:a copy "$tmp_audio" -y 2>"$_ffconv_extract_dir/err" || audio_rc=$?
+		cat "$_ffconv_extract_dir/err" >&2
+		if grep -Eiq 'partial file|Impossible to open|Error during demuxing|corrupt input packet|Packet corrupt|Error demuxing' "$_ffconv_extract_dir/err"; then audio_rc=1; fi
+		rm -f -- "$_ffconv_extract_dir/err"
 		if [ "$audio_rc" != 0 ] ||
 		   [ ! -s "$tmp_audio" ] || [ -d "$out_audio" ] || ! mv -f -- "$tmp_audio" "$out_audio"; then
 			log_msg "FAIL" "${full_path##*/}"
@@ -1358,7 +1439,7 @@ encode_file() {
 			put_result "ok:${out_sz}:${in_sz}"
 		fi
 		rm -f -- "$tmp_audio"
-		rmdir -- "$tmp_dir"
+		rmdir -- "$_ffconv_extract_dir"
 		return
 	fi
 
@@ -1374,7 +1455,7 @@ encode_file() {
 	if [ "$create_frame" = "yes" ] && [ "$contact_sheet" != 0 ]; then
 		local sheet="${folder_destination}${file_path}${file_name}_sheet.png" tmp_sheet filter cols=1 rows
 		if [ -f "$sheet" ] && [ "$overwrite_existing" != yes ]; then put_result "skip"; return; fi
-		parse_media_info "$("$ffmpeg" -nostdin -i "$full_path" 2>&1)"
+		probe_media "$full_path"
 		if [ -z "$MI_DUR" ]; then
 			log_msg FAIL "Для обзорного листа нужна длительность: ${full_path##*/}"
 			put_result fail
@@ -1384,6 +1465,7 @@ encode_file() {
 		rows=$(((contact_sheet + cols - 1) / cols))
 		local sheet_fps
 		sheet_fps=$(awk -v d="$MI_DUR" -v n="$contact_sheet" 'BEGIN {split(d,t,":"); sec=t[1]*3600+t[2]*60+t[3]; if(sec>0) printf "%.9f", n/sec}')
+		if [ -z "$sheet_fps" ]; then log_msg FAIL "$full_path: нулевая длительность"; put_result fail; return; fi
 		local sheet_font="" native_font
 		case "$OSTYPE" in
 			msys*|cygwin*)
@@ -1401,7 +1483,7 @@ encode_file() {
 		fi
 		tmp_sheet=$(partial_path "$sheet")
 		_register_tmp "$tmp_sheet"
-		if "$ffmpeg" -nostdin -hide_banner -loglevel error -i "$full_path" -vf "$filter" -frames:v 1 -update 1 "$tmp_sheet" -n &&
+		if run_ffmpeg_cancellable -nostdin -hide_banner -loglevel error -i "$full_path" -vf "$filter" -frames:v 1 -update 1 "$tmp_sheet" -n &&
 		   [ -s "$tmp_sheet" ] && [ ! -d "$sheet" ] && mv -f -- "$tmp_sheet" "$sheet"; then
 			log_msg OK "Обзорный лист: $sheet"
 			put_result "ok:0:0"
@@ -1443,28 +1525,22 @@ encode_file() {
 			put_result "fail"
 			return
 		fi
-		local stage old frame
-		if ! stage=$(mktemp -d "${frame_dir%/*}/.ffconv-partial-XXXXXX"); then
+		local old frame
+		if ! _ffconv_stage=$(mktemp -d "${frame_dir%/*}/.ffconv-partial-XXXXXX"); then
 			put_result "fail"
 			return
 		fi
-		frame_out="${stage//%/%%}/${file_name//%/%%}_%05d.png"
+		frame_out="${_ffconv_stage//%/%%}/${file_name//%/%%}_%05d.png"
 		log_msg "INFO" "Извлечение кадров: $full_path"
-		if "$ffmpeg" -nostdin -hide_banner -xerror -strict -2 -i "$full_path" -vf "fps=1/${frame_interval}:start_time=0:round=up" "$frame_out" &&
-		   mkdir -p -- "$frame_dir" && (
-			set -- "$stage"/"$file_name"_*.png
-			[ -f "$1" ] || exit 1
-			for frame do
-				[ -f "$frame" ] && [ ! -d "$frame_dir/${frame##*/}" ] || exit 1
-			done
-			for frame do mv -f -- "$frame" "$frame_dir/${frame##*/}" || exit 1; done
-			printf '%d %s\n' "$#" "$frame_interval" > "$frame_done" || exit 1
+		if run_ffmpeg_cancellable -nostdin -hide_banner -xerror -strict -2 -i "$full_path" -vf "fps=1/${frame_interval}:start_time=0:round=up" "$frame_out" &&
+			mkdir -p -- "$frame_dir" && publish_frames "$_ffconv_stage"/"$file_name"_*.png && (
+				read -r frame_count _ < "$frame_done" || exit 1
 			for old in "$frame_dir"/"$file_name"_[0-9][0-9][0-9][0-9][0-9]*.png; do
 				[ -f "$old" ] || continue
 				frame=${old##*/}; frame=${frame#"$file_name"_}; frame=${frame%.png}
 				# Только хвост предыдущего комплекта image2 с точным шаблоном %05d.
 				case "$frame" in *[!0-9]*|0?????*) continue ;; esac
-				[ "$frame" -gt "$#" ] 2>/dev/null && [ "$frame" -le "$expected" ] 2>/dev/null || continue
+				[ "$frame" -gt "$frame_count" ] 2>/dev/null && [ "$frame" -le "$expected" ] 2>/dev/null || continue
 				rm -f -- "$old" || exit 1
 			done
 			rm -f -- "$frame_dir/.frames_partial"
@@ -1475,7 +1551,7 @@ encode_file() {
 			log_msg "FAIL" "${full_path##*/}"
 			put_result "fail"
 		fi
-		rm -rf -- "$stage"
+		clean_frame_stage
 		return
 	fi
 
@@ -1598,7 +1674,7 @@ encode_file() {
 			if [ "$ffmpeg_available" != "yes" ]; then
 				put_result "skip"
 				return
-			elif "$ffmpeg" -nostdin -v error -i "${folder_destination}${file_path}${file_name}${part_suffix_known}.${current_format_out}" -f null - 2>/dev/null; then
+			elif run_ffmpeg_cancellable -nostdin -v error -i "${folder_destination}${file_path}${file_name}${part_suffix_known}.${current_format_out}" -f null - 2>/dev/null; then
 				put_result "skip"
 				return
 			else
@@ -1636,7 +1712,7 @@ encode_file() {
 	# запускались два отдельных pipeline'а на тот же файл — лишняя задержка для больших библиотек).
 	local ffmpeg_info=""
 	if [ "$ffmpeg_available" = "yes" ]; then
-		ffmpeg_info=$("$ffmpeg" -nostdin -i "$full_path" 2>&1)
+		probe_media "$full_path"; ffmpeg_info="$MEDIA_INFO"
 	fi
 
 	# Битрейт ИМЕННО видеопотока: строка `Stream #0:0: Video: ..., 1808 kb/s`.
@@ -1759,30 +1835,17 @@ encode_file() {
 		local -a split_points=()
 		if [ "$split_by_silence" = "yes" ]; then
 			echo -e "\n\nЖдите! Идёт поиск пауз в файле:\n$full_path\n"
-			local search_silence; search_silence=$("$ffmpeg" -nostdin -i "$full_path" -nostats -af "silencedetect=n=${silence_threshold}:d=${silence_duration}" -f null - 2>&1 | grep -i silence_)
-			local silence_start_val=""
-			# Знак обязателен в шаблоне: ffmpeg печатает и отрицательный silence_start
-			# (например "silence_start: -0.0261224"), а шаблон без минуса давал ПУСТОЕ
-			# значение — следующая же строка silence_end роняла awk синтаксической
-			# ошибкой на "(+12.3)/2" и разбиение по паузам молча теряло точку.
+			new_run_file silence ""
+			local number='(-?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?)' silence_start_val="" point
+			run_ffmpeg_cancellable -nostdin -i "$full_path" -nostats -af "silencedetect=n=${silence_threshold}:d=${silence_duration}" -f null - 2>"$NEW_FILE" || :
 			while IFS= read -r line; do
-				if [[ "$line" == *"silence_start"* ]]; then
-					silence_start_val=$(echo "$line" | grep -oE 'silence_start: -?[0-9.]+' | sed 's/silence_start: //')
+				if [[ $line =~ silence_start:[[:space:]]+$number ]]; then silence_start_val=${BASH_REMATCH[1]}; fi
+				if [ -n "$silence_start_val" ] && [[ $line =~ silence_end:[[:space:]]+$number ]]; then
+					point=$(LC_ALL=C awk -v a="$silence_start_val" -v b="${BASH_REMATCH[1]}" 'BEGIN {printf "%d", (a+b)/2}')
+					if ((point > 0 && point < file_duration)); then split_points+=("$point"); fi
+					silence_start_val=""
 				fi
-				if [[ "$line" == *"silence_end"* ]]; then
-					local silence_end_val; silence_end_val=$(echo "$line" | grep -oE 'silence_end: -?[0-9.]+' | sed 's/silence_end: //')
-					if [ -n "$silence_start_val" ] && [ -n "$silence_end_val" ]; then
-						# Подстановка НЕ закавычена намеренно (SC2207 здесь игнорируется директивой
-						# ниже): awk печатает одно целое, делить нечего, а `"$(awk "…")"` — это
-						# вложенные двойные кавычки внутри command substitution внутри кавычек,
-						# и bash 3.2 (системный на macOS) разбирает их иначе. Проверено CI:
-						# с закавыченной формой silencedetect переставал давать точки вовсе и
-						# разбиение молча откатывалось на временное (-ss 10/20 вместо -ss 12).
-						# shellcheck disable=SC2207
-						split_points+=($(awk "BEGIN {printf \"%d\", ($silence_start_val+$silence_end_val)/2}"))
-					fi
-				fi
-			done <<< "$search_silence"
+			done < "$NEW_FILE"
 		fi
 
 		# F16. Сначала строим МОНОТОННЫЙ массив границ, и только потом считаем длительности
@@ -1893,9 +1956,11 @@ encode_file() {
 		while IFS= read -r record; do
 			record=${record%$'\r'}
 			case "$record" in
-				"source=$full_path") matched=yes ;;
+				source=*) if [ "${record#source=}" -ef "$full_path" ]; then matched=yes; fi ;;
 				state=complete) complete=yes ;;
-				output=*) owned="$owned${record#*|}"$'\n' ;;
+				output=*) local op="${record#*|}"
+					[ -z "${manifest_windows_destination:-}" ] || op="${op//\\//}"
+					collision_key "$op"; owned="$owned$COLLISION_KEY"$'\n' ;;
 			esac
 		done < "$previous_manifest"
 		[ "$matched$complete" = yesyes ] || owned=""
@@ -1911,7 +1976,8 @@ encode_file() {
 			if [ -n "${manifest_windows_destination:-}" ]; then
 				recorded="$manifest_windows_destination/${candidate#"${folder_destination%/}/"}"
 			fi
-			if (( ${#num[@]} == 1 )) || [[ $'\n'$owned == *$'\n'"$recorded"$'\n'* ]]; then replaceable[j]=yes; fi
+			collision_key "$recorded"
+			if (( ${#num[@]} == 1 )) || [[ $'\n'$owned == *$'\n'"$COLLISION_KEY"$'\n'* ]]; then replaceable[j]=yes; fi
 		fi
 		if [ -d "$candidate" ] || is_batch_input "$candidate" || { [ -e "$candidate" ] && [ "${replaceable[j]}" != yes ]; }; then
 			log_msg FAIL "$full_path: не удалось опубликовать результат, конфликт выхода $candidate. Задайте отдельную папку назначения."
@@ -1989,7 +2055,10 @@ encode_file() {
 						current_vf_chain="${current_vf_chain:+$current_vf_chain,}hwdownload,format=nv12"
 					fi
 					if [ -n "$subtitles_style" ]; then
-						current_vf_chain="${current_vf_chain:+$current_vf_chain,}subtitles='${sub_escaped}':force_style='${subtitles_style}'"
+					local style="${subtitles_style//\\/\\\\}"
+					style="${style//\'/\\\'\\\'\'}"
+					style="${style//:/\\:}"
+						current_vf_chain="${current_vf_chain:+$current_vf_chain,}subtitles='${sub_escaped}':force_style='${style}'"
 					else
 						current_vf_chain="${current_vf_chain:+$current_vf_chain,}subtitles='${sub_escaped}'"
 					fi
@@ -2219,7 +2288,7 @@ encode_file() {
 		else
 			if [ "${#subtitles_params[@]}" -gt 0 ] && { [ "$b" -gt 0 ] || [ -n "$current_set_length" ] || [ -n "${speed_float:-}" ]; }; then
 				local clipped_sub
-				new_run_file subtitle ".${sub_file##*.}"; clipped_sub="$NEW_FILE"
+				new_run_file subtitle "" ".${sub_file##*.}"; clipped_sub="$NEW_FILE"
 				if ! window_subtitles "$sub_file" "$clipped_sub" "$b" "${current_set_length#-t }" "${speed_float:-1}"; then
 					log_msg "FAIL" "Не удалось обрезать субтитры: $sub_file"
 					put_result "fail"; any_fail=yes
@@ -2448,7 +2517,7 @@ if [ "$extract_audio_copy" = "yes" ] && [ "$merge_files" != "yes" ]; then
 	while IFS= read -r -d '' _extract_source; do
 		if [ "$dest_inside_source" = "yes" ]; then
 			canon_path "$_extract_source"
-			case "$CANON_PATH" in "$canon_destination"/*) continue ;; esac
+			collision_key "$CANON_PATH"; case "$COLLISION_KEY" in "${canon_destination%/}"/*) continue ;; esac
 		fi
 		extract_sources+=("$_extract_source")
 	done < <(find_inputs)
@@ -2466,7 +2535,7 @@ if [ "$merge_files" != yes ] && [ "$asr_active" != yes ]; then
 		# dest строго внутри source — собственные выходы в карту не берём (их и так пропустят).
 		if [ "$dest_inside_source" = "yes" ]; then
 			canon_path "$_pf_path"
-			case "$CANON_PATH" in "$canon_destination"/*) continue ;; esac
+			collision_key "$CANON_PATH"; case "$COLLISION_KEY" in "${canon_destination%/}"/*) continue ;; esac
 		fi
 		# Формула обязана совпадать с encode_file, иначе карта врёт.
 		batch_inputs+=("$_pf_path")
@@ -2626,7 +2695,7 @@ elif [ "$merge_files" = "yes" ]; then
 		# F-collision: не берём собственные выходы (dest строго внутри source) как имя цели.
 		if [ "$dest_inside_source" = "yes" ]; then
 			canon_path "$full_path"
-			case "$CANON_PATH" in "$canon_destination"/*) continue ;; esac
+			collision_key "$CANON_PATH"; case "$COLLISION_KEY" in "${canon_destination%/}"/*) continue ;; esac
 		fi
 		_any_input="yes"
 		if [ -z "$fname" ]; then fname=${full_path##*/}; break; fi
@@ -2647,7 +2716,7 @@ elif [ "$merge_files" = "yes" ]; then
 		# этот источник СОБОЙ ЖЕ: оригинал теряется, а следующий прогон снова возьмёт
 		# объединённый файл во вход и задублирует содержимое. Такой мерж невозможен без
 		# потери данных — отклоняем его так же явно, как F12 «выход == вход».
-		canon_path "${folder_destination}/${fname}"; canon_merge_target="$CANON_PATH"
+	canon_path "${folder_destination}/${fname}"; collision_key "$CANON_PATH"; canon_merge_target="$COLLISION_KEY"
 		merge_target_collision="no"
 		concat_list=$(mktemp "${TMPDIR:-/tmp}/ffconv.XXXXXXXX")
 		_register_tmp "$concat_list"
@@ -2657,9 +2726,10 @@ elif [ "$merge_files" = "yes" ]; then
 			# F-collision: собственные выходы (dest строго внутри source) в concat не включаем.
 			canon_path "$mf"
 			if [ "$dest_inside_source" = "yes" ]; then
-				case "$CANON_PATH" in "$canon_destination"/*) continue ;; esac
+				collision_key "$CANON_PATH"; case "$COLLISION_KEY" in "${canon_destination%/}"/*) continue ;; esac
 			fi
-			[ "$CANON_PATH" = "$canon_merge_target" ] && merge_target_collision="yes"
+			collision_key "$CANON_PATH"
+			if [ "$COLLISION_KEY" = "$canon_merge_target" ] || [ "$mf" -ef "$folder_destination/$fname" ]; then merge_target_collision=yes; fi
 				case "$OSTYPE" in msys*|cygwin*) mf=$(cygpath -am "$mf") ;; esac
 				printf "file '%s'\n" "${mf//\'/\'\\\'\'}" >> "$concat_list"
 		done < <(find_inputs | sort_null)
@@ -2675,6 +2745,7 @@ elif [ "$merge_files" = "yes" ]; then
 		# ожидая stdin, которого в batch/GUI нет. А упавший мерж оставлял partial под
 		# именем цели, и следующий запуск принимал его за готовый результат.
 		merge_tmp="$(partial_path "${folder_destination}/${fname}")"
+			_register_tmp "$merge_tmp"; _register_tmp "$concat_list.err"
 		_register_tmp "$merge_tmp"
 		if [ "$dry_run" = "yes" ]; then
 			echo "[DRY-RUN] $ffmpeg -hide_banner -nostdin -loglevel error -strict -2 -f concat -safe 0 -i \"$concat_list\" -c copy -map 0 -y \"$merge_tmp\""
@@ -2682,7 +2753,7 @@ elif [ "$merge_files" = "yes" ]; then
 		else
 			log_msg "INFO" "Объединение файлов -> ${folder_destination}/${fname}"
 			rm -f "$merge_tmp"
-			"$ffmpeg" -hide_banner -nostdin -loglevel error -strict -2 -f concat -safe 0 -i "$concat_list" -c copy -map 0 -y "$merge_tmp" 2>"$concat_list.err"
+			run_ffmpeg_cancellable -hide_banner -nostdin -loglevel error -strict -2 -f concat -safe 0 -i "$concat_list" -c copy -map 0 -y "$merge_tmp" 2>"$concat_list.err"
 				merge_rc=$?
 				cat "$concat_list.err" >&2
 				if grep -Eiq 'partial file|Impossible to open|Error during demuxing|corrupt input packet|Packet corrupt|Error demuxing' "$concat_list.err"; then merge_rc=1; fi
@@ -2692,7 +2763,7 @@ elif [ "$merge_files" = "yes" ]; then
 			# F-rename. Результат mv проверяем: цель может быть заблокирована/недоступна.
 			# Молчаливый провал rename выдал бы отсутствующий результат за успех.
 			if [ "$merge_rc" -eq 0 ] && [ -s "$merge_tmp" ] && \
-			   "$ffmpeg" -nostdin -v error -i "$merge_tmp" -f null - 2>/dev/null \
+			   run_ffmpeg_cancellable -nostdin -v error -i "$merge_tmp" -f null - 2>/dev/null \
 			   && mv -f "$merge_tmp" "${folder_destination}/${fname}" 2>/dev/null \
 			   && [ -f "${folder_destination}/${fname}" ]; then
 				log_msg "OK" "Объединение файлов -> ${folder_destination}/${fname}"

@@ -72,7 +72,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$t
 if ($errors -and $errors.Count -gt 0) {
     Write-Host "ВНИМАНИЕ: файл сам по себе не разбирается ($($errors.Count) ошибок) — результат ненадёжен."
 }
-$stmts = @($ast.EndBlock.Statements)
+$stmts = @($ast.EndBlock.Statements | Where-Object { $null -ne $_ })
 $cuts  = @($stmts | ForEach-Object { $_.Extent.EndLineNumber } | Sort-Object -Unique)
 Write-Host "Верхнеуровневых инструкций: $($stmts.Count), точек разреза: $($cuts.Count)"
 
@@ -89,9 +89,10 @@ Write-Host "Вердикт есть. Сообщение:"
 Write-Host "  $script:LastMessage"
 
 Write-Host "`n[2/3] Ищу первую инструкцию, на которой появляется вердикт..."
+if (!$cuts.Count) { Write-Host "Нет инструкций в EndBlock. Проверка завершена."; exit 0 }
 $lo = 0; $hi = $cuts.Count - 1
 while ($lo -lt $hi) {
-    $mid = [int](($lo + $hi) / 2)
+    $mid = ($lo + $hi) -shr 1
     if (Test-Verdict (Get-Prefix $cuts[$mid])) { $hi = $mid } else { $lo = $mid + 1 }
 }
 $line = $cuts[$lo]

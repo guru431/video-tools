@@ -748,7 +748,7 @@ fn sync(w: &Window, changed: i32) {
     };
     w.set(CLIP, &hint);
 }
-fn snapshot(w: &Window, c: &Config) -> Result<Config> {
+fn snapshot(w: &Window, c: &Config, launch: bool) -> Result<Config> {
     let mut next = c.clone();
     next.set("folders.source", w.get(SRC));
     next.set("folders.destination", w.get(DEST));
@@ -770,7 +770,7 @@ fn snapshot(w: &Window, c: &Config) -> Result<Config> {
     next.set(
         "options.contact_sheet",
         if sheet {
-            w.get(FRAME_VALUE)
+            w.get(FRAME_VALUE).trim().to_owned()
         } else {
             "0".into()
         },
@@ -780,7 +780,7 @@ fn snapshot(w: &Window, c: &Config) -> Result<Config> {
         if sheet {
             "1".into()
         } else {
-            w.get(FRAME_VALUE)
+            w.get(FRAME_VALUE).trim().to_owned()
         },
     );
     next.set(
@@ -789,9 +789,9 @@ fn snapshot(w: &Window, c: &Config) -> Result<Config> {
     );
     next.set(
         "audio.tracks",
-        match w.get(TRACK).trim() {
-            "Все" => "all",
-            "Авто" => "auto",
+        match w.get(TRACK).trim().to_lowercase().as_str() {
+            "все" => "all",
+            "авто" => "auto",
             s => s,
         },
     );
@@ -800,7 +800,14 @@ fn snapshot(w: &Window, c: &Config) -> Result<Config> {
         if matches!(id, ACODEC | CHANNELS | VCODEC | ROTATE | SUB | CONTAINER) {
             value = value.split_whitespace().next().unwrap_or("").into()
         }
-        if id == LENGTH && w.checked(LENGTH) && !w.checked(ASR) {
+        if matches!(id, ACODEC | VCODEC | NORM) {
+            value.make_ascii_lowercase()
+        }
+        if launch
+            && id == LENGTH
+            && w.checked(LENGTH)
+            && matches!(next.mode(), Mode::Video | Mode::Audio | Mode::Copy)
+        {
             value = length(w)?
         }
         if matches!(id, FROM | LENGTH) {
@@ -994,7 +1001,7 @@ struct App {
 impl App {
     fn launch(&mut self) -> Result<()> {
         let w = &self.w;
-        let mut job = snapshot(w, &self.c)?;
+        let mut job = snapshot(w, &self.c, true)?;
         if w.get(SRC).trim().is_empty() || !job.src().is_dir() {
             w.alert(
                 "Ошибка",
@@ -1097,7 +1104,7 @@ impl App {
                 gpu_probe(w, &self.c, &self.send)
             }
             FILES => {
-                let mut config = snapshot(w, &self.c)?;
+                let mut config = snapshot(w, &self.c, false)?;
                 dialog::files(w, &mut config)?;
                 self.c.selected = config.selected;
             }
@@ -1115,9 +1122,12 @@ impl App {
                 )
             }
             ESTIMATE => {
-                let mut c = snapshot(w, &self.c)?;
+                let mut c = snapshot(w, &self.c, false)?;
                 if w.index(FRAME_MODE) != 0 {
-                    c.set("options.contact_sheet", w.get(FRAME_VALUE));
+                    c.set(
+                        "options.contact_sheet",
+                        w.get(FRAME_VALUE).trim().to_owned(),
+                    );
                     c.set("options.frame_interval", "1")
                 }
                 let tx = self.send.clone();
@@ -1181,7 +1191,7 @@ impl App {
                 self.results.retain(|p| p.exists());
                 if let Some(first) = self.results.first() {
                     if self.results.len() == 1 && first.is_file() {
-                        crate::process::command(Path::new("explorer.exe"))
+                        crate::process::command(&video_common::system_binary("explorer.exe")?)
                             .arg(format!("/select,{}", first.display()))
                             .spawn()?;
                     } else {
@@ -1215,6 +1225,9 @@ impl App {
         }
     }
     fn notice(&mut self, n: Notice) -> Result<()> {
+        if self.closing {
+            return Ok(());
+        }
         let w = &self.w;
         match n {
             Notice::Version(v) => {
@@ -1332,27 +1345,27 @@ impl App {
                 w.enable(START, true);
                 w.enable(STOP, false);
                 w.set(TOTAL, &format!("Файлов: {} / {}", self.index, self.count));
-                w.send(
-                    PROGRESS,
-                    PBM_SETPOS,
-                    if self.count > 0 { 100 } else { 0 },
-                    0,
-                );
                 let mut error = None;
                 let heading = match result {
                     Ok(s) => {
                         let mut report = counts(s.ok, s.failed, s.skipped);
+                        if s.left > 0 {
+                            report += &format!("   Не обработано: {}", s.left)
+                        }
+                        self.results = s.results;
                         if s.fallback > 0 {
                             report += &format!("   Локально после сбоя службы: {}", s.fallback)
                         }
                         w.set(STATUS, &report);
-                        if s.failed > 0 {
+                        if stopped {
+                            "Отменено"
+                        } else if s.failed > 0 {
                             error = Some(format!("Файлов с ошибками: {}", s.failed));
                             "Ошибка"
                         } else if self.count == 0 {
                             "Входных файлов нет"
                         } else {
-                            self.results = s.results;
+                            w.send(PROGRESS, PBM_SETPOS, 100, 0);
                             w.send(OVERALL, PBM_SETPOS, 100, 0);
                             if s.fallback > 0 {
                                 "Готово с локальной обработкой"
@@ -1438,6 +1451,7 @@ fn event_loop(top: Window, mut w: Window, c: Config) -> Result<()> {
         index: 0,
         count: 0,
     };
+    let mut pending: Vec<Event> = Vec::new();
     unsafe {
         let h = app.top.h;
         SetTimer(h, 1, 80, None);
@@ -1468,13 +1482,27 @@ fn event_loop(top: Window, mut w: Window, c: Config) -> Result<()> {
                     PostMessageW(h, ACTION, LOG as usize, 0);
                 }
                 WM_TIMER if msg.hwnd == h => {
-                    if !app.top.minimized() || app.closing {
+                    let paused = app.top.minimized() && !app.closing;
+                    for event in worker.try_iter() {
+                        if let Event::Log(line) = event {
+                            app.log.push(line);
+                            continue;
+                        }
+                        if matches!(event, Event::File(..)) {
+                            pending.retain(|e| !matches!(e, Event::Progress(..)))
+                        }
+                        pending.retain(|e| {
+                            std::mem::discriminant(e) != std::mem::discriminant(&event)
+                        });
+                        pending.push(event);
+                    }
+                    if !paused {
                         for n in rx.try_iter() {
                             if let Err(e) = app.notice(n) {
                                 app.w.alert(TITLE, &format!("{e:#}"), MB_ICONWARNING);
                             }
                         }
-                        for event in worker.try_iter() {
+                        for event in pending.drain(..) {
                             app.event(event)
                         }
                     }

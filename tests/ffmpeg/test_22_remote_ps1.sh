@@ -307,7 +307,8 @@ function Invoke-RemoteHttp {
 	if (\$Method -eq 'POST' -and \$Path -eq '/uploads') {
 		return [pscustomobject]@{ Code = 200; Body = '{"upload_id":"up-77","chunk_size":1024}' }
 	}
-	if (\$Method -eq 'PATCH') {
+	if (\$Method -eq 'GET' -and \$Path -eq '/uploads/up-77') { return [pscustomobject]@{ Code = 200; Body = '{"received":0}' } }
+if (\$Method -eq 'PATCH') {
 		\$script:patchCount++
 		# Кусок приходит БАЙТАМИ, а не temp-файлом: WriteAllBytes/ReadAllBytes на
 		# каждый кусок стоили лишней записи на диск в размер всего исходника.
@@ -882,5 +883,57 @@ _local_out=$(run_ps '
 ')
 assert_contains "невалидный URI даёт локальную ошибку" "CONFIG_CODE=-1" "$_local_out"
 assert_not_contains "локальная ошибка без пауз" "UNEXPECTED_SLEEP" "$_local_out"
+
+suite "PS1: подтверждение чанков, безопасные идентификаторы и неполный ответ"
+test_dir=$(mktemp -d "${TMPDIR:-/tmp}/remote-fault.XXXXXXXX")
+cat > "$test_dir/check.ps1" <<'PS'
+param($module)
+. $module
+$ErrorActionPreference = 'Stop'
+$remote_endpoint='https://[bad'
+"URI=$((Invoke-RemoteHttp GET /x).Code)"
+$remote_endpoint='https://example.org/v1'
+$p=Join-Path $PSScriptRoot 'input'
+[IO.File]::WriteAllText($p,'abcdef')
+$script:RemoteUploadSidecar="$p.upload"
+$script:conflict=$false
+$env:REMOTE_RETRY_SECONDS=0
+$env:REMOTE_POLL_SECONDS=0
+function Invoke-RemoteHttp {
+    param($Method,$Path,$Body,$Headers,$OutFile,$InBytes)
+    if ($Method -eq 'PATCH') {
+        Write-Host ("RANGE="+$Headers['Content-Range']+" "+[Text.Encoding]::ASCII.GetString($InBytes))
+        return @{Code=409}
+    }
+    switch ($Path) {
+        '/uploads' { return @{Code=200;Body='{"upload_id":"u","chunk_size":8}'} }
+        '/uploads/u' {
+            $script:checks++
+            return @{Code=200;Body=if ($script:checks -eq 1) {'{"received":2}'} else {'{"received":6}'}}
+        }
+        '/uploads/u/complete' { if ($script:conflict) { return @{Code=409} }; return @{Code=200;Body='{"duration":1}'} }
+        '/jobs' { return @{Code=200;Body='{"job_id":"../uploads/x"}'} }
+        '/jobs/j' { return @{Code=200;Body='{"state":"done"}'} }
+        '/jobs/j/outputs' { return @{Code=200;Body='{"count":1,"outputs":[{"bytes":123}]}'} }
+        '/jobs/j/result' { [IO.File]::WriteAllText($OutFile,'bad'); return @{Code=200} }
+        default { return @{Code=404} }
+    }
+}
+"ID=$(Send-RemoteUpload $p)"
+Clear-RemoteUploadSidecar
+$script:conflict=$true
+$null=Send-RemoteUpload $p
+"DEAD=$([IO.File]::Exists($script:RemoteUploadSidecar))"
+"TRAVERSAL=$([bool](Submit-RemoteJob u transcode '{}'))"
+"DOT=$(Test-RemoteId '.')"
+$null=Wait-RemoteJob j media
+"SIZE=$script:RemoteResultSize"
+"SHORT=$(Receive-RemoteResult j "$p.out")"
+PS
+result=$("$PS_BIN" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -aw "$test_dir/check.ps1" 2>/dev/null || echo "$test_dir/check.ps1")" "$MODULE" 2>&1 | tr -d '\r')
+for expected in URI=-1 'RANGE=bytes 2-5/6 cdef' ID=u DEAD=False TRAVERSAL=False DOT=False SIZE=123 SHORT=False; do
+    assert_contains "сбой службы: $expected" "$expected" "$result"
+done
+rm -rf "$test_dir"
 
 summary

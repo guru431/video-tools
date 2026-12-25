@@ -28,7 +28,7 @@ suite ".ps1 — UTF-8 с BOM"
 while IFS= read -r f; do
     rel "$f"
     if has_bom "$f"; then pass "BOM: $REL"; else fail "BOM: $REL" "есть BOM" "нет BOM"; fi
-done < <(find "$PROJECT_DIR/ffmpeg" "$PROJECT_DIR/yt-dlp" "$PROJECT_DIR/tools" -name '*.ps1' ! -name 'ps2exe.ps1' 2>/dev/null)
+done < <(find "$PROJECT_DIR/ffmpeg" "$PROJECT_DIR/yt-dlp" "$PROJECT_DIR/tools" "$PROJECT_DIR/scripts" -name '*.ps1' ! -name 'ps2exe.ps1' 2>/dev/null)
 
 # ── .sh — не должны иметь BOM (весь проект) ───────────────────────────────
 suite ".sh — без BOM"

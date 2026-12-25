@@ -17,13 +17,17 @@ source "$TESTS_DIR/lib/framework.sh"
 # было подстановки ${ENV_VAR} и иначе обрезался инлайн-комментарий — то есть тест
 # «парсера config.ini» проверял НЕ ТОТ парсер, и сломать настоящий можно было незаметно.
 # Дот-сорсим production; его main-гард (BASH_SOURCE == $0) не даёт запустить конвейер.
-RUN_SH="$PROJECT_DIR/ffmpeg/FFmpeg_Converter_run_v22.sh"
+PARSER_DIR=$(mktemp -d "${TMPDIR:-/tmp}/ffmpeg_parser_XXXXXX") || exit 1
+trap 'rm -rf "$PARSER_DIR"' EXIT
+cp "$PROJECT_DIR"/ffmpeg/FFmpeg_Converter_run_v22.* "$PARSER_DIR/" || exit 1
+RUN_SH="$PARSER_DIR/FFmpeg_Converter_run_v22.sh"
 if [ ! -f "$RUN_SH" ]; then
     suite "Парсер config.ini (SH)"
     fail "production-скрипт на месте" "$RUN_SH" "файл не найден — тест проверял бы копию, а не production"
     summary
     exit 1
 fi
+cp "$PROJECT_DIR/ffmpeg/state_paths.sh" "$PARSER_DIR/"
 source "$RUN_SH"
 
 # ── Единый тестовый config.ini на все тесты ──────────────────────────────────
@@ -219,7 +223,7 @@ assert_not_contains "[REMOTE] не предупреждает о пустом а
 # ══════════════════════════════════════════════════════════════
 suite "run_v22.sh: Task 8 (анализ исходника)"
 # ══════════════════════════════════════════════════════════════
-RUN_SH="$PROJECT_DIR/ffmpeg/FFmpeg_Converter_run_v22.sh"
+RUN_SH="$PARSER_DIR/FFmpeg_Converter_run_v22.sh"
 src_run="$(cat "$RUN_SH")"
 assert_contains "nocasematch для регистра ключей"  "shopt -s nocasematch"  "$src_run"
 assert_contains "backslash → slash в путях"  '${folder_sources//\\//}'  "$src_run"

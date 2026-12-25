@@ -99,7 +99,7 @@ asr_language="ru"; asr_diarize="yes"; asr_num_speakers=""; asr_pinned_pubkey=""
 asr_curl_args "https://h.example:30010" "part_000.flac" "resp_000.json"
 _join "${ASR_CURL_ARGS[@]}"
 assert_eq "https без пина — обычная проверка TLS" \
-    "-sS|--connect-timeout|10|--max-time|2100|-F|file=@part_000.flac;type=audio/flac|-F|model=whisperx|-F|language=ru|-F|diarize=true|-o|resp_000.json|-w|%{http_code}|https://h.example:30010/speech/transcriptions" \
+    "-sS|--connect-timeout|10|--max-time|2100|-F|file=@part_000.flac;type=audio/flac|--form-string|model=whisperx|--form-string|language=ru|--form-string|diarize=true|-o|resp_000.json|-w|%{http_code}|--url|https://h.example:30010/speech/transcriptions" \
     "$JOINED"
 asr_pinned_pubkey="sha256//AAA="
 asr_curl_args "https://h.example:30010" "part_000.flac" "resp_000.json"
@@ -111,8 +111,8 @@ assert_not_contains "http — без -k" "|-k|" "$JOINED"
 asr_diarize="no"; asr_num_speakers="4"
 asr_curl_args "http://h.example:30000" "part_001.flac" "resp_001.json"
 _join "${ASR_CURL_ARGS[@]}"
-assert_contains "diarize = no → false" "-F|diarize=false" "$JOINED"
-assert_contains "num_speakers — только когда задан" "-F|num_speakers=4|-o" "$JOINED"
+assert_contains "diarize = no → false" "--form-string|diarize=false" "$JOINED"
+assert_contains "num_speakers — только когда задан" "--form-string|num_speakers=4|-o" "$JOINED"
 asr_diarize="yes"; asr_num_speakers=""; asr_pinned_pubkey=""
 # Отправка части входит в --max-time: 65 МБ на 1 Мбит/с — ещё 520 с сверх 2100.
 asr_curl_args "http://h.example:30000" "part_000.flac" "resp_000.json" 65000000
@@ -336,5 +336,15 @@ _two="$(cat "$WORK/two.json")"
 assert_contains "обёртка, первая часть" '{"chunks":[{"offset_seconds":0,"response":{' "$_two"
 assert_contains "вторая часть со смещением" '"offset_seconds":1001,"response":{"asr_ver"' "$_two"
 
+suite "восстановление ASR с буквальными именами файлов"
+for name in 'option=value' '-input'; do
+    cp "$FIX/basic.json" "$WORK/$name.asr.json"
+    (cd "$WORK" && FFCONV_ASR_NOW="2026-10-02 12:00" asr_restore_transcript "$name.asr.json") >/dev/null
+    assert_file_exists "$name: результат" "$WORK/$name.txt"
+    printf original > "$WORK/$name.txt"
+    (cd "$WORK" && asr_restore_transcript "$name.asr.json") >/dev/null 2>&1
+    assert_eq "$name: отказ на существующем файле" 1 "$?"
+    assert_eq "$name: старый текст цел" original "$(<"$WORK/$name.txt")"
+done
 rm -rf "$WORK"
 summary
